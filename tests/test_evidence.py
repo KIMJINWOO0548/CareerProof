@@ -51,7 +51,9 @@ class PortfolioTest(unittest.TestCase):
                 patch("backend.evidence.os.name", "nt"),
                 patch("backend.evidence.shutil.which", return_value=None) as which,
             ):
-                self.assertEqual(pdf_tool(), str(tool))
+                selected = pdf_tool()
+                self.assertIsNotNone(selected)
+                self.assertTrue(tool.samefile(selected))
                 which.assert_not_called()
 
     def test_poppler_and_xpdf_both_credit_glyph_and_cog(self):
