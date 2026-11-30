@@ -1,5 +1,6 @@
 import { applicationStatuses, deadlineInfo, normalizeApplicationState, recordSubmission } from "./application.js";
 import { download } from "./export-file.js";
+import { prepareInterview } from "./interview.js";
 import { resumeFields, resumeSections } from "./resume.js";
 import { printResume } from "./resume-ui.js";
 
@@ -55,14 +56,41 @@ function pastSubmission(snapshot, index) {
     <summary><time datetime="${snapshot.capturedAt}">${captureDate.format(new Date(snapshot.capturedAt))}</time>
     <span>${[snapshot.resume && "이력서", snapshot.answers.length && `답변 ${snapshot.answers.length}개`].filter(Boolean).join(" · ")}</span></summary>
     ${snapshot.submittedOn ? `<p class="muted">지원일 <time datetime="${snapshot.submittedOn}">${snapshot.submittedOn}</time></p>` : ""}
-    ${resumeDetails(snapshot.resume)}
-    ${snapshot.answers.map(answer => `<h4>${escapeHtml(answer.title)}</h4><p class="application-snapshot-answer">${escapeHtml(answer.text)}</p>`).join("")}
     <div class="button-row">
+      <button class="btn secondary" type="button" data-snapshot-action="interview" data-snapshot-index="${index}" aria-expanded="false" aria-controls="application-interview-${index}">면접 질문 준비</button>
       ${printable ? `<button class="btn secondary" type="button" data-snapshot-action="resume" data-snapshot-index="${index}">이력서 인쇄</button>
       <button class="btn secondary" type="button" data-snapshot-action="career" data-snapshot-index="${index}">경력기술서 인쇄</button>` : ""}
       <button class="btn secondary" type="button" data-snapshot-action="download" data-snapshot-index="${index}">제출본 JSON 저장</button>
     </div>
+    <section class="application-interview" id="application-interview-${index}" aria-labelledby="interview-title-${index}" hidden></section>
+    ${resumeDetails(snapshot.resume)}
+    ${snapshot.answers.map(answer => `<h4>${escapeHtml(answer.title)}</h4><p class="application-snapshot-answer">${escapeHtml(answer.text)}</p>`).join("")}
   </details>`;
+}
+
+function toggleInterview(button, snapshot, workspace) {
+  const section = button.closest(".application-snapshot").querySelector(".application-interview");
+  if (!section.hidden) {
+    section.hidden = true;
+    button.setAttribute("aria-expanded", "false");
+    return;
+  }
+  if (!section.childElementCount) {
+    const { questions, missingRevisionCount } = prepareInterview(snapshot, workspace);
+    section.innerHTML = `<h4 id="interview-title-${button.dataset.snapshotIndex}" tabindex="-1">면접 질문 ${questions.length}개</h4>
+      ${missingRevisionCount ? `<p class="muted">확인할 원래 근거 연결이 없는 답변 ${missingRevisionCount}개는 제출한 문구를 기준으로 질문을 준비했습니다.</p>` : ""}
+      ${questions.length ? `<ol class="application-interview-list">${questions.map(item => `<li>
+        <h5>${escapeHtml(item.question)}</h5>
+        <figure><figcaption>${escapeHtml(item.source)}</figcaption><blockquote>${escapeHtml(item.excerpt)}</blockquote></figure>
+        <p>${escapeHtml(item.approach)}</p>
+        ${item.evidence.length ? `<dl>${item.evidence.map(fact => `<div>
+          <dt>${escapeHtml(fact.source)}</dt><dd>${escapeHtml(fact.text)}</dd>
+        </div>`).join("")}</dl>` : `<p class="application-interview-check muted">${escapeHtml(item.check)}</p>`}
+      </li>`).join("")}</ol>` : '<p class="muted">질문을 만들려면 경력·프로젝트·기술이 포함된 이력서나 확정 답변을 기록하세요.</p>'}`;
+  }
+  section.hidden = false;
+  button.setAttribute("aria-expanded", "true");
+  section.querySelector("h4").focus();
 }
 
 function detailMarkup(workspace, state, draft, canOpen) {
@@ -222,7 +250,9 @@ export function mountApplications(stage, { projects, onSave, onOpen, selectedWor
       const snapshot = stateOf(selected).snapshots[Number(button.dataset.snapshotIndex)];
       error.textContent = "";
       try {
-        if (button.dataset.snapshotAction === "download") {
+        if (button.dataset.snapshotAction === "interview") {
+          toggleInterview(button, snapshot, selected);
+        } else if (button.dataset.snapshotAction === "download") {
           const filename = `제출본-${snapshot.capturedAt.replace(/[:.]/gu, "-")}.json`;
           download(filename, JSON.stringify(snapshot, null, 2), "application/json");
         } else {

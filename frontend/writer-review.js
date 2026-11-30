@@ -30,7 +30,7 @@ export function highlightAnswer(editor, start, end) {
   editor.scrollIntoView({ block: "nearest" });
 }
 
-function writingIssues(text, score, facts) {
+export function writingIssues(text, score, facts) {
   const offsets = [0];
   for (const point of text) offsets.push(offsets.at(-1) + point.length);
   const issues = score.highlights.map(item => ({

@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from .agent_tasks import AgentTasks
 from .committee import review_application
 from .desktop_state import SESSION_LIMIT, DesktopState, DesktopStateError
-from .drafts import DraftError, make_draft
+from .drafts import DraftError, make_draft, ollama_models, prepare_external_prompt
 from .evidence import dart_company, extract_document, repo_signals
 from .history import EVENT_LIMIT, RUN_ID, History, HistoryError
 from .job_posting import JobPostingError, import_job_posting
@@ -30,6 +30,7 @@ ASSETS = {
     "/index.html": ("frontend/index.html", "text/html"),
     "/design.css": ("docs/ui/style.css", "text/css"),
     "/app.css": ("frontend/app.css", "text/css"),
+    "/onboarding.css": ("frontend/onboarding.css", "text/css"),
     "/facts.css": ("frontend/facts.css", "text/css"),
     "/facts-ui.js": ("frontend/facts-ui.js", "text/javascript"),
     "/evidence-api.js": ("frontend/evidence-api.js", "text/javascript"),
@@ -40,6 +41,7 @@ ASSETS = {
     "/resume.css": ("frontend/resume.css", "text/css"),
     "/resume-import.js": ("frontend/resume-import.js", "text/javascript"),
     "/application.js": ("frontend/application.js", "text/javascript"),
+    "/interview.js": ("frontend/interview.js", "text/javascript"),
     "/application-ui.js": ("frontend/application-ui.js", "text/javascript"),
     "/application.css": ("frontend/application.css", "text/css"),
     "/writer-guide.js": ("frontend/writer-guide.js", "text/javascript"),
@@ -55,6 +57,8 @@ ASSETS = {
     "/agent-ui.js": ("frontend/agent-ui.js", "text/javascript"),
     "/export-file.js": ("frontend/export-file.js", "text/javascript"),
     "/app.js": ("frontend/app.js", "text/javascript"),
+    "/onboarding.js": ("frontend/onboarding.js", "text/javascript"),
+    "/paste-draft.js": ("frontend/paste-draft.js", "text/javascript"),
     "/workspace.js": ("frontend/workspace.js", "text/javascript"),
     "/base-profile.js": ("frontend/base-profile.js", "text/javascript"),
     "/analysis.js": ("frontend/analysis.js", "text/javascript"),
@@ -79,6 +83,8 @@ DESKTOP_BRIDGE_POST = {"/api/agent/read", "/api/agent/claim", "/api/agent/submit
 
 
 class LocalApp(ThreadingHTTPServer):
+    request_queue_size = 32
+
     def __init__(
         self,
         address,
@@ -338,7 +344,7 @@ class Handler(BaseHTTPRequestHandler):
                 and self.server.desktop_state is not None
             )
             if not (
-                self.path in {"/api/draft", "/api/committee"}
+                self.path in {"/api/draft", "/api/committee", "/api/draft-prompt", "/api/ollama/models"}
                 or history or workers or evidence or agent or desktop
             ):
                 raise DraftError(404, "요청 경로를 찾을 수 없습니다.")
@@ -377,6 +383,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if workers:
                 self.workers_post(data)
+                return
+            if self.path == "/api/draft-prompt":
+                self.respond_json(200, prepare_external_prompt(data))
+                return
+            if self.path == "/api/ollama/models":
+                if data != {}:
+                    raise DraftError(422, "로컬 모델 찾기에는 요청 자료가 필요하지 않습니다.")
+                self.respond_json(200, ollama_models())
                 return
             if evidence:
                 if self.path == "/api/extract":

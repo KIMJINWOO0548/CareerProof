@@ -20,6 +20,8 @@ import { openAgentDraft } from "./agent-ui.js";
 import { download } from "./export-file.js";
 import { RemoteRun, listRemoteRuns, openRemoteRun, startRemoteRun, deleteRemoteRun } from "./remote-runs.js";
 import { applyBaseProfile, baseProfileFromWorkspace, normalizeBaseProfile } from "./base-profile.js";
+import { mountOnboarding } from "./onboarding.js";
+import { mountOllamaDiscovery, mountPasteDraft, pasteDraftMarkup } from "./paste-draft.js";
 import {
   createWorkspace, copyFacts, importResume, addQuestion, setResearch, setResumeProfile, setApplicationState,
   saveRevision, approveRevision, backupWorkspace, restoreWorkspace,
@@ -442,8 +444,10 @@ function render() {
     if (workspace && link.dataset.nav === currentPage) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
-  if (!workspace) stage.innerHTML = welcome();
-  else if (currentPage === "writer") {
+  if (!workspace) {
+    stage.innerHTML = welcome();
+    mountProjectOnboarding(stage.querySelector("#one-click-onboarding"));
+  } else if (currentPage === "writer") {
     stage.innerHTML = writerPage();
     mountQuestionSettings(stage.querySelector("#question-form"));
     if (activeQuestion()) {
@@ -532,8 +536,8 @@ async function saveApplication(target, application) {
 }
 
 function welcome() {
-  return `<div class="grid-main">
-    <section class="panel"><div class="section-line"><h2>지원 정보</h2></div>
+  return `<div id="one-click-onboarding"></div><div class="grid-main">
+    <section class="panel"><div class="section-line"><h2>직접 프로젝트 만들기</h2></div>
       ${createProjectForm(true)}
     </section>
     <aside class="rail">
@@ -544,6 +548,14 @@ function welcome() {
       <p class="metadata">${desktopMode ? "프로젝트와 작성 중인 답변을 이 기기에 자동 저장합니다." :
         "작업은 이 탭의 메모리에 보관됩니다. 창을 닫거나 새로고침하기 전에 작업 JSON을 내보내세요."}</p>
     </aside></div>`;
+}
+
+function mountProjectOnboarding(container) {
+  mountOnboarding(container, { onCreate: next => {
+    setWorkspace(next, true);
+    if (dialog.open) dialog.close();
+    tell("지원 프로젝트를 만들었습니다. 첫 답변과 가져온 사실을 검토하세요.");
+  } });
 }
 
 function createProjectForm(includeDemo = false) {
@@ -861,7 +873,8 @@ function writerPage() {
   return `<div class="writer-workspace">
       <section class="writer-editor">
         <header class="writer-question">
-          <h2 class="writer-title">${esc(questionHeading(q))}</h2>
+          <div class="row-between"><h2 class="writer-title">${esc(questionHeading(q))}</h2>
+            ${button("복붙 모드", "paste-draft", "secondary", generating())}</div>
           ${q.title.length > 28 ? `<p>${esc(q.title)}</p>` : ""}
         </header>
         ${recommendedFacts(recommendQuestionFacts(workspace, q.title, requirementRows))}
@@ -1056,6 +1069,7 @@ function updateVersionState() {
 function setEditorLocks(q) {
   const lock = locked(q);
   stage.querySelector("#answer").readOnly = lock;
+  stage.querySelector('[data-action="paste-draft"]').disabled = generating();
   stage.querySelectorAll("[data-fact]").forEach(input => { input.disabled = lock; });
   const selected = new Set(draftOf(q).factIds);
   for (const recommendation of stage.querySelectorAll("[data-recommended-fact]")) {
@@ -1190,7 +1204,12 @@ async function modelSettings(q, mode = "single") {
       <option value="tab" ${server ? "" : "selected"}>${desktopMode ? "앱에서 실행" : "이 탭에서 실행"}</option></select></label>
       <p class="metadata" data-execution-info></p>` : ""}
     <label class="field"><span>모델 제공자</span><select name="provider"><option value="ollama">Ollama · 로컬</option><option value="anthropic">Anthropic · 개인 키</option><option value="openai">OpenAI · 개인 키</option><option value="gemini">Gemini · 개인 키</option></select></label>
-    <div data-local>${field("설치한 Ollama 모델","model",`required maxlength="100" ${run ? "readonly" : ""} value="${esc(run?.model || modelName || "qwen3:8b")}"`)}</div>
+    <div data-local class="form-flow">
+      ${field("설치한 Ollama 모델","model",`required maxlength="120" ${run ? "readonly" : ""} value="${esc(run?.model || modelName || "qwen3:8b")}"`)}
+      ${run ? "" : `<div class="cta-row"><button class="btn secondary" type="button" data-ollama-connect>Ollama 모델 찾기</button></div>
+        <label class="field" hidden><span>찾은 로컬 모델</span><select data-ollama-choices></select></label>
+        <p class="metadata" role="status" data-ollama-status></p>`}
+    </div>
     <fieldset data-cloud hidden disabled class="form-flow"><legend>클라우드 호출 설정</legend>
       <span data-cloud-model></span>
       ${field("API 키","key",'required type="password" autocomplete="off" spellcheck="false"')}
@@ -1244,6 +1263,26 @@ async function modelSettings(q, mode = "single") {
     }
     updateProvider();
     form.elements.provider.addEventListener("change", updateProvider);
+    mountOllamaDiscovery(form);
+  });
+}
+
+function openPasteDraft(question) {
+  if (!question || generating()) return;
+  const project = workspace;
+  const facts = selectedFacts(question);
+  openDialog("API 키 없이 초안 쓰기", pasteDraftMarkup, modal => {
+    mountPasteDraft(modal, { question, facts, charLimit: generationCharLimit(question), onApply: text => {
+      if (workspace !== project || question !== activeQuestion() || generating()) {
+        showError(new Error("현재 문항을 다시 열고 답변을 붙여넣으세요."));
+        return;
+      }
+      draftOf(question).proposal = {
+        text, factIds: selectedFacts(question).map(fact => fact.id), context: "외부 대화에서 붙여넣은 답변",
+      };
+      dialog.close();
+      void handleAction("apply-offer").catch(showError);
+    } });
   });
 }
 
@@ -1251,6 +1290,7 @@ function refreshModelPanel() {
   const q = activeQuestion();
   const panel = stage.querySelector(".model-offer");
   if (q && currentPage === "writer" && panel) {
+    stage.querySelector('[data-action="paste-draft"]').disabled = generating();
     const wasFocused = panel.contains(document.activeElement);
     const focus = wasFocused ? document.activeElement.dataset.action : null;
     const compared = panel.querySelector(".loop-result details")?.open;
@@ -1568,9 +1608,12 @@ async function handleAction(action) {
     }
     case "print": window.print(); break;
     case "restore": restoreFile.click(); break;
+    case "paste-draft": openPasteDraft(q); break;
     case "base-profile": openBaseProfile(); break;
     case "new-project":
-      if (workspace) openDialog("새 지원 프로젝트", createProjectForm());
+      if (workspace) openDialog("새 지원 프로젝트", `<details class="action-details">
+        <summary>이력서 PDF와 공고로 시작</summary><div data-project-onboarding></div>
+      </details>${createProjectForm()}`, modal => mountProjectOnboarding(modal.querySelector("[data-project-onboarding]")));
       else stage.querySelector('#create-form [name="company"]').focus();
       break;
     case "to-facts": goto("facts"); break;

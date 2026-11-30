@@ -196,6 +196,10 @@
   font-size: 0.8125rem;
 }
 
+.application-snapshot > .button-row {
+  margin-block: 10px;
+}
+
 .application-snapshot-profile {
   display: grid;
   grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr);
@@ -208,6 +212,45 @@
 
 .application-snapshot-answer {
   white-space: pre-wrap;
+}
+
+.application-interview {
+  margin-block-start: 16px;
+}
+
+.application-interview-list {
+  padding-inline-start: 1.3rem;
+  margin-block: 0;
+}
+
+.application-interview-list > li {
+  padding-block: 12px;
+  border-top: 1px solid var(--border-default);
+}
+
+.application-interview-list :is(h5, figure, blockquote, p, dl, dd) {
+  margin: 0;
+}
+
+.application-interview-list h5 {
+  font-size: 0.9375rem;
+}
+
+.application-interview-list figure {
+  margin-block: 7px;
+  padding: 8px 10px;
+  background: var(--bg-subtle);
+  border-radius: 6px;
+}
+
+.application-interview-list :is(figcaption, dt) {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.application-interview-list dl > div,
+.application-interview-list .application-interview-check {
+  margin-block-start: 7px;
 }
 
 .application-feedback {

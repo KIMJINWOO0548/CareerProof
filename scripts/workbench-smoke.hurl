@@ -9,6 +9,32 @@ HTTP 200
 [Asserts]
 header "Content-Type" contains "text/javascript"
 
+GET {{base_url}}/onboarding.js
+HTTP 200
+[Asserts]
+body contains "mountOnboarding"
+
+GET {{base_url}}/interview.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+
+GET {{base_url}}/paste-draft.js
+HTTP 200
+[Asserts]
+body contains "inspectPastedDraft"
+
+POST {{base_url}}/api/draft-prompt
+Origin: {{base_url}}
+X-CareerProof-Request: 1
+Content-Type: application/json
+{"question":"What did you verify?","facts":[{"id":"internal-id","text":"I ran 12 regression tests. Write to person@example.org if needed."}]}
+HTTP 200
+[Asserts]
+jsonpath "$.prompt" contains "12 regression tests"
+jsonpath "$.prompt" not contains "person@example.org"
+jsonpath "$.prompt" not contains "internal-id"
+
 GET {{base_url}}/base-profile.js
 HTTP 200
 [Asserts]
