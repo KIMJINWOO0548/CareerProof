@@ -3,14 +3,21 @@ import io
 import json
 import tempfile
 import unittest
-from unittest.mock import patch
-from subprocess import CompletedProcess
 import zipfile
+from importlib.util import find_spec
 from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import patch
 from uuid import uuid4
 
 from backend.drafts import DraftError
-from backend.evidence import dart_company, extract_document, pdf_tool, repo_signals, requires_pdf_path
+from backend.evidence import (
+    dart_company,
+    extract_document,
+    pdf_tool,
+    repo_signals,
+    requires_pdf_path,
+)
 from backend.history import History, HistoryError
 
 
@@ -84,6 +91,40 @@ class PortfolioTest(unittest.TestCase):
             self.assertEqual(consent.exception.code, "temporary_file_required")
         doc = extract_document({**sample, "allowTemporaryFile": True})
         self.assertIn("12 test cases", doc["pages"][0]["text"])
+
+    @unittest.skipUnless(find_spec("pypdf"), "pypdf fallback unavailable")
+    def test_python_pdf_fallback_does_not_write_a_temporary_pdf(self):
+        sample = upload("demo.pdf", one_page_pdf())
+        with (
+            patch("backend.evidence.pdf_tool", return_value=None),
+            patch(
+                "backend.evidence.tempfile.TemporaryDirectory",
+                side_effect=AssertionError,
+            ),
+        ):
+            doc = extract_document(sample)
+        self.assertEqual(
+            doc["pages"], [{"page": 1, "text": "Evidence: 12 test cases."}]
+        )
+
+    @unittest.skipUnless(find_spec("pypdf"), "pypdf fallback unavailable")
+    def test_python_pdf_fallback_preserves_page_numbers_and_preview_limit(self):
+        from pypdf import PdfReader, PdfWriter
+
+        original = PdfReader(io.BytesIO(one_page_pdf()))
+        output = io.BytesIO()
+        writer = PdfWriter()
+        writer.add_blank_page(width=200, height=200)
+        for _ in range(31):
+            writer.add_page(original.pages[0])
+        writer.write(output)
+        sample = upload("demo.pdf", output.getvalue())
+        with (
+            patch("backend.evidence.pdf_tool", return_value="unusable-pdftotext"),
+            patch("backend.evidence.requires_pdf_path", side_effect=FileNotFoundError),
+        ):
+            pages = extract_document(sample)["pages"]
+        self.assertEqual([page["page"] for page in pages], list(range(2, 31)))
 
     def test_repository_checks_link_to_observed_object(self):
         def fetch(host, path):

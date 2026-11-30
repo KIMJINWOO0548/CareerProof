@@ -9,13 +9,13 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 import threading
 import time
-import tempfile
-from contextlib import nullcontext
-from functools import lru_cache
 import zipfile
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote, urlencode
 from xml.etree import ElementTree as ET
@@ -24,6 +24,8 @@ from .drafts import DraftError
 
 FILE_LIMIT = 5 * 1024 * 1024
 TEXT_LIMIT = 100_000
+PDF_PAGE_LIMIT = 30
+PDF_FALLBACK_UNAVAILABLE = 3
 _cache = {}
 _lock = threading.Lock()
 
@@ -67,34 +69,75 @@ def pdf_tool():
 
 @lru_cache(maxsize=2)
 def requires_pdf_path(tool):
-    version = subprocess.run([tool, "-v"], capture_output=True, timeout=3,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    version = subprocess.run(
+        [tool, "-v"],
+        check=False,
+        capture_output=True,
+        timeout=3,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
     banner = (version.stdout + version.stderr).lower()
+    if version.returncode and b"pdftotext version" not in banner:
+        raise OSError("pdftotext is unavailable")
     # Poppler also credits Glyph & Cog but accepts '-' as its input stream.
     return b"glyph & cog" in banner and b"poppler" not in banner
 
 
 def pdf_pages(content, allow_temporary):
-    tool = pdf_tool()
-    if not tool:
-        raise DraftError(422, "PDF 추출기 pdftotext를 찾을 수 없습니다. Docker 구성을 쓰거나 텍스트를 붙여 넣으세요.")
     if b"%PDF-" not in content[:1024]:
         raise DraftError(422, "PDF 파일 형식을 확인하세요.")
+    tool = pdf_tool()
+    if tool:
+        try:
+            raw, status = native_pdf_preview(tool, content, allow_temporary)
+        except (OSError, subprocess.TimeoutExpired):
+            tool = None
+    if not tool:
+        raw, status = read_pdf_process(
+            [sys.executable, "-m", "backend.pdf_fallback"], content
+        )
+        if status == PDF_FALLBACK_UNAVAILABLE:
+            raise DraftError(
+                422,
+                "PDF 추출기를 찾을 수 없습니다. 소스 실행 환경에서 python -m pip install -r requirements.txt를 실행하거나 원문을 붙여 넣으세요.",
+            )
+    if status:
+        raise DraftError(
+            422,
+            "PDF를 읽을 수 없습니다. 암호·손상 여부를 확인하거나 원문을 붙여 넣으세요.",
+        )
+    return extracted(
+        raw.decode("utf-8", errors="replace").split("\f"),
+        "pdf",
+        f"앞 {PDF_PAGE_LIMIT}쪽까지 추출합니다. 표의 열 순서와 이미지 속 글은 원본과 대조하세요.",
+    )
+
+
+def native_pdf_preview(tool, content, allow_temporary):
     on_disk = requires_pdf_path(tool)
     if on_disk and not allow_temporary:
-        raise DraftError(422, "이 기기의 PDF 추출기는 임시 파일을 사용합니다. 허용하거나 텍스트를 직접 붙여 넣으세요.", "temporary_file_required")
-    with (tempfile.TemporaryDirectory(prefix="careerproof-pdf-") if on_disk else nullcontext(None)) as directory:
-        source = "-"
-        if directory:
-            source = str(Path(directory) / "document.pdf")
-            Path(source).write_bytes(content)
-        return read_pdf_process(tool, source, content)
+        raise DraftError(
+            422,
+            "이 기기의 PDF 추출기는 임시 파일을 사용합니다. 허용하거나 텍스트를 직접 붙여 넣으세요.",
+            "temporary_file_required",
+        )
+    command = [tool, "-f", "1", "-l", str(PDF_PAGE_LIMIT), "-layout", "-enc", "UTF-8"]
+    if not on_disk:
+        return read_pdf_process([*command, "-", "-"], content)
+    with tempfile.TemporaryDirectory(prefix="careerproof-pdf-") as directory:
+        source = Path(directory) / "document.pdf"
+        source.write_bytes(content)
+        return read_pdf_process([*command, str(source), "-"], None)
 
 
-def read_pdf_process(tool, source, content):
-    with subprocess.Popen([tool, "-f", "1", "-l", "30", "-layout", "-enc", "UTF-8", source, "-"],
-                          stdin=subprocess.PIPE if source == "-" else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
+def read_pdf_process(command, content):
+    with subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL if content is None else subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    ) as process:
         # Close the reader at the preview limit, even for large compressed streams.
         def feed():
             if process.stdin is None:
@@ -114,13 +157,11 @@ def read_pdf_process(tool, source, content):
             clipped = len(raw) > 4 * TEXT_LIMIT
             if clipped:
                 process.kill()
-            if process.wait() and not clipped:
-                raise DraftError(422, "PDF를 읽을 수 없습니다. 암호·손상 여부를 확인하거나 원문을 붙여 넣으세요.")
+            status = process.wait()
         finally:
             timer.cancel()
             writer.join(timeout=1)
-    return extracted(raw.decode("utf-8", errors="replace").split("\f"), "pdf",
-                     "앞 30쪽까지 추출합니다. 표의 열 순서와 이미지 속 글은 원본과 대조하세요.")
+    return raw, 0 if clipped else status
 
 
 def xml_pages(content, kind):
