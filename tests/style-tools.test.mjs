@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { compareNgrams } from "../frontend/style-tools.js";
+import { compareNgrams, reviewStyleSample } from "../frontend/style-tools.js";
 import { addFact, addQuestion, backupWorkspace, confirmFact, createWorkspace, recordExternalReview, restoreWorkspace, saveRevision } from "../frontend/workspace.js";
 
 test("4-token comparison reports only exact shared spans and an explicit denominator", () => {
@@ -17,6 +17,23 @@ test("punctuation and overlapping matching windows retain the reference offsets"
   const result = compareNgrams("첫째, 둘째 셋째 넷째 다섯째", reference);
   assert.equal(result.ratio, 1);
   assert.deepEqual(result.sourceSpans.map(s => reference.slice(s.start, s.end)), ["첫째 둘째 셋째 넷째", "둘째 셋째 넷째 다섯째"]);
+});
+
+test("local style review abstains below 300 characters without treating common phrasing as author evidence", () => {
+  const result = reviewStyleSample("이를 통해 답변을 정리했습니다.");
+  assert.equal(result.abstain, true);
+  assert.deepEqual(result.findings, []);
+  assert.equal(result.chars, 17);
+});
+
+test("local style review returns exact rule excerpts after a supplementary Unicode character", () => {
+  const text = `🧪 이를 통해 문의를 정리했습니다. ${"고객 요청에 따라 주문별 처리 시각을 기록했다. ".repeat(13)}`;
+  const result = reviewStyleSample(text);
+  assert.equal(result.abstain, false);
+  const finding = result.findings.find(item => item.rule === "cliche_phrase");
+  assert.equal(finding.quote, "이를 통해");
+  assert.match(finding.reason, /자주 쓰이는 표현/);
+  assert.equal(Object.hasOwn(result, "total"), false);
 });
 
 test("external scores attach to a saved revision and survive backup restore", () => {
