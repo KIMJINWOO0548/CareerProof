@@ -10,6 +10,28 @@ from backend.job_posting import (
 
 
 class JobPostingTests(unittest.TestCase):
+    def test_role_heading_scope_keeps_visible_document_order_without_active_content(
+        self,
+    ):
+        result = import_job_posting(
+            {
+                "html": """
+        <main><h1>신입 공채</h1>
+        <h2>AI/데이터</h2><h3>자격요건</h3><ul><li>Python 구현 경험</li></ul>
+        <h2>영업지원</h2><h3>자격요건</h3><ul><li>고객 관리 경험</li></ul>
+        <h2>공통 응시자격</h2><div>학사 이상</div>
+        <h2 hidden>비공개 직무</h2><script>alert(1)</script></main>
+        """
+            }
+        )
+        self.assertIn(
+            "## AI/데이터\n### 자격요건\n- Python 구현 경험", result["roleText"]
+        )
+        self.assertIn("## 영업지원\n### 자격요건\n- 고객 관리 경험", result["roleText"])
+        self.assertIn("## 공통 응시자격\n학사 이상", result["roleText"])
+        self.assertNotIn("비공개 직무", result["roleText"])
+        self.assertNotIn("alert(1)", result["roleText"])
+
     def test_supported_detail_paths_discard_tracking_and_fragments(self):
         links = {
             "https://www.wanted.co.kr/wd/12345?referer=app#footer": "https://www.wanted.co.kr/wd/12345",

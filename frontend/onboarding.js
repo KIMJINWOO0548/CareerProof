@@ -1,7 +1,7 @@
 import { countText } from "./analysis.js";
 import { base64File, postEvidence } from "./evidence-api.js";
 import { newEvidenceCandidates, pdfFactCandidates } from "./fact-evidence-import.js";
-import { emptyResearch, matchRequirements, parseJobDescription, termsIn } from "./research.js";
+import { emptyResearch, jobPostingRoleOptions, matchRequirements, parseJobDescription, selectJobPostingRole, termsIn } from "./research.js";
 import { questionGuide } from "./writer-guide.js";
 import { addFacts, addQuestion, createWorkspace, saveRevision, setApplicationState, setResearch } from "./workspace.js";
 
@@ -29,13 +29,14 @@ function draftStarter(question, facts, matches) {
   return [fullDraft, shortDraft].find(text => !countText(text, question.rule).violations.length) ?? "";
 }
 
-export function buildOnboardingProject(filename, extraction, posting) {
+export function buildOnboardingProject(filename, extraction, posting, roleIndex = posting.roleScope?.selected) {
+  const { text, ...jobPosting } = selectJobPostingRole(posting, roleIndex);
+  const selectedRole = jobPosting.roleScope?.roles[roleIndex]?.title;
   const workspace = createWorkspace({
-    company: posting.organization.trim().slice(0, 200) || "회사 미확인",
-    role: posting.title.trim().slice(0, 200) || "지원 직무 미확인",
+    company: jobPosting.organization.trim().slice(0, 200) || "회사 미확인",
+    role: selectedRole ?? (jobPosting.title.trim().slice(0, 200) || "지원 직무 미확인"),
   });
-  const { text, ...jobPosting } = posting;
-  setResearch(workspace, { ...emptyResearch(), jdText: text, ...(jobPosting.source ? { jobPosting } : {}) });
+  setResearch(workspace, { ...emptyResearch(), jdText: text, ...(jobPosting.source || jobPosting.roleScope ? { jobPosting } : {}) });
   if (jobPosting.deadline) setApplicationState(workspace, { deadline: jobPosting.deadline });
 
   const { candidates, truncated } = pdfFactCandidates(filename, extraction);
@@ -66,10 +67,11 @@ async function extractResume(file, allowTemporaryFile, signal) {
   }, {}, signal);
 }
 
-export function mountOnboarding(container, { onCreate }) {
+export function mountOnboarding(container, { onCreate, showSample = false }) {
   container.innerHTML = `<section class="quick-start" aria-labelledby="quick-start-title">
     <header class="quick-start-header">
-      <h2 id="quick-start-title">이력서와 공고로 시작</h2>
+      <div class="row-between"><h2 id="quick-start-title">이력서와 공고로 시작</h2>
+        ${showSample ? '<button type="button" class="btn secondary" data-action="demo">샘플 데이터로 바로 보기</button>' : ""}</div>
       <p>PDF에서 사실 후보를 뽑고, 공고와 얼마나 관련 있는지 살핀 뒤 첫 문항 초안을 만듭니다.</p>
     </header>
     <form data-quick-start-form class="form-flow">
@@ -93,6 +95,10 @@ export function mountOnboarding(container, { onCreate }) {
       </div>
     </form>
     <p class="status-message" role="status" data-quick-start-status></p>
+    <label class="field quick-start-role" hidden><span>지원 직무</span>
+      <select data-quick-start-role aria-describedby="quick-start-role-note"></select>
+      <small id="quick-start-role-note">선택한 직무와 공통 요건으로 매칭과 초안을 준비합니다.</small>
+    </label>
     <section class="quick-start-result" aria-labelledby="quick-start-result-title" hidden>
       <h3 id="quick-start-result-title" tabindex="-1">검토용 초안</h3>
       <dl class="quick-start-metrics">
@@ -116,16 +122,18 @@ export function mountOnboarding(container, { onCreate }) {
   const resumeFallback = form.querySelector("[data-quick-start-resume-fallback]");
   const fallback = form.querySelector("[data-quick-start-fallback]");
   const status = container.querySelector("[data-quick-start-status]");
+  const role = container.querySelector("[data-quick-start-role]");
   const preview = container.querySelector(".quick-start-result");
   const open = preview.querySelector("[data-quick-start-open]");
   let pending;
   let extraction;
   let importedPosting;
+  let roleInput;
   let project;
 
   container.closest("dialog")?.addEventListener("close", () => {
     pending?.abort();
-    pending = extraction = importedPosting = project = undefined;
+    pending = extraction = importedPosting = roleInput = project = undefined;
     form.reset();
     preview.hidden = true;
   }, { once: true });
@@ -143,9 +151,40 @@ export function mountOnboarding(container, { onCreate }) {
 
   function clearPreview() {
     preview.hidden = true;
+    role.parentElement.hidden = true;
+    roleInput = undefined;
     project = undefined;
     showStatus();
   }
+
+  function showPreview({ filename, extracted, job }, roleIndex) {
+    const result = buildOnboardingProject(filename, extracted, job, roleIndex);
+    const { workspace, question, draft, match } = result;
+    project = workspace;
+    preview.querySelector("[data-quick-start-facts]").textContent = `${workspace.facts.length}건 · 검토 필요`;
+    preview.querySelector("[data-quick-start-score]").textContent = match.score === null ? "비교할 필수 요건 없음" : `${match.score}%`;
+    const scope = workspace.research.jobPosting?.roleScope;
+    const scopeNote = scope && !scope.roles[scope.selected].text ? "직무별 요건을 찾지 못해 공통 요건만 반영했습니다. " : "";
+    preview.querySelector("[data-quick-start-match]").textContent = scopeNote + (match.total ?
+      `필수 요건 ${match.total}건 중 이력서에 같은 기술어가 있는 요건 ${match.related}건 · 확인된 사실로 충족 ${match.confirmed}건` :
+      "공고 원문에서 필수 요건을 확인한 뒤 직접 비교하세요.");
+    preview.querySelector("[data-quick-start-source]").textContent = [workspace.company, workspace.role,
+      workspace.application?.deadline && `마감 ${workspace.application.deadline}`].filter(Boolean).join(" · ");
+    preview.querySelector("[data-quick-start-question]").textContent = result.inferredQuestion ?
+      `연습 문항 · ${question.title}` : question.title;
+    preview.querySelector("[data-quick-start-draft]").textContent = draft.text ||
+      "이 문항의 짧은 분량 제한을 확인하고, 경험 한 가지부터 직접 정리하세요.";
+    showStatus([extracted.warning, result.truncated && "이력서 앞쪽의 사실 후보 500건까지 읽었습니다."].filter(Boolean).join(" "));
+    preview.hidden = false;
+  }
+
+  role.addEventListener("change", () => {
+    if (!roleInput || !role.value) return;
+    preview.hidden = true;
+    project = undefined;
+    try { showPreview(roleInput, Number(role.value)); }
+    catch (error) { showStatus(error.message, true); }
+  });
 
   resume.addEventListener("change", () => {
     temporaryOption.hidden = true;
@@ -225,23 +264,21 @@ export function mountOnboarding(container, { onCreate }) {
         showStatus(messages.join("\n"), true);
         return;
       }
-      const result = buildOnboardingProject(resumeText ? "붙여넣은 이력서" : file.name, pdf.value, pastedPosting || importedPosting);
-      const { workspace, question, draft, match } = result;
-      project = workspace;
-      preview.querySelector("[data-quick-start-facts]").textContent = `${workspace.facts.length}건 · 검토 필요`;
-      preview.querySelector("[data-quick-start-score]").textContent = match.score === null ? "비교할 필수 요건 없음" : `${match.score}%`;
-      preview.querySelector("[data-quick-start-match]").textContent = match.total ?
-        `필수 요건 ${match.total}건 중 이력서에 같은 기술어가 있는 요건 ${match.related}건 · 확인된 사실로 충족 ${match.confirmed}건` :
-        "공고 원문에서 필수 요건을 확인한 뒤 직접 비교하세요.";
-      preview.querySelector("[data-quick-start-source]").textContent = [workspace.company, workspace.role,
-        workspace.application?.deadline && `마감 ${workspace.application.deadline}`].filter(Boolean).join(" · ");
-      preview.querySelector("[data-quick-start-question]").textContent = result.inferredQuestion ?
-        `연습 문항 · ${question.title}` : question.title;
-      preview.querySelector("[data-quick-start-draft]").textContent = draft.text ||
-        "이 문항의 짧은 분량 제한을 확인하고, 경험 한 가지부터 직접 정리하세요.";
-      showStatus([pdf.value.warning, result.truncated && "이력서 앞쪽의 사실 후보 500건까지 읽었습니다."].filter(Boolean).join(" "));
-      preview.hidden = false;
-      preview.querySelector("h3").focus();
+      const input = { filename: resumeText ? "붙여넣은 이력서" : file.name, extracted: pdf.value, job: pastedPosting || importedPosting };
+      const roles = jobPostingRoleOptions(input.job);
+      if (roles.length) {
+        roleInput = input;
+        const placeholder = new Option("지원할 직무를 선택하세요", "");
+        placeholder.disabled = true;
+        role.replaceChildren(placeholder, ...roles.map(({ title }, index) => new Option(title, String(index))));
+        role.value = "";
+        role.parentElement.hidden = false;
+        showStatus();
+        role.focus();
+      } else {
+        showPreview(input);
+        preview.querySelector("h3").focus();
+      }
     } catch (error) {
       if (pending === controller && container.isConnected) showStatus(error.message, true);
     } finally {

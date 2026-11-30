@@ -1,5 +1,5 @@
 import { addFact, addQuestion, setResearch } from "./workspace.js";
-import { emptyResearch, parseJobDescription, matchRequirements, prioritizedActions, portfolioCandidates } from "./research.js";
+import { emptyResearch, parseJobDescription, matchRequirements, prioritizedActions, portfolioCandidates, jobPostingRoleOptions, selectJobPostingRole } from "./research.js";
 import { base64File, postEvidence as post } from "./evidence-api.js";
 
 function node(tag, text, className) {
@@ -36,9 +36,29 @@ function safeLink(parent, title, url) {
 function renderPostingMeta(host, posting) {
   host.replaceChildren();
   if (!posting) return;
-  const details = [posting.title, posting.organization, posting.deadline && `마감일 ${posting.deadline}`].filter(Boolean);
+  const scope = posting.roleScope;
+  const selectedRole = scope?.roles[scope.selected]?.title;
+  const details = [posting.title, posting.organization, selectedRole && `선택 직무 ${selectedRole}`, posting.deadline && `마감일 ${posting.deadline}`].filter(Boolean);
   if (details.length) host.append(node("p", details.join(" · "), "metadata"));
   if (posting.source) safeLink(host, "가져온 공고 열기", posting.source);
+}
+
+function addRoleChoice(host, roles, onChange, selected) {
+  const label = node("label", null, "field");
+  label.append(node("span", "지원 직무"));
+  const input = node("select");
+  const blank = node("option", "지원 직무 선택");
+  blank.value = "";
+  input.append(blank);
+  for (const [index, role] of roles.entries()) {
+    const option = node("option", role.title);
+    option.value = String(index);
+    input.append(option);
+  }
+  input.value = selected === undefined ? "" : String(selected);
+  input.addEventListener("change", () => onChange(input.value === "" ? undefined : Number(input.value)));
+  label.append(input);
+  host.append(label, node("p", "선택한 직무와 공통 요건·문항을 매칭에 사용합니다.", "metadata"));
 }
 
 function jobImportPanel(onApply, hasCurrentPosting) {
@@ -88,7 +108,7 @@ function jobImportPanel(onApply, hasCurrentPosting) {
       const posting = await post("/api/job-posting", payload, {}, pending.signal);
       if (request !== pending || !area.isConnected) return;
       showPreview(posting);
-      showStatus("가져온 내용과 분량을 확인하세요.");
+      showStatus(jobPostingRoleOptions(posting).length ? "공고에 포함된 직무 중 지원할 직무를 선택하세요." : "가져온 내용과 분량을 확인하세요.");
     } catch (error) {
       if (request === pending && area.isConnected) showStatus(error.message, true);
     } finally {
@@ -102,35 +122,57 @@ function jobImportPanel(onApply, hasCurrentPosting) {
   }
 
   function showPreview(posting) {
-    const parsed = parseJobDescription(posting.text);
     const name = node("h3", "가져온 공고 미리보기");
     const metadata = node("div", null, "job-posting-meta");
     renderPostingMeta(metadata, posting);
     preview.append(name, metadata);
-    const sections = [
-      ["필수·업무", parsed.requirements.filter(row => row.priority === "required").map(row => row.text)],
-      ["우대사항", parsed.requirements.filter(row => row.priority === "preferred").map(row => row.text)],
-      ["지원 문항", parsed.questions.map(row => `${row.title}${row.inferredCharLimit ? "" : ` (${row.limit}자)`}`)],
-    ];
+    const roles = jobPostingRoleOptions(posting);
     const grid = node("div", null, "job-preview-sections");
-    for (const [label, items] of sections) {
-      const section = node("section"); section.append(node("h4", `${label} ${items.length}건`));
-      if (items.length) {
-        const list = node("ul");
-        for (const item of items) list.append(node("li", item));
-        section.append(list);
-      }
-      grid.append(section);
+    let picked;
+    if (roles.length) {
+      addRoleChoice(preview, roles, roleIndex => {
+        picked = roleIndex === undefined ? undefined : selectJobPostingRole(posting, roleIndex);
+        apply.disabled = !picked;
+        showSections(picked);
+        showStatus(picked ? "선택한 직무에 적용할 내용을 확인하세요." : "지원할 직무를 선택하세요.");
+      });
+    } else {
+      picked = selectJobPostingRole(posting);
     }
+    preview.append(grid);
     const text = node("details", null, "action-details");
-    text.append(node("summary", "가져온 공고 텍스트"), node("p", posting.text, "plain-output"));
-    preview.append(grid, text);
-    if (hasCurrentPosting()) preview.append(node("p", "적용하면 이 프로젝트의 공고 원문이 바뀝니다.", "metadata"));
-    button(preview, "검토한 공고 적용", () => {
-      try { onApply(posting); reset(); }
+    text.append(node("summary", "가져온 전체 공고 텍스트"), node("p", posting.roleText ?? posting.text, "plain-output"));
+    preview.append(text);
+    if (hasCurrentPosting()) preview.append(node("p", "적용하면 이 프로젝트의 공고가 바뀝니다.", "metadata"));
+    const apply = button(preview, "검토한 공고 적용", () => {
+      if (!picked) return;
+      try { onApply(picked); reset(); }
       catch (error) { showStatus(error.message, true); }
     }, true);
+    apply.disabled = !picked;
+    showSections(picked);
     preview.hidden = false;
+
+    function showSections(candidate) {
+      grid.replaceChildren();
+      grid.hidden = !candidate;
+      if (!candidate) return;
+      const parsed = parseJobDescription(candidate.text);
+      const sections = [
+        ["필수·업무", parsed.requirements.filter(row => row.priority === "required").map(row => row.text)],
+        ["우대사항", parsed.requirements.filter(row => row.priority === "preferred").map(row => row.text)],
+        ["지원 문항", parsed.questions.map(row => `${row.title}${row.inferredCharLimit ? "" : ` (${row.limit}자)`}`)],
+      ];
+      for (const [label, items] of sections) {
+        const section = node("section"); section.append(node("h4", `${label} ${items.length}건`));
+        if (items.length) {
+          const list = node("ul");
+          for (const item of items) list.append(node("li", item));
+          section.append(list);
+        }
+        grid.append(section);
+      }
+    }
   }
 
   function reset() {
@@ -216,21 +258,54 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
 
     const sourceDetails = node("section", null, "jd-source research-section form-flow");
     const jdInput = field(sourceDetails, "채용 공고 원문", research.jdText ?? "", "textarea"); jdInput.rows = 8; jdInput.maxLength = 50000; jdInput.setAttribute("aria-describedby", "jd-source-help");
-    const sourceHelp = node("p", "원문은 이 작업 파일에 저장됩니다. 추출된 요건과 작성 문항을 원문과 대조할 수 있습니다.", "metadata"); sourceHelp.id = "jd-source-help"; sourceDetails.append(sourceHelp);
+    const sourceHelp = node("p", "원문은 작업 파일에 저장됩니다. 여러 직무를 자동으로 구분하기 어렵다면 각 구간 앞에 ‘직무: 직무명’을 적으세요.", "metadata"); sourceHelp.id = "jd-source-help"; sourceDetails.append(sourceHelp);
     const sourceMeta = node("div", null, "job-posting-meta");
-    sourceDetails.append(sourceMeta);
+    const roleChoices = node("div", null, "form-flow");
+    sourceDetails.append(sourceMeta, roleChoices);
     renderPostingMeta(sourceMeta, research.jobPosting);
-    button(sourceDetails, "공고 저장 · 요구사항 갱신", guard(() => {
-      const jobPosting = jdInput.value === workspace.research?.jdText ? workspace.research.jobPosting : undefined;
-      save({ jdText: jdInput.value, jobPosting });
-      renderPostingMeta(sourceMeta, jobPosting);
-      renderRequirements(); tell("공고를 저장하고 요구사항을 갱신했습니다.");
+    let roleIndex;
+    const saveSource = button(sourceDetails, "공고 저장 · 요구사항 갱신", guard(() => {
+      applyPosting(selectJobPostingRole(sourcePosting(), roleIndex));
+      tell("공고를 저장하고 요구사항을 갱신했습니다.");
     }), true);
-    const importHost = jobImportPanel(({ text, ...jobPosting }) => {
+    jdInput.addEventListener("input", updateRoleChoices);
+    updateRoleChoices();
+
+    function sourcePosting() {
+      const { jdText, jobPosting } = workspace.research ?? {};
+      if (jdInput.value === jdText && jobPosting) return { ...jobPosting, text: jdInput.value };
+      return { text: jdInput.value, source: "", title: "", organization: "", deadline: "" };
+    }
+
+    function updateRoleChoices() {
+      const posting = sourcePosting();
+      const roles = jobPostingRoleOptions(posting);
+      roleIndex = posting.roleScope?.selected;
+      roleChoices.replaceChildren();
+      saveSource.disabled = roles.length > 0 && roleIndex === undefined;
+      if (!roles.length) return;
+      addRoleChoice(roleChoices, roles, index => {
+        roleIndex = index;
+        saveSource.disabled = index === undefined;
+      }, roleIndex);
+      if (posting.roleScope) {
+        const original = node("details", null, "action-details");
+        original.append(node("summary", "가져온 전체 공고 텍스트"), node("p", posting.roleScope.rawText, "plain-output"));
+        roleChoices.append(original);
+      }
+    }
+
+    function applyPosting({ text, ...metadata }) {
+      const jobPosting = Object.values(metadata).some(Boolean) ? metadata : undefined;
       save({ jdText: text, jobPosting });
       jdInput.value = text;
       renderPostingMeta(sourceMeta, jobPosting);
+      updateRoleChoices();
       renderRequirements();
+    }
+
+    const importHost = jobImportPanel(posting => {
+      applyPosting(posting);
       selectTool(null);
       toolEntries.at(-1).control.focus();
       tell("검토한 공고를 저장했습니다.");

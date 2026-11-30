@@ -67,6 +67,124 @@ const JOB_SECTION = /^(?:자격\s*요건|지원\s*자격|필수(?:\s*사항)?|�
 const LIST_MARKER = /^(?:[-•·▪*]\s*|\d+[.)\]]\s*)/u;
 const QUESTION_LIKE = /(?:설명|기술|작성|서술|소개|말해|적어).*(?:세요|시오|주십시오)|지원\s*동기|입사\s*후\s*포부/u;
 
+const ROLE_LIST = /^(?:(?:모집|채용|지원)(?:직무|분야|부문)|직무구분|모집직군|트랙)$/u;
+const ROLE_HEADER = /^(?:(?:모집|채용|지원)[ \t]*(?:직무|분야|부문)|직무|직군|트랙|포지션)\s*[:：]\s*(.+)$/u;
+const ROLE_SECTION = [
+  [/^(?:주요업무|담당업무|업무내용|직무내용|역할|주요업무및역할|담당업무및역할|responsibilities)$/iu, "주요업무"],
+  [/^(?:자격요건|자격사항|자격|지원자격|응시자격|필수(?:사항|요건|역량|자격)?|요건|기본자격|requiredqualifications|qualifications|requirements)$/iu, "자격요건"],
+  [/^(?:우대(?:사항|요건|자격|조건)?|preferredqualifications|nicetohave)$/iu, "우대사항"],
+  [/^(?:지원(?:서)?문항|제출문항|자기소개서(?:문항|항목)?|applicationquestions)$/iu, "지원 문항"],
+];
+const ROLE_SCOPE_LIMIT = 50000;
+const ROLE_COUNT_LIMIT = 30;
+const ROLE_BULLET = /^(?:[-•·▪*●ㆍ○]+\s*|\d+[.)\]]\s*)/u;
+
+function roleSection(value) {
+  const [label, hint] = value.split(/\s*[:：]\s*(.+)/u, 2);
+  const compact = label.replace(/\s+/gu, "");
+  const common = /^(?:공통|전직무(?:공통)?|모든직무(?:공통)?)/u.test(compact);
+  const key = common ? compact.replace(/^(?:전직무|모든직무)?공통|^(?:전직무|모든직무)/u, "") : compact;
+  const section = ROLE_SECTION.find(([pattern]) => pattern.test(key))?.[1];
+  if (section) return { section, common, hint };
+  if (common && /^(?:사항|항목)?$/u.test(key)) return { section: "", common, hint };
+  return null;
+}
+
+function jobScopeRows(text) {
+  const lines = text.replace(/\r\n?/gu, "\n").split("\n");
+  return lines.map((line, index) => {
+    const raw = line.trim();
+    const decorated = /^(?:#{1,6}\s+|\[.+\]$|【.+】$|■\s*)/u.test(raw);
+    const listed = ROLE_BULLET.test(raw);
+    const label = raw.replace(/^(?:#{1,6}\s+|■\s*)/u, "").replace(ROLE_BULLET, "")
+      .replace(/^[\[【]([^\]】]+)[\]】]\s*(.+)$/u, "$1: $2").replace(/^[\[【]|[\]】]$/gu, "").trim();
+    const separated = index === 0 || !lines[index - 1].trim();
+    return { label, decorated, listed, separated, section: roleSection(label) };
+  }).filter(row => row.label);
+}
+
+function roleTitle(value) {
+  const title = value.trim();
+  if (!title || title.length > 80 || title.split(/\s+/u).length > 10 || !/\p{L}/u.test(title) ||
+      /^(?:신입|경력|채용|모집|전형|접수|근무|급여|복리|담당업무|주요업무|인재상|상세|지원방법)|[.!?](?:\s|$)|(?:세요|시오|습니다)$|(?:이상|이하|우대|필수|가능|경험|자격)\s*$/u.test(title)) return "";
+  return title;
+}
+
+function collectRoleList(rows) {
+  const hasCommon = rows.some(row => row.section?.common);
+  for (const [index, row] of rows.entries()) {
+    const label = row.label.replace(/[\s:：]+/gu, "");
+    const explicit = ROLE_LIST.test(label);
+    if (!explicit && !(hasCommon && /^(?:담당업무|주요업무)$/u.test(label))) continue;
+    const names = [];
+    for (const item of rows.slice(index + 1)) {
+      if (!item.listed || item.section || item.decorated) break;
+      names.push(roleTitle(item.label));
+    }
+    const unambiguous = names.every(name => name && (explicit || !/(?:운영|관리|검증|수행|작성|대응)$/u.test(name)));
+    if (unambiguous && names.length >= 2 && new Set(names).size === names.length && names.length <= ROLE_COUNT_LIMIT) return names;
+  }
+  return [];
+}
+
+function splitJobRoles(text) {
+  if (typeof text !== "string" || text.length > ROLE_SCOPE_LIMIT) return null;
+  const rows = jobScopeRows(text);
+  const roleList = collectRoleList(rows);
+  const common = [];
+  const roleBodies = new Map();
+  let active = null;
+  let section = "";
+  for (const [index, row] of rows.entries()) {
+    if (row.section) {
+      if (row.section.common) active = common;
+      section = active ? row.section.section : "";
+      if (section && active.at(-1) !== section) active.push(section);
+      if (section && row.section.hint) active.push(`- ${row.section.hint}`);
+      continue;
+    }
+    const explicit = row.label.match(ROLE_HEADER)?.[1];
+    const nextSection = rows[index + 1]?.section;
+    const boundary = !row.listed && (row.decorated || row.separated || roleList.includes(row.label)) && nextSection && !nextSection.common;
+    const candidate = explicit || (boundary && roleTitle(row.label));
+    if (candidate && candidate.length <= 80) {
+      if (!roleBodies.has(candidate)) roleBodies.set(candidate, []);
+      active = roleBodies.get(candidate);
+      section = "";
+    } else if (row.decorated || /^(?:전형\s*(?:절차|단계)|지원\s*(?:방법|기간)|복리\s*후생|근무\s*(?:조건|지역)|접수\s*(?:방법|기간)|기타\s*사항)/u.test(row.label)) {
+      active = null;
+      section = "";
+    } else if (active && (section || (active !== common && row.listed))) {
+      if (!section) { section = "주요업무"; active.push(section); }
+      active.push(`- ${row.label}`);
+    }
+  }
+  const names = roleList.length ? roleList : [...roleBodies.keys()];
+  if (names.length < 2 || names.length > ROLE_COUNT_LIMIT) return null;
+  return { rawText: text, commonText: common.join("\n"), roles: names.map(title => ({ title, text: (roleBodies.get(title) ?? []).join("\n") })) };
+}
+
+function roleScopeFor(posting) {
+  return posting.roleScope ?? splitJobRoles(posting.roleText) ?? splitJobRoles(posting.text);
+}
+
+export function jobPostingRoleOptions(posting) {
+  return roleScopeFor(posting)?.roles ?? [];
+}
+
+function roleText(scope) {
+  return [scope.roles[scope.selected].text, scope.commonText].filter(Boolean).join("\n\n");
+}
+
+export function selectJobPostingRole(posting, roleIndex) {
+  const { text, source, title, organization, deadline } = posting;
+  const scope = roleScopeFor(posting);
+  if (!scope) return { text, source, title, organization, deadline };
+  if (!Number.isInteger(roleIndex) || roleIndex < 0 || roleIndex >= scope.roles.length) throw new Error("지원 직무를 선택하세요.");
+  const roleScope = { ...scope, selected: roleIndex };
+  return { text: roleText(roleScope), source, title, organization, deadline, roleScope };
+}
+
 function jobRows(text, source) {
   const lines = linesWithSpans(text, source);
   const rows = [];
@@ -661,14 +779,21 @@ export function validateResearch(value) {
   const url = v => { str(v, 2000); try { if (!["https:", "http:"].includes(new URL(v).protocol)) error(); } catch { error(); } };
   obj(value, ["jdText", "officialSources", "portfolio", "github", "dart", "requirementLinks", "jobPosting"]); str(value.jdText); list(value.officialSources, 30);
   if (value.jobPosting !== undefined) {
-    const { source, title, organization, deadline } = value.jobPosting ?? {};
-    obj(value.jobPosting, ["source", "title", "organization", "deadline"]);
+    const { source, title, organization, deadline, roleScope } = value.jobPosting ?? {};
+    obj(value.jobPosting, ["source", "title", "organization", "deadline", "roleScope"]);
     str(source, 500); str(title, 400); str(organization, 400); str(deadline, 10);
     if (source && (source !== source.trim() || !postingSources.some(pattern => pattern.test(source)))) error();
     if (deadline) {
       const date = new Date(`${deadline}T00:00:00Z`);
       if (!/^\d{4}-\d{2}-\d{2}$/u.test(deadline) || deadline.startsWith("0000") ||
           !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== deadline) error();
+    }
+    if (roleScope !== undefined) {
+      obj(roleScope, ["rawText", "commonText", "roles", "selected"]);
+      str(roleScope.rawText, ROLE_SCOPE_LIMIT); str(roleScope.commonText, ROLE_SCOPE_LIMIT); list(roleScope.roles, ROLE_COUNT_LIMIT);
+      if (roleScope.roles.length < 2 || !Number.isInteger(roleScope.selected) || roleScope.selected < 0 || roleScope.selected >= roleScope.roles.length) error();
+      for (const role of roleScope.roles) { obj(role, ["title", "text"]); str(role.title, 80); str(role.text, ROLE_SCOPE_LIMIT); if (!role.title.trim()) error(); }
+      if (roleText(roleScope) !== value.jdText || roleScope.roles.reduce((total, role) => total + role.text.length, roleScope.commonText.length) > 2 * ROLE_SCOPE_LIMIT) error();
     }
   }
   if (value.requirementLinks !== undefined) {

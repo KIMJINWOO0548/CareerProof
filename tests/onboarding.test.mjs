@@ -47,3 +47,19 @@ test("an unlabelled posting or a PDF without useful facts leads to an editing st
   assert.doesNotMatch(draft.text, /private@example|010-0000|김지원/u);
   assert.deepEqual(match, { confirmed: 0, related: 0, total: 0, score: null });
 });
+
+test("onboarding requires picking a role and keeps only that role's requirements and questions", () => {
+  const multi = { ...posting, source: "", text: [
+    "공통 자격요건", "- 학사 이상", "모집분야: 영업지원", "자격요건", "- 보험 영업 경험",
+    "모집분야: AI/데이터", "자격요건", "- SQL 활용 경험", "지원 문항", "- 분석 경험을 기술하세요. (500자 이내)",
+  ].join("\n") };
+  const resume = { pages: [{ page: 1, text: "SQL로 운영 데이터를 분석하고 분류 기준을 정리했습니다." }] };
+  assert.throws(() => buildOnboardingProject("이력서.pdf", resume, multi), /지원 직무/u);
+  const { workspace, question } = buildOnboardingProject("이력서.pdf", resume, multi, 1);
+  assert.equal(workspace.role, "AI/데이터");
+  assert.match(workspace.research.jdText, /학사 이상/u);
+  assert.match(workspace.research.jdText, /SQL/u);
+  assert.doesNotMatch(workspace.research.jdText, /보험 영업/u);
+  assert.equal(question.title, "분석 경험을 기술하세요.");
+  assert.equal(restoreWorkspace(backupWorkspace(workspace)).research.jobPosting.roleScope.selected, 1);
+});

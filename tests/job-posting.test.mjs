@@ -1,6 +1,45 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { emptyResearch, parseJobDescription, validateResearch } from "../frontend/research.js";
+import { emptyResearch, jobPostingRoleOptions, parseJobDescription, selectJobPostingRole, validateResearch } from "../frontend/research.js";
+
+const multiRoleText = [
+  "모집분야: 상품개발/보험계리", "자격요건", "- 보험계리 자격", "우대사항", "- 수리 통계 경험",
+  "모집분야: AI/데이터", "주요업무", "- Python으로 모델 개발", "자격요건", "- SQL 활용 경험", "지원 문항", "- 분석 경험을 기술하세요. (500자 이내)",
+  "모집분야: 영업지원", "자격요건", "- Salesforce 활용", "지원 문항", "- 고객 지원 경험을 기술하세요. (800자 이내)",
+  "공통 응시자격", "- 대졸 또는 졸업예정", "공통 우대사항", "- 보험업 이해",
+].join("\n");
+
+test("choosing a recruitment role keeps its work, requirements, questions and explicit common terms", () => {
+  const posting = { text: multiRoleText, source: "", title: "공개채용", organization: "가상 보험", deadline: "" };
+  assert.deepEqual(jobPostingRoleOptions(posting).map(role => role.title), ["상품개발/보험계리", "AI/데이터", "영업지원"]);
+  assert.throws(() => selectJobPostingRole(posting), /직무/);
+  const { text, ...jobPosting } = selectJobPostingRole(posting, 1);
+  assert.match(text, /Python으로 모델 개발/u);
+  assert.match(text, /SQL 활용 경험/u);
+  assert.match(text, /대졸 또는 졸업예정/u);
+  assert.match(text, /보험업 이해/u);
+  assert.doesNotMatch(text, /계리|Salesforce|고객 지원/u);
+  assert.deepEqual(parseJobDescription(text).questions.map(q => q.limit), [500]);
+  const stored = validateResearch({ ...emptyResearch(), jdText: text, jobPosting });
+  const changed = selectJobPostingRole(stored.jobPosting, 2);
+  assert.match(changed.text, /Salesforce/u);
+  assert.doesNotMatch(changed.text, /SQL|계리/u);
+  assert.equal(changed.roleScope.rawText, multiRoleText);
+});
+
+test("an official-style role list under responsibilities is not confused with required work", () => {
+  const text = "[담당 업무]\n- 경영지원\n- 상품개발/보험계리\n- AI/데이터\n[공통 응시자격]\n· 학사 이상\n[전형절차]\n- 서류전형";
+  const posting = { text, source: "", title: "공개채용", organization: "", deadline: "" };
+  assert.deepEqual(jobPostingRoleOptions(posting).map(role => role.title), ["경영지원", "상품개발/보험계리", "AI/데이터"]);
+  assert.equal(selectJobPostingRole(posting, 2).text, "자격요건\n- 학사 이상");
+  const single = { ...posting, text: "담당 업무\n- Linux 서버 운영\n- Docker 환경 관리\n자격요건\n- 3년 개발 경험" };
+  assert.deepEqual(jobPostingRoleOptions(single), []);
+  assert.deepEqual(selectJobPostingRole(single), single);
+  const singleHtml = { ...single, roleText: "## 담당 업무\nPostgreSQL 쿼리 튜닝\n## 자격요건\n관계형 데이터 모델링\n## 우대사항\n서버 운영 경험" };
+  assert.deepEqual(jobPostingRoleOptions(singleHtml), []);
+  const knownList = { ...posting, text: "[모집 직무]\n- 보험계리\n- 위험관리\n- AI/데이터\n[공통 응시자격]\n· 학사 이상" };
+  assert.deepEqual(jobPostingRoleOptions(knownList).map(role => role.title), ["보험계리", "위험관리", "AI/데이터"]);
+});
 
 test("job import metadata survives workspace restore and rejects noncanonical source URLs", () => {
   const research = {

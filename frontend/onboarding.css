@@ -19,6 +19,7 @@
   border-radius: 4px;
 }
 .quick-start form .metadata { margin: 0; }
+.quick-start-role { margin-block-start: 14px; }
 .quick-start [role="status"]:not(:empty) { margin: 14px 0 0; }
 .quick-start-result { margin-block-start: 18px; padding-block-start: 16px; border-block-start: 1px solid var(--border-default); }
 .quick-start-metrics { display: flex; flex-wrap: wrap; gap: 10px 32px; margin: 10px 0; }

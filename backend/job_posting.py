@@ -428,6 +428,12 @@ class PostingMarkup(HTMLParser):
             return
         if tag in BLOCKS:
             self.parts.append("\n")
+        if tag in {"h2", "h3", "h4", "h5", "h6"}:
+            self.parts.append("#" * int(tag[1]) + " ")
+        elif tag == "th" and attrs.get("scope") == "row":
+            self.parts.append("## ")
+        elif tag == "li":
+            self.parts.append("- ")
         if (not self.sk and tag == "h1") or (
             self.sk
             and tag == "h2"
@@ -464,11 +470,18 @@ class PostingMarkup(HTMLParser):
         if self.title_tag:
             self.title.append(data)
 
-    def lines(self):
+    def role_lines(self):
         return [
             line
             for raw in "".join(self.parts).splitlines()
             if (line := clean_text(raw))
+        ]
+
+    def lines(self):
+        return [
+            line
+            for row in self.role_lines()
+            if (line := re.sub(r"^(?:#{2,6}|-)(?:\s+|$)", "", row))
         ]
 
 
@@ -498,6 +511,9 @@ HEADINGS = {
         "필수 경험과 역량",
         "필요 역량 및 경험",
         "공통 요건",
+        "공통 응시자격",
+        "공통 지원자격",
+        "공통 자격요건",
         "기본 자격",
         "requirements",
         "qualifications",
@@ -681,12 +697,15 @@ def extract_posting(document, source):
     record = records[0] if records else {}
     lines = page.lines()
     sections, deadline = sections_from(lines)
+    role_lines = page.role_lines()
     description = record.get("description")
     if isinstance(description, str):
-        lines = PostingMarkup(description).lines()
-        fields, description_date = sections_from(lines)
+        description_page = PostingMarkup(description)
+        fields, description_date = sections_from(description_page.lines())
         deadline = deadline or description_date
         merge_sections(sections, fields)
+        if any(fields.values()) or not role_lines:
+            role_lines = description_page.role_lines()
     for section, name in (
         ("주요업무", "responsibilities"),
         ("자격요건", "qualifications"),
@@ -726,13 +745,21 @@ def extract_posting(document, source):
         sk_org, sk_deadline = sk_posting_metadata(lines, title)
         organization = organization or sk_org
         deadline = deadline or sk_deadline
-    return {
+    result = {
         "text": text,
         "source": source,
         "title": title[:200],
         "organization": organization[:200],
         "deadline": parse_date(record.get("validThrough")) or deadline,
     }
+    role_text = "\n".join(role_lines)
+    if (
+        role_text
+        and role_text != text
+        and len(role_text.encode("utf-16-le")) <= 2 * TEXT_LIMIT
+    ):
+        result["roleText"] = role_text
+    return result
 
 
 def import_job_posting(data, fetch=fetch_job_posting):
