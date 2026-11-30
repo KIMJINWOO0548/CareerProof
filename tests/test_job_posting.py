@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from backend.job_posting import (
     JobPostingError,
@@ -15,6 +16,9 @@ class JobPostingTests(unittest.TestCase):
             "https://recruit.wanted.co.kr/wd/12345": "https://recruit.wanted.co.kr/wd/12345",
             "https://www.jobkorea.co.kr/Recruit/GI_Read/12345?traceId=abc": "https://www.jobkorea.co.kr/Recruit/GI_Read/12345",
             "https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=12345&utm_source=app": "https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=12345",
+            "https://talent.hyundai.com/apply/applyView.hc?recuYy=2026&recuType=N2&recuCls=421&from=app": "https://talent.hyundai.com/apply/applyView.hc?recuCls=421&recuType=N2&recuYy=2026",
+            "https://www.skcareers.com/Recruit/Detail/R262457?track=1#jobs": "https://www.skcareers.com/Recruit/Detail/R262457",
+            "https://recruit.kakaobank.com/jobs/272465?recruitEmployeeTypes=intern": "https://recruit.kakaobank.com/jobs/272465",
         }
         for supplied, expected in links.items():
             with self.subTest(supplied=supplied):
@@ -29,6 +33,13 @@ class JobPostingTests(unittest.TestCase):
             "https://www.wanted.co.kr/wd/%2f12345",
             "https://www.jobkorea.co.kr/Recruit/GI_Read/",
             "https://www.saramin.co.kr/zf_user/jobs/view?rec_idx=1&rec_idx=2",
+            "https://talent.hyundai.com/apply/applyView.hc?recuCls=421&recuYy=2026",
+            "https://talent.hyundai.com/apply/applyView.hc?recuCls=421&recuType=N2&recuYy=2026&recuYy=2027",
+            "https://talent.hyundai.com/api/rec/AP-HM-FO-02800?recuCls=421&recuType=N2&recuYy=2026",
+            "https://www.skcareers.com/Recruit/Detail/",
+            "https://recruit.kakaobank.com/jobs",
+            "https://recruit.kakaobank.com/api/recruits/272465",
+            "https://recruit.kakaobank.com.example/jobs/272465",
         )
         for url in rejected:
             with self.subTest(url=url), self.assertRaises(JobPostingError):
@@ -50,6 +61,149 @@ class JobPostingTests(unittest.TestCase):
         ):
             with self.subTest(location=location):
                 self.assertIsNone(redirect_posting(posting, location))
+
+        hyundai = canonical_posting_url(
+            "https://talent.hyundai.com/apply/applyView.hc?recuCls=421&recuType=N2&recuYy=2026"
+        )
+        for query in (
+            "recuCls=421&recuType=N1&recuYy=2026",
+            "recuCls=421&recuType=N2&recuYy=2027",
+            "recuCls=422&recuType=N2&recuYy=2026",
+        ):
+            with self.subTest(query=query):
+                self.assertIsNone(redirect_posting(hyundai, f"?{query}"))
+
+    def test_sk_posting_extracts_title_company_end_of_period_and_sections(self):
+        html = """<header><h1>SK Careers</h1></header><main>
+        <h2>About the job</h2><p>조직 소개</p><p>기업 소개 문구</p>
+        <p>담당 업무 (지원 시 희망 트랙 선택)</p><ul><li>데이터 처리 플랫폼 구축</li></ul>
+        <h2>Who We're Looking For</h2><p>필요 역량 및 경험</p><ul><li>서비스 운영 경험</li></ul>
+        <h2>Preferred Qualifications</h2><p>우대사항</p><ul><li>배포 자동화 경험</li></ul>
+        <h2>Recruiting Process</h2><p>면접 안내</p>
+        <h2 class="box-title">가상 플랫폼 개발자</h2>
+        <div>지원 기간</div><div>November 10, 2026(Tue)~December 31, 2026(Thu)</div>
+        <div>회사</div><div>가상 SK 멤버사</div></main>"""
+        result = import_job_posting(
+            {"url": "https://www.skcareers.com/Recruit/Detail/R262457"},
+            fetch=lambda posting: (html, posting.url),
+        )
+        self.assertEqual(result["title"], "가상 플랫폼 개발자")
+        self.assertEqual(result["organization"], "가상 SK 멤버사")
+        self.assertEqual(result["deadline"], "2026-12-31")
+        self.assertEqual(
+            result["text"],
+            "주요업무\n- 데이터 처리 플랫폼 구축\n\n자격요건\n- 서비스 운영 경험\n\n우대사항\n- 배포 자동화 경험",
+        )
+
+    def test_hyundai_fetches_details_only_for_explicitly_public_postings(self):
+        url = (
+            "https://talent.hyundai.com/apply/applyView.hc"
+            "?recuCls=421&recuType=N2&recuYy=2026"
+        )
+        visibility = {
+            "status": 200,
+            "data": {"applySecret": {"recuNoticeSecretYn": "N"}},
+        }
+        details = {
+            "status": 200,
+            "data": {
+                "applyInfo": {
+                    "recuCls": 421,
+                    "recuType": "N2",
+                    "recuYy": "2026",
+                    "recuNoticeSecretYn": "N",
+                    "recuNoticeNm": "가상 개발자",
+                    "applyEndDt": "20261214",
+                    "privJdDtl": "<p>데이터 처리 플랫폼 구축</p>",
+                    "privMustReq": "<p>서비스 운영 경험</p>",
+                    "prefReq": "<p>배포 자동화 경험</p>",
+                }
+            },
+        }
+        with patch(
+            "backend.job_posting.fetch_posting_json", side_effect=[visibility, details]
+        ) as fetch:
+            result = import_job_posting({"url": url})
+        self.assertEqual(result["source"], url)
+        self.assertEqual(result["title"], "가상 개발자")
+        self.assertEqual(result["organization"], "현대자동차")
+        self.assertEqual(result["deadline"], "2026-12-14")
+        self.assertEqual(
+            result["text"],
+            "주요업무\n- 데이터 처리 플랫폼 구축\n\n자격요건\n- 서비스 운영 경험\n\n우대사항\n- 배포 자동화 경험",
+        )
+        self.assertEqual(len(fetch.call_args_list), 2)
+        for call, endpoint in zip(
+            fetch.call_args_list, ("AP-HM-FO-02900", "AP-HM-FO-02800")
+        ):
+            self.assertEqual(call.args[0], "talent.hyundai.com")
+            self.assertIn(f"/api/rec/{endpoint}?hgrCd=1&lang=ko&", call.args[1])
+            self.assertIn("recuCls=421&recuType=N2&recuYy=2026", call.args[1])
+            self.assertNotIn("pwd=", call.args[1])
+
+        for value in ("Y", "", None):
+            with (
+                self.subTest(value=value),
+                patch(
+                    "backend.job_posting.fetch_posting_json",
+                    return_value={
+                        "status": 200,
+                        "data": {"applySecret": {"recuNoticeSecretYn": value}},
+                    },
+                ) as fetch,
+                self.assertRaisesRegex(JobPostingError, "HTML이나 원문"),
+            ):
+                import_job_posting({"url": url})
+            fetch.assert_called_once()
+
+    def test_kakaobank_reads_only_the_requested_public_detail(self):
+        url = "https://recruit.kakaobank.com/jobs/272465"
+        details = {
+            "recruitNoticeSn": 272465,
+            "recruitNoticeName": "가상 데이터 분석가",
+            "receiveEndDatetime": "2026-12-01 23:59:59",
+            "contents": (
+                "<p>담당할 업무</p><p>고객 데이터 분석</p>"
+                "<p>필수 경험과 역량</p><p>데이터 분석 경험</p>"
+                "<p>우대사항</p><p>SQL 경험</p><p>근무 관련 정보</p><p>판교 근무</p>"
+            ),
+            "relatedNotices": [{"contents": "<p>지원자격</p><p>다른 공고의 자격</p>"}],
+        }
+        with patch(
+            "backend.job_posting.fetch_posting_json", return_value=details
+        ) as fetch:
+            result = import_job_posting({"url": f"{url}?recruitEmployeeTypes=intern"})
+        self.assertEqual(
+            fetch.call_args.args[:2], ("recruit.kakaobank.com", "/api/recruits/272465")
+        )
+        self.assertEqual(result["source"], url)
+        self.assertEqual(result["organization"], "카카오뱅크")
+        self.assertEqual(result["deadline"], "2026-12-01")
+        self.assertEqual(
+            result["text"],
+            "주요업무\n- 고객 데이터 분석\n\n자격요건\n- 데이터 분석 경험\n\n우대사항\n- SQL 경험",
+        )
+
+        details["recruitNoticeSn"] = 272466
+        with (
+            patch("backend.job_posting.fetch_posting_json", return_value=details),
+            self.assertRaisesRegex(JobPostingError, "HTML이나 원문"),
+        ):
+            import_job_posting({"url": url})
+
+    def test_public_api_redirects_trigger_the_fallback(self):
+        with (
+            patch(
+                "backend.job_posting.get_posting_response",
+                return_value=(
+                    None,
+                    "https://recruit.kakaobank.com/api/recruits/272466",
+                ),
+            ) as fetch,
+            self.assertRaisesRegex(JobPostingError, "HTML이나 원문"),
+        ):
+            import_job_posting({"url": "https://recruit.kakaobank.com/jobs/272465"})
+        fetch.assert_called_once()
 
     def test_html_without_request_preserves_only_reviewable_sections(self):
         html = """<nav><h2>자격요건</h2><p>메뉴에서 검색</p></nav>

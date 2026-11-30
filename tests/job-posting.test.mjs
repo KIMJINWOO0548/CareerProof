@@ -23,3 +23,19 @@ test("normalized imported text keeps section priorities and question length", ()
   ]);
   assert.equal(result.questions[0].limit, 500);
 });
+
+test("official corporate detail URLs survive workspace restore", () => {
+  const posting = { title: "백엔드 개발", organization: "가상 회사", deadline: "" };
+  const sources = [
+    "https://talent.hyundai.com/apply/applyView.hc?recuCls=421&recuType=N2&recuYy=2026",
+    "https://www.skcareers.com/Recruit/Detail/R262457",
+    "https://recruit.kakaobank.com/jobs/272465",
+  ];
+  for (const source of sources) {
+    const research = { ...emptyResearch(), jobPosting: { ...posting, source } };
+    assert.deepEqual(validateResearch(research), research);
+    for (const suffix of ["#details", "?tracking=1"]) {
+      assert.throws(() => validateResearch({ ...research, jobPosting: { ...posting, source: source + suffix } }));
+    }
+  }
+});

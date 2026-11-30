@@ -648,6 +648,9 @@ const postingSources = [
   /^https:\/\/(?:(?:www|recruit)\.)?wanted\.co\.kr\/wd\/[0-9]{1,18}$/u,
   /^https:\/\/(?:www\.)?jobkorea\.co\.kr\/Recruit\/GI_Read\/[0-9]{1,18}$/u,
   /^https:\/\/(?:www\.)?saramin\.co\.kr\/zf_user\/jobs\/(?:relay\/)?view\?rec_idx=[0-9]{1,18}$/u,
+  /^https:\/\/talent\.hyundai\.com\/apply\/applyView\.hc\?recuCls=[0-9]{1,8}&recuType=[A-Z][0-9]&recuYy=[0-9]{4}$/u,
+  /^https:\/\/www\.skcareers\.com\/Recruit\/Detail\/R[0-9]{6}$/u,
+  /^https:\/\/recruit\.kakaobank\.com\/jobs\/[0-9]{1,18}$/u,
 ];
 
 export function validateResearch(value) {

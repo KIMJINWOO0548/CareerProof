@@ -142,7 +142,7 @@ function jobImportPanel(onApply, hasCurrentPosting) {
     reset();
     urlInput.parentElement.hidden = select.value !== "url";
     htmlInput.parentElement.hidden = select.value !== "html";
-    help.textContent = select.value === "url" ? "사람인·원티드·잡코리아의 공개 상세 공고 URL을 지원합니다. 로그인이나 이미지로만 제공되는 공고는 복사한 HTML이나 원문을 사용하세요." :
+    help.textContent = select.value === "url" ? "사람인·원티드·잡코리아·현대자동차·SK Careers·카카오뱅크의 공개 상세 공고 URL을 지원합니다. 본문을 읽을 수 없는 공고는 HTML이나 원문을 붙여 넣으세요." :
       "본문이 들어 있는 HTML을 붙여 넣으세요. 외부 사이트를 조회하거나 HTML을 실행하지 않습니다.";
   }
   select.addEventListener("change", updateMethod);
