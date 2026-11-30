@@ -55,7 +55,7 @@ function renderMarkedAnswer(preview, text, issues) {
   preview.replaceChildren(fragment);
 }
 
-export function mountPasteDraft(dialog, { question, facts, charLimit, onApply }) {
+export function mountPasteDraft(dialog, { question, facts, charLimit, initialAnswer = "", onApply }) {
   const field = selector => dialog.querySelector(selector);
   const prepare = field("[data-prompt-prepare]");
   const redact = field("[data-prompt-redact]");
@@ -144,6 +144,10 @@ export function mountPasteDraft(dialog, { question, facts, charLimit, onApply })
     apply.disabled = results.hidden = false;
   };
   apply.onclick = () => { if (reviewed) onApply(reviewed); };
+  if (initialAnswer) {
+    answer.value = initialAnswer;
+    field("[data-answer-check]").click();
+  }
 }
 
 export function mountOllamaDiscovery(form) {

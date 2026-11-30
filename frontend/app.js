@@ -11,7 +11,7 @@ import { highlightAnswer, mountWriterReview } from "./writer-review.js";
 import { mountWriterProposal } from "./writer-proposal.js";
 import { mountWriterContext } from "./writer-context.js";
 import { mountProjectTree } from "./project-tree.js";
-import { exampleWorkspace } from "./demo.js";
+import { sampleTourWorkspace } from "./demo.js";
 import { mountCommittee } from "./committee-ui.js";
 import { createLoop } from "./loop.js";
 import { createRunJournal, ensureSession, flushRunJournals } from "./journal.js";
@@ -28,6 +28,7 @@ import {
 } from "./workspace.js";
 
 const stage = document.querySelector("#stage");
+const sampleTour = document.querySelector("#sample-tour");
 const dialog = document.querySelector("#review");
 const status = document.querySelector("#status");
 const notice = document.querySelector("#shell-notice");
@@ -38,6 +39,13 @@ const projectSwitcher = document.querySelector("#project-switcher");
 const tree = document.querySelector("#project-tree");
 const commandPalette = document.querySelector("#command-palette");
 const projects = [];
+const sampleSteps = [
+  { page: "resume", label: "A4 템플릿", hint: "미리보기에서 2단형이나 한국형 표형을 골라 보세요." },
+  { page: "research", label: "공고 매칭", hint: "C++ 장비 제어 요건에 연결된 시험일지 문장을 확인하세요." },
+  { page: "writer", label: "무키 초안", hint: "복붙 모드에서 응답을 점검하고 수치 근거를 비교하세요." },
+  { page: "applications", label: "면접 질문", hint: "제출한 이력서와 답변에서 나온 후속 질문을 살펴보세요." },
+];
+let sampleProject = null;
 let drafts = new Map();
 let loops = new Map();
 const recentWriter = new WeakMap();
@@ -340,10 +348,10 @@ window.addEventListener("pageshow", event => {
   }
 });
 
-function setWorkspace(next, needsFirstBackup = false) {
+function setWorkspace(next, needsFirstBackup = false, page = next.questions.length ? "writer" : "facts") {
   activateProject({ workspace: next, drafts: new Map(), loops: new Map(),
     needsBackup: needsFirstBackup, activeId: next.questions[0]?.id ?? null,
-    page: next.questions.length ? "writer" : "facts", researchSelection: null });
+    page, researchSelection: null });
 }
 
 function activateProject(next, documentId) {
@@ -416,8 +424,41 @@ function renderChrome() {
   ].filter(Boolean).join("") : "";
   mountProjectTree(tree, { projects, workspace, activeId, page: currentPage,
     onOpen: openProjectDocument, onCreate: () => handleAction("new-project").catch(showError) });
+  renderSampleTour();
   updateProgress();
 }
+
+function renderSampleTour() {
+  sampleTour.hidden = !sampleProject || workspace !== sampleProject;
+  if (sampleTour.hidden) return;
+  const current = sampleSteps.findIndex(step => step.page === currentPage);
+  const next = sampleSteps[current + 1];
+  sampleTour.innerHTML = `<div class="sample-tour-buttons">
+      ${sampleSteps.map(step => `<button type="button" class="btn ghost" data-sample-page="${step.page}"
+        ${step.page === currentPage ? 'aria-current="step"' : ""}>${step.label}</button>`).join("")}
+    </div><div class="sample-tour-actions">
+      ${next ? `<button type="button" class="btn primary" data-sample-page="${next.page}">다음 보기</button>` : ""}
+      <button type="button" class="btn ghost" data-sample-stop>${next ? "안내 닫기" : "둘러보기 마치기"}</button>
+    </div>
+    ${current >= 0 ? `<p class="metadata">${sampleSteps[current].hint}</p>` : ""}`;
+}
+
+function showSampleStep(page) {
+  if (workspace !== sampleProject || !sampleSteps.some(step => step.page === page)) return;
+  goto(page, page !== "applications");
+  if (page === "writer") openPasteDraft(activeQuestion(), true);
+  if (page === "applications") stage.querySelector(".application-interview:not([hidden]) h4")?.scrollIntoView({ block: "nearest" });
+}
+
+sampleTour.addEventListener("click", event => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (button.hasAttribute("data-sample-stop")) {
+    sampleProject = null;
+    renderSampleTour();
+    document.querySelector("#page-title").focus();
+  } else showSampleStep(button.dataset.samplePage);
+});
 
 function openProjectDocument(index, questionId) {
   try { activateProject(projects[index], questionId); }
@@ -500,6 +541,7 @@ function render() {
     } });
   } else if (currentPage === "applications") {
     mountApplications(stage, { projects: projects.map(record => record.workspace), selectedWorkspace: workspace, onSave: saveApplication,
+      previewInterview: workspace === sampleProject,
       onOpen: target => {
         const record = projects.find(item => item.workspace === target);
         if (!record) return;
@@ -538,7 +580,7 @@ async function saveApplication(target, application) {
 function welcome() {
   return `<div id="one-click-onboarding"></div><div class="grid-main">
     <section class="panel"><div class="section-line"><h2>직접 프로젝트 만들기</h2></div>
-      ${createProjectForm(true)}
+      ${createProjectForm()}
     </section>
     <aside class="rail">
       <section class="project-summary"><h2>이어서 작성</h2>
@@ -551,14 +593,14 @@ function welcome() {
 }
 
 function mountProjectOnboarding(container) {
-  mountOnboarding(container, { onCreate: next => {
+  mountOnboarding(container, { showSample: !workspace, onCreate: next => {
     setWorkspace(next, true);
     if (dialog.open) dialog.close();
     tell("지원 프로젝트를 만들었습니다. 첫 답변과 가져온 사실을 검토하세요.");
   } });
 }
 
-function createProjectForm(includeDemo = false) {
+function createProjectForm() {
   const sources = factSourceProjects(true);
   return `<form id="create-form" class="form-flow">
     ${field("회사명", "company", 'required maxlength="120" placeholder="지원할 회사 이름" autocomplete="off"')}
@@ -566,8 +608,7 @@ function createProjectForm(includeDemo = false) {
     <div data-base-profile-choice ${baseProfile ? "" : "hidden"}>${baseProfileChoice()}</div>
     ${sources.length ? `<label class="field"><span>다른 프로젝트의 확인된 사실 복사</span><select name="factSource">
       <option value="">복사할 프로젝트 없음</option>${factSourceOptions(sources, true)}</select></label>` : ""}
-    <div class="cta-row"><button class="btn primary" type="submit">프로젝트 만들기</button>
-      ${includeDemo ? button("가상 지원서로 체험", "demo") : ""}</div>
+    <div class="cta-row"><button class="btn primary" type="submit">프로젝트 만들기</button></div>
   </form>`;
 }
 
@@ -1267,12 +1308,14 @@ async function modelSettings(q, mode = "single") {
   });
 }
 
-function openPasteDraft(question) {
+function openPasteDraft(question, sample = false) {
   if (!question || generating()) return;
   const project = workspace;
   const facts = selectedFacts(question);
-  openDialog("API 키 없이 초안 쓰기", pasteDraftMarkup, modal => {
-    mountPasteDraft(modal, { question, facts, charLimit: generationCharLimit(question), onApply: text => {
+  const sampleNext = sample ? `<div class="cta-row">${button("다음 · 면접 질문", "sample-interview", "secondary")}</div>` : "";
+  openDialog("API 키 없이 초안 쓰기", sampleNext + pasteDraftMarkup, modal => {
+    const initialAnswer = sample ? draftOf(question).text.replace("12건", "13건") : "";
+    mountPasteDraft(modal, { question, facts, initialAnswer, charLimit: generationCharLimit(question), onApply: text => {
       if (workspace !== project || question !== activeQuestion() || generating()) {
         showError(new Error("현재 문항을 다시 열고 답변을 붙여넣으세요."));
         return;
@@ -1283,6 +1326,10 @@ function openPasteDraft(question) {
       dialog.close();
       void handleAction("apply-offer").catch(showError);
     } });
+    if (sample) modal.querySelector('[data-action="sample-interview"]').onclick = () => {
+      dialog.close();
+      showSampleStep("applications");
+    };
   });
 }
 
@@ -1593,17 +1640,10 @@ async function handleAction(action) {
   const run = q && loops.get(q.id);
   switch (action) {
     case "demo": {
-      setWorkspace(exampleWorkspace());
-      const draft = draftOf(activeQuestion());
-      draft.proposal = {
-        text: draft.text.replace(
-          "로그에 명령 식별자를 남기고 재접속 시 이미 처리한 명령을 건너뛰도록 수정했습니다.",
-          "먼저 로그에 명령 식별자를 남겼습니다. 재접속할 때는 이미 처리한 명령을 건너뛰도록 코드를 수정했습니다.",
-        ),
-        factIds: [...draft.factIds],
-        context: "가상 예시 · 문장 표현 비교",
-      };
-      refreshModelPanel();
+      const next = sampleTourWorkspace();
+      setWorkspace(next, false, "resume");
+      sampleProject = next;
+      renderSampleTour();
       break;
     }
     case "print": window.print(); break;
@@ -1767,6 +1807,7 @@ function mountCommands() {
   function fill() {
     const commands = [
       { title: "새 프로젝트", execute: () => handleAction("new-project") },
+      { title: "샘플 데이터로 바로 보기", execute: () => handleAction("demo") },
       { title: "내 기본 프로필", execute: openBaseProfile },
       { title: "작업 JSON 열기", execute: () => handleAction("restore") },
       ...Object.entries(titles).filter(() => workspace).map(([key, title]) => ({ title, execute: () => goto(key) })),

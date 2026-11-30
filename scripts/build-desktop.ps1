@@ -25,6 +25,7 @@ if ($OutputPath) {
 }
 $outputDirectory = [IO.Path]::TrimEndingDirectorySeparator($outputDirectory)
 $zipPath = "$outputDirectory.zip"
+$checksumPath = "$zipPath.sha256"
 
 if (Test-Path -LiteralPath $outputDirectory) {
     if (-not (Test-Path -LiteralPath $outputDirectory -PathType Container) -or
@@ -33,8 +34,8 @@ if (Test-Path -LiteralPath $outputDirectory) {
         throw "Choose a new or empty output directory: $outputDirectory"
     }
 }
-if ($Zip -and (Test-Path -LiteralPath $zipPath)) {
-    throw "Choose an output path with no existing ZIP: $zipPath"
+if ($Zip -and ((Test-Path -LiteralPath $zipPath) -or (Test-Path -LiteralPath $checksumPath))) {
+    throw "Choose an output path with no existing ZIP or checksum: $zipPath"
 }
 
 function Get-VerifiedArchive {
@@ -169,6 +170,9 @@ if ($Zip) {
     [IO.Compression.ZipFile]::CreateFromDirectory(
         $outputDirectory, $zipPath, [IO.Compression.CompressionLevel]::Fastest, $true
     )
+    $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText($checksumPath, "$hash  $([IO.Path]::GetFileName($zipPath))`n")
     Write-Host "Windows x64 archive: $zipPath"
+    Write-Host "SHA-256 checksum: $checksumPath"
 }
 Write-Host "Windows x64 executable: $exe"

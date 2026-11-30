@@ -2,7 +2,7 @@
 
 ## 실행
 
-1. Windows x64 배포 ZIP을 풀고 그 안의 `CareerProof.exe`를 실행합니다.
+1. [Windows x64 배포 ZIP](https://github.com/KIMJINWOO0548/CareerProof/releases/latest/download/CareerProof-win-x64.zip)을 풀고 그 안의 `CareerProof.exe`를 실행합니다.
 2. 지원서를 선택하거나 추가하면 앱 창에서 문항 작성, 사실 원장, 공고 매칭, 심사와 내보내기를 사용할 수 있습니다.
 
 .NET, Python, Node.js, Poppler가 배포 폴더에 포함됩니다. 실행 파일과 함께 배포 폴더 전체를 보관하세요. Windows에 Microsoft Edge WebView2 Evergreen Runtime이 필요한 경우 Microsoft 설치 페이지에서 받을 수 있습니다. [WebView2 Runtime 다운로드](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
@@ -11,13 +11,18 @@
 
 TXT·JSON 내보내기와 인쇄는 앱에서 실행합니다. 포트폴리오 PDF는 배포 폴더에 포함된 `pdftotext.exe`로 읽습니다. PDF의 이미지 속 텍스트는 원문을 붙여 넣어 가져올 수 있습니다. 공식 AI CLI 작성 기능을 사용하려면 해당 CLI에 로그인한 뒤 앱에 표시된 명령을 PowerShell에서 실행하고 연결 코드를 입력합니다.
 
+다운로드한 ZIP의 SHA-256을 확인하려면 PowerShell에서 `Get-FileHash .\CareerProof-win-x64.zip`을 실행한 뒤 [공개 체크섬](https://github.com/KIMJINWOO0548/CareerProof/releases/latest/download/CareerProof-win-x64.zip.sha256)의 값과 비교합니다.
+
 ## 소스에서 실행
 
-Windows PowerShell에서 .NET 10 SDK, WebView2 Runtime과 PATH에 Python 3.12 이상이 있는 상태로 저장소 루트에서 실행합니다. Python이 다른 위치에 있으면 `CAREERPROOF_PYTHON`에 `python.exe`의 절대 경로를 지정할 수 있습니다. 개발 빌드에는 Node.js 워커용 Node.js 22.12 이상과 PDF 추출용 `pdftotext`를 각각 PATH에 준비하세요.
+Windows PowerShell에서 .NET 10 SDK, WebView2 Runtime과 PATH에 Python 3.12 이상이 있는 상태로 저장소 루트에서 실행합니다. Python이 다른 위치에 있으면 `CAREERPROOF_PYTHON`에 `python.exe`의 절대 경로를 지정할 수 있습니다. 워커를 사용하려면 Node.js 22.12 이상을 PATH에 준비하세요.
 
 ~~~powershell
+python -m pip install --require-hashes -r requirements.txt
 dotnet run --project desktop/CareerProof.Desktop.csproj
 ~~~
+
+PATH에 `pdftotext`가 없으면 앱이 사용할 Python에 설치한 `pypdf`로 텍스트 PDF를 읽습니다.
 
 ## 배포 폴더와 ZIP 빌드
 
@@ -27,7 +32,7 @@ Windows에서 .NET 10 SDK와 PowerShell 7을 사용합니다.
 pwsh -File .\scripts\build-desktop.ps1 -Zip
 ~~~
 
-스크립트가 출력한 실행 파일을 열거나 ZIP을 전달합니다. 기본 출력은 임시 폴더의 `CareerProof-build` 아래에 생성됩니다. 보관 위치를 지정하려면 `-OutputPath`에 새 폴더 또는 빈 폴더 경로를 전달합니다.
+스크립트가 출력한 실행 파일을 열거나 ZIP과 `.zip.sha256`을 전달합니다. 기본 출력은 임시 폴더의 `CareerProof-build` 아래에 생성됩니다. 보관 위치를 지정하려면 `-OutputPath`에 새 폴더 또는 빈 폴더 경로를 전달합니다.
 
 배포 폴더에는 Microsoft 구성 요소의 라이선스와 고지문도 포함됩니다.
 

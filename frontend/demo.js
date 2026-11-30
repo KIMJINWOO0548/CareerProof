@@ -1,4 +1,6 @@
-import { createWorkspace, addFact, confirmFact, addQuestion, saveRevision, setResearch } from "./workspace.js";
+import { createWorkspace, addFact, confirmFact, addQuestion, saveRevision, approveRevision,
+  setApplicationState, setResearch, setResumeProfile } from "./workspace.js";
+import { recordSubmission } from "./application.js";
 import { emptyResearch } from "./research.js";
 
 export function exampleWorkspace() {
@@ -26,5 +28,24 @@ export function exampleWorkspace() {
     jdText: `자격요건\n- C++ 장비 제어 개발\n- 회귀 테스트 경험\n우대사항\n- Linux 개발 경험\n지원 문항\n${title} (800자 이내, 공백 포함)`,
     portfolio: { filename: source, kind: "md", pages: [{ page: 1, text: notes.join("\n") }] },
   });
+  return project;
+}
+
+export function sampleTourWorkspace() {
+  const project = exampleWorkspace();
+  const [question] = project.questions;
+  setResumeProfile(project, {
+    name: "김가람",
+    headline: "장비 제어 소프트웨어 개발자",
+    summary: "장비 제어 모듈의 오류 재현, 재접속 처리와 회귀 테스트를 담당했습니다.",
+    experience: [{ company: "가상솔루션", role: "소프트웨어 개발", period: "2023.03 – 2025.08",
+      details: "연결이 끊겼을 때 명령이 중복 전송되는 조건을 확인하고 재접속 처리를 바꿨습니다." }],
+    projects: [{ name: "장비 제어 모듈", role: "C++ 제어 모듈 개발", period: "2025.02 – 2025.08",
+      details: "명령 식별자로 재전송 여부를 확인하고 동일한 조건에서 회귀 테스트 12건을 수행했습니다." }],
+    education: [{ school: "가상대학교", program: "컴퓨터공학", period: "2019.03 – 2023.02" }],
+    skills: [{ name: "장비 제어·검증", details: "C++, 재접속 처리, 회귀 테스트" }],
+  });
+  approveRevision(project, question.id, question.headRevisionId);
+  setApplicationState(project, recordSubmission(project, { status: "submitted" }));
   return project;
 }

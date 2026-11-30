@@ -121,7 +121,7 @@ function detailMarkup(workspace, state, draft, canOpen) {
     </section>`;
 }
 
-export function mountApplications(stage, { projects, onSave, onOpen, selectedWorkspace }) {
+export function mountApplications(stage, { projects, onSave, onOpen, selectedWorkspace, previewInterview = false }) {
   if (!projects.length) {
     stage.innerHTML = '<p class="application-empty">프로젝트를 만든 뒤 지원 상태와 마감일을 기록할 수 있습니다.</p>';
     return;
@@ -264,4 +264,11 @@ export function mountApplications(stage, { projects, onSave, onOpen, selectedWor
 
   showProjects();
   showEditor();
+  if (previewInterview) {
+    const button = editor.querySelector('[data-snapshot-action="interview"]');
+    if (button) {
+      button.closest("details").open = true;
+      toggleInterview(button, stateOf(selected).snapshots[Number(button.dataset.snapshotIndex)], selected);
+    }
+  }
 }

@@ -211,8 +211,11 @@
 }
 
 @media print {
+  /* Keep Chromium's automatic headers out while preserving the A4 content inset. */
+  @page careerproof-resume { size: A4; margin: 0; }
   body.resume-printing > :not(.resume-print-root) { display: none !important; }
-  .resume-print-root { position: static; visibility: visible; }
+  .resume-print-root { page: careerproof-resume; position: static; visibility: visible; width: 210mm; }
+  .resume-print-root .resume-sheet { box-sizing: border-box; width: 210mm; padding: 16mm; }
   .resume-sheet:not(:last-child) { break-after: page; }
   .resume-record, .resume-document-head, .resume-continuation { break-inside: avoid-page; }
   .resume-document-group h2 { break-after: avoid-page; }
