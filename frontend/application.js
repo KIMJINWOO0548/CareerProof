@@ -1,4 +1,4 @@
-import { normalizeResumeProfile } from "./resume.js";
+import { hasResumeContent, normalizeResumeProfile } from "./resume.js";
 
 export const applicationStatuses = Object.freeze({
   planned: "검토 중",
@@ -57,7 +57,7 @@ function freezeTree(value) {
 
 function savedResume(raw) {
   const profile = normalizeResumeProfile(raw ?? undefined);
-  return Object.values(profile).some(value => value.length) ? profile : null;
+  return hasResumeContent(profile) ? profile : null;
 }
 
 function normalizeSnapshot(raw) {

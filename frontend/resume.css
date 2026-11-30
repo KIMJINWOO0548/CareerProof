@@ -39,10 +39,11 @@
   gap: 12px;
 }
 
-.resume-live-toolbar { padding: 0 0 10px; }
+.resume-live-toolbar { flex-wrap: wrap; padding: 0 0 10px; }
 .resume-live-toolbar h2, .resume-live-count, .resume-import-header :is(h2, h3) { margin: 0; }
 .resume-live-count { color: var(--text-secondary); font-size: 13px; }
-.resume-live-toolbar .field { flex: 0 0 auto; }
+.resume-live-options { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.resume-live-options .field { flex: 0 0 auto; }
 .resume-live-window { overflow: auto; min-width: 0; background: var(--bg-subtle); border: 1px solid var(--border-default); }
 .resume-live-measure { position: absolute; inset-inline-start: -10000px; visibility: hidden; }
 .resume-live-pages { width: 210mm; margin-inline: auto; }
@@ -156,9 +157,54 @@
 .resume-record-details { white-space: pre-wrap; widows: 2; orphans: 2; }
 .resume-record-line + .resume-record-details { margin-top: 1mm; }
 
+.resume-sheet-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  column-gap: 6mm;
+}
+.resume-sheet-columns > :nth-child(2) { border-inline-start: .55pt solid #a9bdb6; padding-inline-start: 5mm; }
+.resume-sheet-columns > :nth-child(2):empty { border-color: transparent; }
+.resume-sheet-columns > :nth-child(2) .resume-record-line { display: block; }
+.resume-sheet-columns > :nth-child(2) .resume-record-period { max-width: none; text-align: start; }
+.resume-document[data-template="columns"] .resume-document-head { border-color: #2f544b; }
+.resume-document[data-template="columns"] :is(.resume-document-kind, .resume-document-group h2) { color: #2f544b; }
+.resume-document[data-template="columns"] .resume-document-group h2 { border-color: #a9bdb6; }
+
+.resume-document[data-template="table"] .resume-document-head { border: 0; padding-bottom: 2mm; }
+.resume-document[data-template="table"] .resume-document-head h1 {
+  margin-bottom: 5mm;
+  font-size: 22pt;
+  text-align: center;
+  letter-spacing: .05em;
+}
+.resume-identity-table {
+  display: grid;
+  grid-template-columns: minmax(16mm, 22%) minmax(0, 1fr);
+  margin: 0;
+  border: .7pt solid #616873;
+}
+.resume-identity-table > * { margin: 0; padding: 1.6mm 2.5mm; }
+.resume-identity-table > :nth-child(n + 3) { border-top: .55pt solid #a7abb2; }
+.resume-identity-table dt { border-right: .55pt solid #a7abb2; font-weight: 650; }
+.resume-identity-table dt, .resume-record-table thead { background-color: #f0f2f4; }
+.resume-document[data-template="table"] .resume-document-group h2 {
+  color: #171c24;
+  border-bottom: 0;
+  font-size: 12pt;
+}
+.resume-record-table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: start; }
+.resume-record-table :is(th, td) { border: .55pt solid #9a9ea5; padding: 1.5mm 2mm; vertical-align: top; }
+.resume-record-table thead th { border-top: .85pt solid #616873; }
+.resume-record-table thead th:first-child { width: 20%; }
+.resume-record-table:not([data-group="skills"]) thead th:nth-child(2) { width: 26%; }
+.resume-record-table th { font-weight: 650; text-align: start; }
+.resume-record-table .resume-record-subtitle { font-weight: 400; }
+.resume-table-period { font-variant-numeric: tabular-nums; }
+
 .resume-print-compact { font-size: 10pt; line-height: 1.35; }
 .resume-print-compact .resume-document-group { padding-top: 2.6mm; }
 .resume-print-compact .resume-record { padding-top: 1.5mm; }
+.resume-print-compact .resume-record-table :is(th, td) { padding: 1.15mm 1.8mm; }
 
 @media screen {
   .resume-print-root { position: absolute; top: 0; left: -10000px; visibility: hidden; }

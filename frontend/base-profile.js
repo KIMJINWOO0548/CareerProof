@@ -1,4 +1,5 @@
 import { addFacts, confirmFact, createWorkspace, restoreWorkspace, setResumeProfile } from "./workspace.js";
+import { hasResumeContent } from "./resume.js";
 
 const FORMAT = "careerproof-base-profile";
 const VERSION = 1;
@@ -18,7 +19,7 @@ export function normalizeBaseProfile(raw) {
     facts: raw.facts,
     ...(raw.resume === null ? {} : { resume: raw.resume }),
   });
-  const hasResume = resume && Object.values(resume).some(field => field.length > 0);
+  const hasResume = hasResumeContent(resume);
   if (!hasResume && !facts.length) return null;
   return { format: FORMAT, version: VERSION, resume: hasResume ? resume : null, facts };
 }

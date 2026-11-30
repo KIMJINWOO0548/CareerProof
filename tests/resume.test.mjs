@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { recordSubmission } from "../frontend/application.js";
+import { baseProfileFromWorkspace } from "../frontend/base-profile.js";
 import { emptyResumeProfile, normalizeResumeProfile, resumeDocument } from "../frontend/resume.js";
+import { backupWorkspace, createWorkspace, restoreWorkspace, setResumeProfile } from "../frontend/workspace.js";
 
 test("a legacy workspace without a profile is a valid empty form", () => {
   assert.deepEqual(normalizeResumeProfile(), emptyResumeProfile());
@@ -55,4 +58,33 @@ test("document templates preserve all entered sections and use a variant-specifi
   assert.equal(career.groups[1].entries[0].details, "시험 12건");
   assert.throws(() => resumeDocument({ name: "김가상" }), /내용/u);
   assert.throws(() => resumeDocument({ summary: "현장 자동화를 개발했습니다." }), /이름/u);
+});
+
+test("a chosen layout is part of the saved document and does not rewrite a legacy profile", () => {
+  const data = { name: "김가상", experience: [{ company: "가상정밀", role: "장비 제어" }] };
+  assert.equal(Object.hasOwn(normalizeResumeProfile(data), "template"), false);
+  assert.equal(resumeDocument(data).template, "modern");
+  assert.throws(() => normalizeResumeProfile({ ...data, template: "unknown" }), /템플릿/u);
+
+  for (const template of ["modern", "columns", "table"]) {
+    const project = createWorkspace({ company: "가상로보틱스", role: "제어 개발" });
+    setResumeProfile(project, { ...data, template });
+    const restored = restoreWorkspace(backupWorkspace(project));
+    for (const kind of ["resume", "career"]) {
+      const document = resumeDocument(restored.resume, kind);
+      assert.equal(document.template, template);
+      assert.equal(document.groups[0].key, "experience");
+      assert.equal(document.groups[0].entries[0].title, "가상정밀");
+    }
+    const submission = recordSubmission(restored, {}, new Date("2026-11-30T04:00:00Z"));
+    assert.equal(resumeDocument(submission.snapshots[0].resume).template, template);
+  }
+});
+
+test("layout on an empty resume is a preference, not a submitted document", () => {
+  const project = createWorkspace({ company: "가상로보틱스", role: "제어 개발" });
+  setResumeProfile(project, { template: "table" });
+  assert.equal(project.resume.template, "table");
+  assert.equal(baseProfileFromWorkspace(project), null);
+  assert.throws(() => recordSubmission(project, {}), /이력서 정보나 확정한 답변/u);
 });

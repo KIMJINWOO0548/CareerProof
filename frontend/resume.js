@@ -6,6 +6,12 @@ export const resumeFields = {
   summary: { label: "경력 요약", max: 750, multiline: true },
 };
 
+export const resumeTemplates = Object.freeze({
+  modern: "모던 개발자형",
+  columns: "깔끔한 2단형",
+  table: "한국형 표형",
+});
+
 const period = { label: "기간", max: 80, placeholder: "예: 2023.03–현재" };
 
 export const resumeSections = {
@@ -42,7 +48,8 @@ export const resumeSections = {
 };
 
 const sectionKeys = Object.keys(resumeSections);
-const profileKeys = [...Object.keys(resumeFields), ...sectionKeys];
+const contentKeys = [...Object.keys(resumeFields), ...sectionKeys];
+const profileKeys = [...contentKeys, "template"];
 
 function validateObject(value, keys, label) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -67,6 +74,12 @@ function normalizeFields(raw, fields) {
 function readResumeProfile(raw, partial) {
   validateObject(raw, profileKeys, "이력서");
   const profile = normalizeFields(raw, resumeFields);
+  if (Object.hasOwn(raw, "template")) {
+    if (typeof raw.template !== "string" || !Object.hasOwn(resumeTemplates, raw.template)) {
+      throw new Error("이력서 템플릿을 확인해 주세요.");
+    }
+    if (raw.template !== "modern") profile.template = raw.template;
+  }
   for (const [key, section] of Object.entries(resumeSections)) {
     const rows = Object.hasOwn(raw, key) ? raw[key] : [];
     if (!Array.isArray(rows) || rows.length > section.max) {
@@ -93,12 +106,17 @@ export function emptyResumeProfile() {
   return normalizeResumeProfile();
 }
 
+export function hasResumeContent(profile) {
+  return contentKeys.some(key => profile?.[key]?.length > 0);
+}
+
 export function resumeDocument(raw = {}, kind = "resume", { preview = false } = {}) {
   const profile = readResumeProfile(raw, preview);
   if (kind !== "resume" && kind !== "career") throw new Error("인쇄할 문서 종류를 확인해 주세요.");
   if (!preview && !profile.name) throw new Error("인쇄할 이력서의 이름을 입력해 주세요.");
   const order = kind === "career" ? ["experience", "projects", "skills", "education"] : sectionKeys;
   const groups = order.filter(key => profile[key].length).map(key => ({
+    key,
     title: resumeSections[key].title,
     entries: profile[key].map(row => ({
       title: (row.company ?? row.school ?? row.name) || Object.values(resumeSections[key].fields)[0].label,
@@ -110,6 +128,7 @@ export function resumeDocument(raw = {}, kind = "resume", { preview = false } = 
   if (!preview && !groups.length && !profile.summary) throw new Error("인쇄할 경력 요약이나 항목 내용을 입력해 주세요.");
   return {
     title: kind === "career" ? "경력기술서" : "이력서",
+    template: profile.template ?? "modern",
     name: profile.name || "이름",
     headline: profile.headline,
     contact: [profile.email, profile.phone].filter(Boolean),

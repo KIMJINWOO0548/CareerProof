@@ -1,4 +1,4 @@
-import { normalizeResumeProfile, resumeDocument, resumeFields, resumeSections } from "./resume.js";
+import { normalizeResumeProfile, resumeDocument, resumeFields, resumeSections, resumeTemplates } from "./resume.js";
 import { base64File, postEvidence } from "./evidence-api.js";
 import { mergeResumeCandidates, parseResumePdf } from "./resume-import.js";
 
@@ -70,7 +70,12 @@ export function mountResume(stage, rawProfile, { onSave }) {
   <aside class="resume-live" aria-labelledby="resume-live-title">
     <header class="resume-live-toolbar">
       <div><h2 id="resume-live-title" tabindex="-1">A4 미리보기</h2><p class="resume-live-count" role="status"></p></div>
-      <label class="field"><span>문서 유형</span><select><option value="resume">이력서</option><option value="career">경력기술서</option></select></label>
+      <div class="resume-live-options">
+        <label class="field"><span id="resume-kind-label">문서 유형</span><select data-resume-kind aria-labelledby="resume-kind-label"><option value="resume">이력서</option><option value="career">경력기술서</option></select></label>
+        <label class="field"><span id="resume-template-label">템플릿</span><select data-resume-template aria-labelledby="resume-template-label">
+          ${Object.entries(resumeTemplates).map(([key, name]) => `<option value="${key}">${name}</option>`).join("")}
+        </select></label>
+      </div>
     </header>
     <div class="resume-live-window"><div class="resume-document resume-live-pages"></div></div>
   </aside>
@@ -81,6 +86,9 @@ export function mountResume(stage, rawProfile, { onSave }) {
   const status = form.querySelector('[role="status"]');
   const alert = form.querySelector('[role="alert"]');
   const submit = form.querySelector('[type="submit"]');
+  const preview = stage.querySelector(".resume-live");
+  const template = preview.querySelector("[data-resume-template]");
+  template.value = profile.template ?? "modern";
   const sections = Object.entries(resumeSections).map(([key, section]) => {
     const scope = form.querySelector(`[data-resume-section="${key}"]`);
     return { key, section, scope, rows: scope.querySelector(".resume-rows"), add: scope.querySelector("[data-resume-add]") };
@@ -92,12 +100,13 @@ export function mountResume(stage, rawProfile, { onSave }) {
   };
   const readProfile = () => ({
     ...fieldValues(person, resumeFields),
+    template: template.value,
     ...Object.fromEntries(sections.map(({ key, section, rows }) => [key,
       [...rows.children].map(row => fieldValues(row, section.fields)),
     ])),
   });
-  const preview = stage.querySelector(".resume-live");
   const livePreview = mountLivePreview(preview, readProfile);
+  template.addEventListener("change", dirty);
   form.querySelector("[data-resume-preview-jump]").addEventListener("click", () => {
     preview.querySelector("h2").focus();
     preview.scrollIntoView({ block: "start" });
@@ -319,6 +328,15 @@ function makeHeader(doc, continued) {
     header.append(element("span", "", doc.name), element("span", "", doc.title));
     return header;
   }
+  if (doc.template === "table") {
+    const fields = element("dl", "resume-identity-table");
+    const values = [["성명", doc.name], ["직무", doc.headline], ["연락처", doc.contact.join(" · ")]];
+    for (const [label, value] of values) {
+      if (value) fields.append(element("dt", "", label), element("dd", "", value));
+    }
+    header.append(element("h1", "", doc.title), fields);
+    return header;
+  }
   header.append(element("p", "resume-document-kind", doc.title), element("h1", "", doc.name));
   if (doc.headline) header.append(element("p", "resume-document-headline", doc.headline));
   if (doc.contact.length) header.append(element("p", "resume-document-contact", doc.contact.join(" · ")));
@@ -340,39 +358,98 @@ function record(entry) {
   return article;
 }
 
+const tableHeaders = {
+  experience: ["기간", "근무 회사·직무", "주요 업무와 성과"],
+  education: ["기간", "학교·전공", "학력 세부 내용"],
+  projects: ["기간", "프로젝트·역할", "기여한 내용과 성과"],
+  skills: ["기술 분야", "기술 목록"],
+};
+
+function makeGroup(group, table) {
+  const section = element("section", "resume-document-group");
+  section.append(element("h2", "", group.title));
+  if (!table) return { section, records: section, makeRecord: record };
+
+  const grid = element("table", "resume-record-table");
+  grid.dataset.group = group.key;
+  const head = element("thead");
+  const headings = element("tr");
+  const headers = tableHeaders[group.key];
+  for (const label of headers) {
+    const cell = element("th", "", label);
+    cell.scope = "col";
+    headings.append(cell);
+  }
+  head.append(headings);
+  const records = element("tbody");
+  grid.append(head, records);
+  section.append(grid);
+  function makeRecord(entry) {
+    const row = element("tr", "resume-record");
+    if (headers.length === 3) row.append(element("td", "resume-table-period", entry.period));
+    const title = element("th", "", entry.title);
+    title.scope = "row";
+    if (entry.subtitle) title.append(element("p", "resume-record-subtitle", entry.subtitle));
+    row.append(title, element("td", "resume-record-details", entry.details));
+    return row;
+  }
+  return { section, records, makeRecord };
+}
+
+function groupColumns(doc) {
+  const summary = { key: "summary", title: "경력 요약", entries: [{ details: doc.summary }] };
+  const groups = doc.summary ? [summary, ...doc.groups] : doc.groups;
+  if (doc.template !== "columns") return [groups];
+  const side = group => group.key === "education" || group.key === "skills";
+  const main = groups.filter(group => !side(group));
+  const sidebar = groups.filter(side);
+  return main.length && sidebar.length ? [main, sidebar] : [groups];
+}
+
 function arrangeSheets(root, doc, pageHeight, compact) {
   root.replaceChildren();
+  root.dataset.template = doc.template;
   root.classList.toggle("resume-print-compact", compact);
-  let sheetCount = 0;
-  const addSheet = () => {
+  const columns = groupColumns(doc);
+  const sheets = [];
+  function sheetAt(index) {
+    if (sheets[index]) return sheets[index];
     const sheet = element("article", "resume-sheet");
-    sheet.append(makeHeader(doc, sheetCount > 0));
+    const body = element("div", columns.length > 1 ? "resume-sheet-columns" : "");
+    const lanes = columns.map(() => element("div", "resume-sheet-column"));
+    body.append(...lanes);
+    sheet.append(makeHeader(doc, index > 0), body);
     root.append(sheet);
-    sheetCount++;
-    return sheet;
-  };
-  const addGroup = (sheet, title) => {
-    const group = element("section", "resume-document-group");
-    group.append(element("h2", "", title));
-    sheet.append(group);
-    return group;
-  };
-  const groups = doc.summary ? [{ title: "경력 요약", entries: [{ details: doc.summary }] }, ...doc.groups] : doc.groups;
-  let sheet = addSheet();
-
-  for (const group of groups) {
-    let section = addGroup(sheet, group.title);
-    for (const entry of group.entries) {
-      const row = record(entry);
-      section.append(row);
-      if (sheet.scrollHeight <= pageHeight) continue;
-      row.remove();
-      if (section.childElementCount === 1) section.remove();
-      if (sheetCount >= 2 || sheet.childElementCount === 1) return false;
-      sheet = addSheet();
-      section = addGroup(sheet, group.title);
-      section.append(row);
-      if (sheet.scrollHeight > pageHeight) return false;
+    const page = { sheet, lanes };
+    sheets[index] = page;
+    return page;
+  }
+  for (const [laneIndex, groups] of columns.entries()) {
+    let pageIndex = 0;
+    let page = sheetAt(pageIndex);
+    for (const group of groups) {
+      const table = doc.template === "table" && group.key !== "summary";
+      let { section, records, makeRecord } = makeGroup(group, table);
+      page.lanes[laneIndex].append(section);
+      for (const entry of group.entries) {
+        const row = makeRecord(entry);
+        records.append(row);
+        if (page.sheet.scrollHeight <= pageHeight) continue;
+        row.remove();
+        if (!records.querySelector(".resume-record")) section.remove();
+        if (pageIndex >= 1 || page.lanes.every(lane => !lane.childElementCount)) return false;
+        pageIndex += 1;
+        page = sheetAt(pageIndex);
+        ({ section, records, makeRecord } = makeGroup(group, table));
+        page.lanes[laneIndex].append(section);
+        records.append(row);
+        if (page.sheet.scrollHeight > pageHeight) return false;
+      }
+    }
+  }
+  for (const { lanes } of sheets) {
+    if (lanes.length === 2 && lanes.some(lane => !lane.childElementCount)) {
+      lanes[0].parentElement.classList.remove("resume-sheet-columns");
     }
   }
   return true;
@@ -385,7 +462,7 @@ function fitDocument(root, doc, pageHeight) {
 function mountLivePreview(panel, readProfile) {
   const root = panel.querySelector(".resume-live-pages");
   const viewport = panel.querySelector(".resume-live-window");
-  const selector = panel.querySelector("select");
+  const selector = panel.querySelector("[data-resume-kind]");
   const count = panel.querySelector(".resume-live-count");
   const measure = element("div", "resume-page-measure resume-live-measure");
   measure.setAttribute("aria-hidden", "true");
