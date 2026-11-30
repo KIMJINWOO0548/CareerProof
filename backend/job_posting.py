@@ -280,6 +280,15 @@ class PostingMarkup(HTMLParser):
                 "invalid_job_html",
             ) from None
 
+    def parse_html_declaration(self, index):
+        try:
+            return super().parse_html_declaration(index)
+        except AssertionError:
+            if not self.rawdata.startswith("<![", index):
+                raise
+            # Older HTMLParser releases assert on bogus marked sections.
+            return self.parse_bogus_comment(index)
+
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if (

@@ -92,7 +92,7 @@ class JobPostingTests(unittest.TestCase):
     def test_empty_page_and_ambiguous_lists_prompt_the_html_fallback(self):
         pages = (
             "<main><h1>로그인</h1><script>document.write('지원 자격')</script></main>",
-            "<![unknown]><p>지원 자격</p><p>요건 한 줄</p>",
+            "<![unknown]><p>로그인</p>",
             (
                 '<script type="application/ld+json">[{"@type":"JobPosting","title":"A"},'
                 '{"@type":"JobPosting","title":"B"}]</script>'
@@ -101,6 +101,13 @@ class JobPostingTests(unittest.TestCase):
         for html in pages:
             with self.subTest(html=html), self.assertRaises(JobPostingError):
                 import_job_posting({"html": html}, fetch=self.fail)
+
+    def test_invalid_markup_declaration_is_ignored_before_visible_requirements(self):
+        result = import_job_posting(
+            {"html": "<![unknown]><p>지원 자격</p><p>Kafka 운영 경험</p>"},
+            fetch=self.fail,
+        )
+        self.assertEqual(result["text"], "자격요건\n- Kafka 운영 경험")
 
     def test_extra_markup_never_executes_or_overrides_reviewed_sections(self):
         result = import_job_posting(
