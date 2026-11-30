@@ -2,13 +2,13 @@
 
 한국어 자기소개서와 경력기술서를 위한 로컬 작성·심사 워크벤치입니다. 공고가 요구하는 기술을 내 경험과 대조하고, 확인한 사실로 답변을 작성한 뒤 다섯 관점에서 감점 근거를 원문과 함께 읽습니다. 제출할 버전은 사용자가 직접 확정합니다.
 
-## 22초 사용 데모
+## 28초 사용 데모
 
-가상 지원서에서 공고의 요구사항과 근거를 확인하고, 답변을 직접 확정해 TXT·PDF로 저장하는 흐름입니다.
+가상 이력서를 입력하며 실시간 A4 미리보기를 확인합니다. 예제 공고 URL을 가져온 뒤 지원 현황에서 D-Day를 확인하고 지원 상태와 제출본을 기록합니다.
 
-![공고의 회귀 테스트 요건에 시험 기록 12건을 대조하고 답변을 확정해 내보내는 시연](docs/ui/workbench-tour.gif)
+![이력서 입력과 함께 A4 미리보기가 갱신되고, 예제 공고의 요건을 검토한 뒤 지원 현황에서 D-Day와 제출본을 확인하는 시연](docs/ui/workbench-tour.gif)
 
-[MP4 재생·다운로드](docs/ui/workbench-tour.mp4?raw=true) · [Stageshow로 구성](https://benji.org/stageshow)
+[MP4 다운로드](docs/ui/workbench-tour.mp4?raw=true) · [Stageshow로 구성](https://benji.org/stageshow)
 
 ## Windows 데스크톱 앱
 
