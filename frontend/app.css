@@ -100,7 +100,7 @@ body :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sidebar-footer { margin-top: auto; padding: 12px 8px 8px; }
 #workspace-progress { padding: 0 8px 12px; }
 .workspace-progress-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-secondary); }
-#approval-count { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+#approval-count { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #approval-progress {
   margin-top: 8px; height: 4px; background: var(--border-default);
 }
@@ -196,6 +196,19 @@ dialog { border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.08); }
 .writer-question { width: 100%; margin: 0; padding: 28px var(--document-inset) 0; color: var(--text-secondary); font-size: 14px; }
 .app-shell .writer-title { margin: 0; color: var(--text-primary); font-size: 21px; font-weight: 700; }
 .writer-question p { margin: 10px 0 0; overflow-wrap: anywhere; }
+.writer-recommendations {
+  margin: 14px var(--document-inset) 0; padding: 8px 10px;
+  background: var(--bg-app); border: 1px solid var(--border-default); border-radius: 6px;
+}
+.writer-recommendations h3 { margin: 0 0 4px; font-size: 13px; }
+.writer-recommendations > ul { margin: 0; }
+.writer-recommendations li { display: flex; align-items: center; gap: 8px; min-width: 0; padding-block: 3px; }
+.writer-recommendations li + li { border-top: 1px solid var(--border-default); }
+.recommended-copy { flex: 1; min-width: 0; }
+.recommended-copy :is(p, small) { display: block; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recommended-copy p { color: var(--text-primary); font-size: 13px; }
+.recommended-copy small { color: var(--text-secondary); font-size: 11px; }
+.writer-recommendations .btn { flex: 0 0 auto; }
 .writer-document { position: relative; width: 100%; flex: 1; min-height: 0; }
 .writer-document :is(#answer, .editor-mirror) {
   position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 32px var(--document-inset);
@@ -244,6 +257,11 @@ dialog { border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.08); }
 .writer-metrics > div > span { flex-shrink: 0; }
 .writer-metrics strong { font-size: 16px; line-height: 1.2; white-space: nowrap; }
 .writer-metrics small { font-size: 11px; color: var(--text-secondary); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.writer-structure { border-bottom: 1px solid var(--border-default); padding: 8px 0; }
+.writer-structure > summary > span { color: var(--text-secondary); font-weight: 500; }
+.writer-structure p { margin: 3px 0 8px; color: var(--text-secondary); font-size: 13px; }
+.writer-structure ol { margin: 0; padding-inline-start: 1.35rem; }
+.writer-structure li > strong { font-size: 13px; }
 .writer-findings-head { margin: 12px 0 4px; }
 .writer-accessory { border-top: 1px solid var(--border-default); margin-top: 12px; padding-top: 6px; }
 .writer-findings { margin: 0 0 12px; padding: 0; list-style: none; }
@@ -353,6 +371,8 @@ input[type="checkbox"] { accent-color: var(--blue); min-width: 17px; min-height:
 .fact-choice small { display: block; margin-top: 4px; color: var(--muted); }
 .fact-choice input { margin-top: 5px; }
 .fact-choice strong { font-size: 14px; font-weight: 550; }
+.fact-copy-options { display: grid; gap: 8px; max-height: 42vh; overflow: auto; margin: 0; padding: 4px; }
+.fact-copy-options .fact-choice { overflow-wrap: anywhere; }
 .muted-copy, .metadata { font-size: 13px; color: var(--muted); margin: 5px 0; }
 .revision-tag { font: 500 12px/1.5 var(--mono); color: var(--muted); }
 .score-lines { display: grid; gap: 7px; margin: 12px 0; }
@@ -375,6 +395,7 @@ input[type="checkbox"] { accent-color: var(--blue); min-width: 17px; min-height:
 #answer[readonly] { background: var(--tint); }
 .rule-summary { font-size: 12px; color: var(--muted); }
 .review-body { max-height: 50dvh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: #f5f6f3; padding: 12px; }
+.manual-answer-copy { width: 100%; max-height: 48dvh; resize: vertical; }
 .empty-message { padding: 12px 0; font-size: 14px; color: var(--muted); }
 dialog .form-flow { margin-top: 12px; }
 .agent-command { margin: 0; padding: 10px 12px; background: var(--tint); font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }

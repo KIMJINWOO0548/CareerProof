@@ -1,4 +1,5 @@
 import { addFact, confirmFact, updateFact } from "./workspace.js";
+import { mountFactsImport } from "./facts-import-ui.js";
 
 const icons = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
@@ -61,7 +62,7 @@ function editor(fact, canLink, linkLabel) {
   </form>`;
 }
 
-export function mountFacts(stage, { workspace, onChanged = () => {}, focusFactId = null, onLinkFact, linkLabel = "이 사실 연결" }) {
+export function mountFacts(stage, { workspace, onChanged = () => {}, focusFactId = null, onLinkFact, linkLabel = "이 사실 연결", onCopyFacts }) {
   stage.innerHTML = `<section class="facts-ledger" aria-label="사실 원장">
     <div class="facts-toolbar">
       <label class="facts-search">${icon("search")}<input type="search" aria-label="사실 검색" placeholder="사실 검색"></label>
@@ -69,7 +70,8 @@ export function mountFacts(stage, { workspace, onChanged = () => {}, focusFactId
       <select class="facts-filter" data-technology aria-label="기술 필터"></select>
       <div class="facts-toolbar-actions">
         <input hidden type="file" id="resume-file" accept=".json,application/json" aria-label="JSON Resume 파일 선택">
-        <button class="btn ghost" data-import-resume type="button" title="JSON Resume 가져오기" aria-label="JSON Resume 가져오기">${icon("file")}<span>가져오기</span></button>
+        <button class="btn ghost" data-open-import type="button">${icon("file")}자료 가져오기</button>
+        ${onCopyFacts ? '<button class="btn ghost" data-copy-facts type="button">다른 프로젝트에서 복사</button>' : ""}
         <button class="btn primary" data-add-fact type="button">${icon("add")}새 사실 추가</button>
       </div>
     </div>
@@ -82,6 +84,7 @@ export function mountFacts(stage, { workspace, onChanged = () => {}, focusFactId
       </table>
     </div>
     <dialog class="facts-drawer" aria-labelledby="facts-drawer-title"></dialog>
+    <dialog class="facts-import" aria-labelledby="facts-import-title"></dialog>
   </section>`;
 
   const panel = stage.querySelector(".facts-ledger");
@@ -92,6 +95,17 @@ export function mountFacts(stage, { workspace, onChanged = () => {}, focusFactId
   const add = panel.querySelector("[data-add-fact]");
   let openId = null;
   let trigger = null;
+
+  mountFactsImport(panel.querySelector(".facts-import"), {
+    workspace,
+    launch: panel.querySelector("[data-open-import]"),
+    resume: panel.querySelector("#resume-file"),
+    onImported: count => {
+      search.value = category.value = technology.value = "";
+      refresh();
+      onChanged(count ? `사실 ${count}건을 검토 목록에 추가했습니다.` : "이미 가져온 사실입니다.");
+    },
+  });
 
   function options(select, label, values) {
     const previous = select.value;
@@ -110,7 +124,7 @@ export function mountFacts(stage, { workspace, onChanged = () => {}, focusFactId
     });
     panel.querySelector(".facts-meta").textContent = `${facts.length}건 · 확인 ${facts.filter(fact => fact.verified).length}건`;
     panel.querySelector("tbody").innerHTML = facts.length ? facts.map(row).join("")
-      : `<tr><td class="facts-empty" colspan="4">${workspace.facts.length ? "검색 조건에 맞는 사실이 없습니다." : "새 사실을 추가하거나 JSON Resume 파일을 가져오세요."}</td></tr>`;
+      : `<tr><td class="facts-empty" colspan="4">${workspace.facts.length ? "검색 조건에 맞는 사실이 없습니다." : "새 사실을 추가하거나 PDF, GitHub, JSON Resume 자료를 가져오세요."}</td></tr>`;
   }
 
   function refresh() {
@@ -136,7 +150,7 @@ export function mountFacts(stage, { workspace, onChanged = () => {}, focusFactId
   panel.addEventListener("click", event => {
     const button = event.target.closest("button") ?? event.target.closest("tr")?.querySelector("[data-open-fact]");
     if (!button) return;
-    if (button.hasAttribute("data-import-resume")) panel.querySelector("#resume-file").click();
+    if (button.hasAttribute("data-copy-facts")) onCopyFacts();
     if (button.hasAttribute("data-close-fact")) drawer.close();
     if (button.hasAttribute("data-add-fact") || button.dataset.openFact) {
       trigger = button;

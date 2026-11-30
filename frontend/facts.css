@@ -22,6 +22,7 @@
 
 .facts-toolbar-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-inline-start: auto;
@@ -174,7 +175,34 @@ dialog.facts-drawer[open] { display: flex; flex-direction: column; }
   background: var(--bg-surface);
 }
 
+dialog.facts-import {
+  width: min(700px, calc(100% - 24px));
+  padding: 20px;
+}
+
+.facts-import-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.facts-import-heading :is(h2, h3), .facts-import-source p { margin: 0; }
+.facts-import-sources { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; }
+.facts-import-source { display: grid; grid-template-rows: auto 1fr auto; gap: 8px; padding: 12px; border: 1px solid var(--border-default); border-radius: 6px; }
+.facts-import-source :is(input, label) { min-width: 0; }
+.facts-import-source button { justify-self: start; align-self: end; grid-row: 3; }
+.facts-import > [data-import-json] { margin-block: 8px; }
+.facts-import [hidden] { display: none; }
+.facts-import-candidates { list-style: none; padding: 0; max-height: min(320px, 45vh); overflow-y: auto; }
+.facts-import-candidates li { display: grid; gap: 4px; padding: 10px 4px; border-bottom: 1px solid var(--border-default); overflow-wrap: anywhere; }
+.facts-import-origin { margin-inline-start: 25px; color: var(--text-secondary); font-size: 12px; }
+
 @media (max-width: 680px) {
   .facts-toolbar { padding-inline: 8px; }
   .facts-search { width: 100%; }
+  dialog.facts-import { padding: 14px; }
+  .facts-import-sources { gap: 8px; }
+  .facts-import-source { gap: 6px; padding: 9px; }
 }

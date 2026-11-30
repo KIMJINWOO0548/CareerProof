@@ -20,6 +20,7 @@ from .desktop_state import SESSION_LIMIT, DesktopState, DesktopStateError
 from .drafts import DraftError, make_draft
 from .evidence import dart_company, extract_document, repo_signals
 from .history import EVENT_LIMIT, RUN_ID, History, HistoryError
+from .job_posting import JobPostingError, import_job_posting
 from .receipts import DraftReceipts
 from .workers import WorkerError, WorkerManager
 
@@ -31,6 +32,17 @@ ASSETS = {
     "/app.css": ("frontend/app.css", "text/css"),
     "/facts.css": ("frontend/facts.css", "text/css"),
     "/facts-ui.js": ("frontend/facts-ui.js", "text/javascript"),
+    "/evidence-api.js": ("frontend/evidence-api.js", "text/javascript"),
+    "/fact-evidence-import.js": ("frontend/fact-evidence-import.js", "text/javascript"),
+    "/facts-import-ui.js": ("frontend/facts-import-ui.js", "text/javascript"),
+    "/resume.js": ("frontend/resume.js", "text/javascript"),
+    "/resume-ui.js": ("frontend/resume-ui.js", "text/javascript"),
+    "/resume.css": ("frontend/resume.css", "text/css"),
+    "/resume-import.js": ("frontend/resume-import.js", "text/javascript"),
+    "/application.js": ("frontend/application.js", "text/javascript"),
+    "/application-ui.js": ("frontend/application-ui.js", "text/javascript"),
+    "/application.css": ("frontend/application.css", "text/css"),
+    "/writer-guide.js": ("frontend/writer-guide.js", "text/javascript"),
     "/writer-review.js": ("frontend/writer-review.js", "text/javascript"),
     "/project-tree.js": ("frontend/project-tree.js", "text/javascript"),
     "/project-tree.css": ("frontend/project-tree.css", "text/css"),
@@ -319,7 +331,7 @@ class Handler(BaseHTTPRequestHandler):
             history = self.path.startswith("/api/history/")
             workers = self.path == "/api/runs" or self.path.startswith("/api/runs/")
             agent = re.fullmatch(r"/api/agent/(start|result|cancel|read|claim|submit)", self.path)
-            evidence = self.path in {"/api/extract", "/api/github", "/api/dart"}
+            evidence = self.path in {"/api/extract", "/api/github", "/api/dart", "/api/job-posting"}
             desktop = (
                 self.path == DESKTOP_WORKSPACES
                 and self.server.desktop_state is not None
@@ -370,6 +382,8 @@ class Handler(BaseHTTPRequestHandler):
                     result = extract_document(data)
                 elif self.path == "/api/github":
                     result = repo_signals(data)
+                elif self.path == "/api/job-posting":
+                    result = import_job_posting(data)
                 else:
                     result = dart_company(data, self.headers.get("X-DART-API-Key"))
                 self.respond_json(200, result)
@@ -382,7 +396,7 @@ class Handler(BaseHTTPRequestHandler):
             result = self.server.receipts.execute(self.headers.get("X-CareerProof-Command"), identity, key,
                                                   lambda: self.server.model_request(operation, data, key))
             self.respond_json(HTTPStatus.OK, result)
-        except WorkerError as error:
+        except (WorkerError, JobPostingError) as error:
             self.respond_json(error.status, {"error": str(error), "code": error.code})
         except DraftError as error:
             payload = {"error": str(error), "code": error.code}

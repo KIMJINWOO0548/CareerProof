@@ -1,0 +1,247 @@
+.application-dashboard {
+  width: min(100%, 1260px);
+  margin-inline: auto;
+  padding: 24px clamp(12px, 3vw, 32px) 40px;
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: clamp(20px, 3vw, 40px);
+  align-items: start;
+}
+
+.application-overview,
+.application-detail {
+  min-width: 0;
+}
+
+.application-overview > h2,
+.application-heading h2 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 1rem;
+}
+
+.application-filters,
+.application-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(8rem, 0.8fr);
+  gap: 8px;
+}
+
+.application-filters {
+  margin-block: 12px;
+}
+
+.application-filters .field,
+.application-fields .field {
+  min-width: 0;
+}
+
+.application-filters input,
+.application-filters select,
+.application-fields select,
+.application-fields input {
+  width: 100%;
+  min-width: 0;
+}
+
+.application-list {
+  list-style: none;
+  padding: 4px;
+  margin: 0 -4px;
+  max-block-size: min(62vh, 32rem);
+  overflow: auto;
+}
+
+.application-list li + li {
+  margin-block-start: 4px;
+}
+
+.application-row {
+  width: 100%;
+  min-height: 56px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(max-content, 5.5rem) minmax(max-content, 6rem);
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
+  padding: 7px 9px;
+  cursor: pointer;
+}
+
+.application-row:hover {
+  background: var(--bg-subtle);
+}
+
+.application-row[aria-current] {
+  background: var(--tint);
+  border-color: var(--blue);
+}
+
+.application-target,
+.application-due {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.application-target :is(strong, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.application-target small,
+.application-due time,
+.application-heading p {
+  color: var(--text-secondary);
+}
+
+.application-phase,
+.application-due strong {
+  font-size: 0.8125rem;
+}
+
+.application-phase[data-status="accepted"] {
+  color: var(--success);
+  font-weight: 650;
+}
+
+.application-phase[data-status="rejected"],
+.application-phase[data-status="withdrawn"] {
+  color: var(--text-secondary);
+}
+
+.application-due {
+  text-align: end;
+}
+
+.application-due time {
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.application-due[data-urgent] strong,
+.application-feedback[role="alert"] {
+  color: var(--danger);
+}
+
+.application-heading,
+.application-snapshot summary,
+.application-editor .button-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.application-heading {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border-default);
+  padding-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+
+.application-heading p {
+  margin: 3px 0 0;
+}
+
+.application-fields {
+  margin-block: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.application-form p,
+.application-archive > p {
+  margin: 0 0 12px;
+}
+
+.application-archive {
+  border-top: 1px solid var(--border-default);
+  margin-top: 20px;
+  padding-top: 16px;
+}
+
+.application-archive h3,
+.application-snapshot h4 {
+  margin: 0 0 7px;
+}
+
+.application-archive > .btn + .muted {
+  margin-top: 9px;
+}
+
+.application-snapshots {
+  margin-top: 12px;
+}
+
+.application-snapshot {
+  padding: 8px 10px;
+  border-top: 1px solid var(--border-default);
+  overflow-wrap: anywhere;
+}
+
+.application-snapshot summary {
+  display: list-item;
+  cursor: pointer;
+}
+
+.application-snapshot summary span {
+  margin-inline-start: 6px;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.application-snapshot-profile {
+  display: grid;
+  grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr);
+  gap: 4px 10px;
+}
+
+.application-snapshot-profile dd {
+  margin: 0;
+}
+
+.application-snapshot-answer {
+  white-space: pre-wrap;
+}
+
+.application-feedback {
+  margin: 0 0 8px;
+}
+
+.application-feedback:empty {
+  display: none;
+}
+
+.application-empty {
+  padding: 24px;
+}
+
+@media (max-width: 840px) {
+  .application-dashboard {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .application-list {
+    max-block-size: 16rem;
+  }
+}
+
+@media (max-width: 420px) {
+  .application-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .application-fields > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .application-row {
+    grid-template-columns: minmax(0, 1fr) max-content max-content;
+  }
+}

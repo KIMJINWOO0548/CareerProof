@@ -178,6 +178,28 @@
 .source-observation a, .source-observation p { grid-column: 2; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .research-tabpanel a { color: var(--blue); text-underline-offset: 2px; overflow-wrap: anywhere; }
 
+.job-posting-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.job-posting-meta p { margin: 0; }
+.job-posting-meta:empty, .job-import-status:empty { display: none; }
+.job-import-preview { display: grid; gap: 10px; justify-items: start; }
+.job-preview-sections {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 16px;
+}
+.job-preview-sections section { min-width: 0; }
+.job-preview-sections :is(h4, ul) { margin: 4px 0; }
+.job-preview-sections ul { padding-inline-start: 20px; }
+.job-preview-sections li { padding-block: 3px; }
+
 @media (max-width: 650px) {
   .research-tabs, .research-tools { padding-inline: 8px; }
   .research-tab, .research-tool-button { padding-inline: 6px; }
@@ -188,6 +210,7 @@
   .matrix-evidence-details { overflow: visible; }
   .coverage-summary, .matrix-requirement, .matrix-requirement-detail, .matrix-evidence-card, .matrix-heading, .research-section { padding-inline: 12px; }
   .research-tool-body { max-height: none; }
+  .job-preview-sections { grid-template-columns: 1fr; }
   .source-observation { grid-template-columns: 1fr; gap: 5px; }
   .source-observation a, .source-observation p { grid-column: 1; }
 }

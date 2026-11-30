@@ -54,3 +54,23 @@ python -c "import sys,pathlib; sys.path.insert(0,'tests'); from test_evidence im
 동의를 받은 사용자 자료는 공개 저장소 밖에서 관리한다. 이름·연락처·소속을 익명화하고 자료별 수집 경로, 사용 허가, 생성 모델과 편집 여부를 보관한다. 동일 작성자·원본에서 파생된 문서는 같은 분할에 두고 개발에 사용하지 않은 평가 자료로 측정한다.
 
 `node scripts/evaluate.mjs /path/to/holdout.jsonl`에 한 줄 한 객체로 `text`, `label` (`human` 또는 `ai`), `source`, `permission`을 전달한다. 출력에는 원문을 포함하지 않는다. 길이별 보류 수, 평가 가능한 두 집단 크기, AUROC와 관측 FPR 5% 이하에서의 최대 TPR을 보고한다. 집단이 한쪽뿐이면 성능 지표는 `null`이다. 짧은 글을 보류한 비율과 사용 모델 목록도 성능 수치 옆에 함께 기록한다.
+
+임계값을 검증할 때는 각 행에 `split` (`calibration` 또는 `holdout`)과 `group` (동일 작성자·원본·문항 묶음 식별자)을 추가한다. 평가 가능한 사람 글과 AI 글이 각 분할에 5건 이상 있어야 한다. 같은 묶음을 양쪽에 넣거나 본문을 중복하면 검사를 중단한다.
+
+```sh
+node scripts/evaluate.mjs /path/to/labeled-samples.jsonl --target-fpr=0.05
+```
+
+보정 분할에서 목표 오탐률 이내로 AI 표본을 가장 많이 표시하는 임계값을 고른다. 그 임계값으로 별도 평가 분할의 오탐·탐지 수와 비율, 문서 단위의 Wilson 95% 구간, 보류 수를 보고한다. 두 작성 방식별 총점과 3개 축의 최솟값·중앙값·최댓값도 확인할 수 있다. 표본 20~30건에서는 관측값과 함께 구간의 폭을 확인한다. 보고서는 문체 편집기의 설정을 바꾸지 않는다.
+
+### 합성 표본 24건
+
+가상 직무 상황 12개에 대해 동일한 경험 근거를 공유하는 구체형과 정형 답변을 한 편씩 생성했다. 보정과 확인 분할은 서로 다른 상황 6쌍씩으로 구성했다. 두 분할을 별도로 작성하고 채점 전에 정답과 내용을 고정했다. 모든 문안의 생성 출처는 `synthetic-ai-authored`로 기록했다. [합성 표본 JSONL](../tests/fixtures/style-calibration-synthetic-2026-11-30.jsonl)
+
+```sh
+node scripts/evaluate.mjs tests/fixtures/style-calibration-synthetic-2026-11-30.jsonl --synthetic --target-fpr=0.05
+```
+
+`ko-rules-3`은 구체형 표시 목표를 5%로 두었을 때 보정 점수 70을 선택했다. 확인 분할에서 점수 중앙값은 구체형 41.5, 정형 54였다. 구체형은 0/6, 정형은 1/6이 표시됐고 보류는 0건이었다. 구체형 표시율의 Wilson 95% 구간은 0~39.0%였다. 확인 분할에서 정형 문안 다섯 편이 임계값 아래였으므로 점수 70은 제품의 판정 기준에 적용하지 않았다. 사람 작성 글의 오탐률은 작성 방식과 사용 허가가 확인된 표본에서 별도로 측정한다.
+
+파일 SHA-256은 `969ecd00b6d5fb0e45986ee69d5fd3402f9a77eb7fcf03bcb06d93552913e09e`다.

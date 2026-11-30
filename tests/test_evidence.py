@@ -38,6 +38,22 @@ def one_page_pdf():
 
 
 class PortfolioTest(unittest.TestCase):
+    def test_bundled_poppler_works_without_path_and_takes_precedence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp)
+            module = package / "app" / "backend" / "evidence.py"
+            tool = package / "runtime" / "poppler" / "Library" / "bin" / "pdftotext.exe"
+            tool.parent.mkdir(parents=True)
+            tool.touch()
+            with (
+                patch("backend.evidence.__file__", str(module)),
+                patch("backend.evidence.Path", type(package)),
+                patch("backend.evidence.os.name", "nt"),
+                patch("backend.evidence.shutil.which", return_value=None) as which,
+            ):
+                self.assertEqual(pdf_tool(), str(tool))
+                which.assert_not_called()
+
     def test_poppler_and_xpdf_both_credit_glyph_and_cog(self):
         for tool, banner, requires_path in [
             ("poppler-fixture", b"pdftotext version 22.12.0\nThe Poppler Developers\nGlyph & Cog, LLC", False),

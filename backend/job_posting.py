@@ -1,0 +1,569 @@
+"""Extract reviewable Korean job requirements from HTML or a public posting URL."""
+
+import http.client
+import ipaddress
+import json
+import re
+import socket
+import ssl
+import time
+from datetime import date
+from html.parser import HTMLParser
+from typing import NamedTuple
+from urllib.parse import parse_qs, urljoin, urlsplit
+
+FETCH_LIMIT = 2 * 1024 * 1024
+HTML_LIMIT = 1024 * 1024
+TEXT_LIMIT = 50_000
+TIMEOUT = 8
+MAX_REDIRECTS = 2
+HOSTS = {
+    "wanted.co.kr": "wanted",
+    "www.wanted.co.kr": "wanted",
+    "recruit.wanted.co.kr": "wanted",
+    "jobkorea.co.kr": "jobkorea",
+    "www.jobkorea.co.kr": "jobkorea",
+    "saramin.co.kr": "saramin",
+    "www.saramin.co.kr": "saramin",
+}
+FALLBACK = "공고에서 HTML이나 원문을 복사해 가져오세요."
+
+
+class JobPostingError(Exception):
+    def __init__(self, status, message, code):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.code = code
+
+
+class PostingURL(NamedTuple):
+    host: str
+    path: str
+    board: str
+    posting_id: str
+
+    @property
+    def url(self):
+        return f"https://{self.host}{self.path}"
+
+
+def canonical_posting_url(value):
+    error = JobPostingError(
+        422,
+        "사람인·원티드·잡코리아의 HTTPS 공고 상세 URL을 입력하세요.",
+        "unsupported_job_url",
+    )
+    if not isinstance(value, str) or not (0 < len(value) <= 4096):
+        raise error
+    value = value.strip()
+    if "\\" in value or any(ord(char) <= 32 or ord(char) == 127 for char in value):
+        raise error
+    try:
+        url = urlsplit(value)
+        host = url.hostname
+        if url.scheme != "https" or url.netloc.lower() not in (host, f"{host}:443"):
+            raise error
+    except ValueError:
+        raise error from None
+    board = HOSTS.get(host)
+    path = url.path.rstrip("/")
+    if board == "wanted" and (match := re.fullmatch(r"/wd/([0-9]{1,18})", path)):
+        return PostingURL(host, path, board, match[1])
+    if board == "jobkorea" and (
+        match := re.fullmatch(r"/Recruit/GI_Read/([0-9]{1,18})", path, re.IGNORECASE)
+    ):
+        return PostingURL(host, f"/Recruit/GI_Read/{match[1]}", board, match[1])
+    if board == "saramin" and path in {
+        "/zf_user/jobs/relay/view",
+        "/zf_user/jobs/view",
+    }:
+        try:
+            ids = parse_qs(url.query, keep_blank_values=True, max_num_fields=40).get(
+                "rec_idx", []
+            )
+        except ValueError:
+            raise error from None
+        if len(ids) == 1 and re.fullmatch(r"[0-9]{1,18}", ids[0]):
+            return PostingURL(host, f"{path}?rec_idx={ids[0]}", board, ids[0])
+    raise error
+
+
+def remaining(deadline):
+    seconds = deadline - time.monotonic()
+    if seconds <= 0:
+        raise TimeoutError
+    return seconds
+
+
+class PublicConnection(http.client.HTTPSConnection):
+    def __init__(self, host, deadline):
+        super().__init__(host, timeout=remaining(deadline))
+        self.deadline = deadline
+
+    def connect(self):
+        # Resolve once, then connect only to a public address using the board's TLS name.
+        rows = socket.getaddrinfo(self.host, 443, type=socket.SOCK_STREAM)
+        addresses = dict.fromkeys(ipaddress.ip_address(row[4][0]) for row in rows)
+        if not addresses or any(
+            not address.is_global or address.is_multicast or address.is_reserved
+            for address in addresses
+        ):
+            raise OSError("non-public address")
+        context = ssl.create_default_context()
+        for address in addresses:
+            try:
+                conn = socket.create_connection(
+                    (str(address), 443), remaining(self.deadline)
+                )
+                with conn:
+                    conn.settimeout(remaining(self.deadline))
+                    self.sock = context.wrap_socket(conn, server_hostname=self.host)
+                return
+            except OSError:
+                pass
+        raise OSError("could not connect to the public posting")
+
+
+def redirect_posting(posting, location):
+    try:
+        target = canonical_posting_url(urljoin(posting.url, location or ""))
+    except (ValueError, JobPostingError):
+        return None
+    if (target.board, target.posting_id) != (posting.board, posting.posting_id):
+        return None
+    return target
+
+
+def fetch_job_posting(posting):
+    deadline = time.monotonic() + TIMEOUT
+    visited = set()
+    for _ in range(MAX_REDIRECTS + 1):
+        if posting.url in visited:
+            break
+        visited.add(posting.url)
+        connection = None
+        try:
+            connection = PublicConnection(posting.host, deadline)
+            connection.connect()
+            sock = connection.sock
+            sock.settimeout(remaining(deadline))
+            connection.request(
+                "GET",
+                posting.path,
+                headers={
+                    "Accept": "text/html, application/xhtml+xml",
+                    "Accept-Encoding": "identity",
+                    "User-Agent": "CareerProof/1.0",
+                },
+            )
+            sock.settimeout(remaining(deadline))
+            with connection.getresponse() as response:
+                if response.status in {301, 302, 303, 307, 308}:
+                    target = redirect_posting(posting, response.getheader("Location"))
+                    if target is None:
+                        break
+                    posting = target
+                    continue
+                if (
+                    response.status != 200
+                    or response.headers.get_content_type()
+                    not in {"text/html", "application/xhtml+xml"}
+                    or response.getheader("Content-Encoding", "identity").lower()
+                    != "identity"
+                ):
+                    break
+                data = bytearray()
+                while len(data) <= FETCH_LIMIT:
+                    sock.settimeout(remaining(deadline))
+                    chunk = response.read1(min(64 * 1024, FETCH_LIMIT + 1 - len(data)))
+                    if not chunk:
+                        return decode_html(
+                            data, response.headers.get_content_charset()
+                        ), posting.url
+                    data.extend(chunk)
+        except (OSError, http.client.HTTPException, ValueError):
+            break
+        finally:
+            if connection is not None:
+                connection.close()
+    raise JobPostingError(
+        502, f"공개 공고 본문을 읽지 못했습니다. {FALLBACK}", "job_fetch_unavailable"
+    )
+
+
+def decode_html(data, charset):
+    if not charset:
+        match = re.search(
+            rb"<meta\b[^>]*charset\s*=\s*['\"]?([a-z0-9_-]+)",
+            data[:4096],
+            re.IGNORECASE,
+        )
+        charset = match[1].decode("ascii") if match else "utf-8-sig"
+    if charset.lower() in {"euc-kr", "euc_kr", "ks_c_5601-1987", "cp949"}:
+        return data.decode("cp949", errors="replace")
+    return data.decode("utf-8-sig", errors="replace")
+
+
+BLOCKS = {
+    "address",
+    "article",
+    "br",
+    "dd",
+    "div",
+    "dl",
+    "dt",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "hr",
+    "li",
+    "main",
+    "ol",
+    "p",
+    "section",
+    "table",
+    "td",
+    "th",
+    "tr",
+    "ul",
+}
+IGNORED = {
+    "aside",
+    "footer",
+    "form",
+    "iframe",
+    "nav",
+    "noscript",
+    "style",
+    "svg",
+    "template",
+}
+VOID = {
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+}
+
+
+class PostingMarkup(HTMLParser):
+    def __init__(self, markup):
+        super().__init__()
+        self.parts = []
+        self.schemas = []
+        self.headings = []
+        self.meta = {}
+        self.skip = []
+        self.schema = None
+        self.h1 = None
+        try:
+            self.feed(markup)
+            self.close()
+        except (AssertionError, ValueError):
+            raise JobPostingError(
+                422,
+                "공고 HTML을 읽지 못했습니다. 보이는 공고 원문을 직접 붙여 넣으세요.",
+                "invalid_job_html",
+            ) from None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if (
+            self.skip
+            or tag in IGNORED
+            or tag == "script"
+            or "hidden" in attrs
+            or attrs.get("aria-hidden") == "true"
+        ):
+            if tag in VOID:
+                return
+            content_type = (attrs.get("type") or "").split(";", 1)[0].strip().lower()
+            if (
+                not self.skip
+                and tag == "script"
+                and content_type == "application/ld+json"
+            ):
+                self.schema = []
+            self.skip.append(tag)
+            return
+        if tag in BLOCKS:
+            self.parts.append("\n")
+        if tag == "h1":
+            self.h1 = []
+        if (
+            tag == "meta"
+            and (key := attrs.get("property") or attrs.get("name")) == "og:title"
+        ):
+            self.meta[key] = attrs.get("content") or ""
+
+    def handle_endtag(self, tag):
+        if self.skip:
+            if tag == self.skip[-1]:
+                self.skip.pop()
+            if not self.skip and self.schema is not None:
+                self.schemas.append("".join(self.schema))
+                self.schema = None
+            return
+        if tag in BLOCKS:
+            self.parts.append("\n")
+        if tag == "h1" and self.h1 is not None:
+            self.headings.append("".join(self.h1))
+            self.h1 = None
+
+    def handle_data(self, data):
+        if self.skip:
+            if self.schema is not None:
+                self.schema.append(data)
+            return
+        self.parts.append(data)
+        if self.h1 is not None:
+            self.h1.append(data)
+
+    def lines(self):
+        return [
+            line
+            for raw in "".join(self.parts).splitlines()
+            if (line := clean_text(raw))
+        ]
+
+
+def clean_text(text):
+    if not isinstance(text, str):
+        return ""
+    return " ".join(re.sub(r"[\uD800-\uDFFF\u200B\uFEFF]", "", text).split())
+
+
+HEADINGS = {
+    "주요업무": [
+        "주요 업무",
+        "담당 업무",
+        "업무 내용",
+        "직무 내용",
+        "responsibilities",
+    ],
+    "자격요건": [
+        "자격 요건",
+        "지원 자격",
+        "필수 사항",
+        "필수 요건",
+        "필수 역량",
+        "기본 자격",
+        "requirements",
+        "qualifications",
+        "required qualifications",
+    ],
+    "우대사항": [
+        "우대 사항",
+        "우대 요건",
+        "우대 조건",
+        "기본 우대",
+        "우대 자격",
+        "preferred qualifications",
+        "nice to have",
+    ],
+    "지원 문항": [
+        "지원 문항",
+        "지원서 문항",
+        "자기소개서",
+        "자기소개서 문항",
+        "자기소개서 항목",
+        "제출 문항",
+        "application questions",
+    ],
+    "마감일": [
+        "마감일",
+        "접수 마감",
+        "접수 마감일",
+        "지원 마감일",
+        "application deadline",
+    ],
+    "": [
+        "근무 조건",
+        "근무 형태",
+        "근무 지역",
+        "근무지",
+        "복리후생",
+        "전형 절차",
+        "지원 방법",
+        "접수 기간",
+        "기술 스택",
+        "기술 스택 툴",
+        "기술 스택 • 툴",
+        "포지션 상세",
+        "태그",
+        "상세 정보 더 보기",
+        "채용담당자",
+    ],
+}
+SECTIONS = {
+    re.sub(r"\s+", "", alias).casefold(): key
+    for key, aliases in HEADINGS.items()
+    for alias in aliases
+}
+PREFIX = re.compile(r"^(?:[-•·▪*●ㆍ○📋✅✔◆◇▶]+\s*|[0-9]{1,2}[.)\]]\s*)")
+DATE = re.compile(
+    r"(?<![0-9])([0-9]{4})[.\-/]\s*([0-9]{1,2})[.\-/]\s*([0-9]{1,2})(?![0-9])"
+)
+
+
+def headings(line):
+    line = PREFIX.sub("", line).strip(" []【】〖〗〈〉＜＞")
+    title, _, content = (
+        re.split(r"\s*([:：])\s*", line, maxsplit=1)
+        if re.search(r"[:：]", line)
+        else (line, "", "")
+    )
+    return SECTIONS.get(re.sub(r"\s+", "", title).casefold()), content
+
+
+def parse_date(text):
+    match = DATE.search(clean_text(text))
+    if match:
+        try:
+            return date(*map(int, match.groups())).isoformat()
+        except ValueError:
+            pass
+    return ""
+
+
+def sections_from(lines):
+    sections = {key: [] for key in HEADINGS if key not in {"", "마감일"}}
+    section = None
+    deadline = ""
+    for line in lines:
+        heading, content = headings(line)
+        if heading is not None:
+            section = heading
+            line = content
+        if section == "마감일" and line:
+            deadline = deadline or parse_date(line)
+            section = None
+        if section in sections and line and (item := PREFIX.sub("", line).strip()):
+            sections[section].append(item)
+    return sections, deadline
+
+
+def structured_postings(raw):
+    postings = []
+    for schema in raw:
+        try:
+            stack = [json.loads(schema)]
+        except (ValueError, RecursionError):
+            continue
+        while stack:
+            value = stack.pop()
+            if isinstance(value, list):
+                stack.extend(reversed(value))
+            if isinstance(value, dict):
+                kind = value.get("@type", [])
+                types = kind if isinstance(kind, list) else [kind]
+                if any(
+                    isinstance(item, str) and item.rsplit("/", 1)[-1] == "JobPosting"
+                    for item in types
+                ):
+                    try:
+                        if value not in postings:
+                            postings.append(value)
+                            if len(postings) > 1:
+                                return postings
+                    except RecursionError:
+                        continue
+                stack.append(value.get("@graph"))
+    return postings
+
+
+def merge_sections(target, source):
+    for section, items in source.items():
+        target[section].extend(items)
+
+
+def extract_posting(html, source):
+    page = PostingMarkup(html)
+    records = structured_postings(page.schemas)
+    if len(records) > 1:
+        raise JobPostingError(
+            422,
+            "공고가 여러 개 있습니다. 공고 한 건의 HTML이나 원문을 가져오세요.",
+            "multiple_job_postings",
+        )
+    record = records[0] if records else {}
+    sections, deadline = sections_from(page.lines())
+    description = record.get("description")
+    if isinstance(description, str):
+        lines = PostingMarkup(description).lines()
+        fields, description_date = sections_from(lines)
+        deadline = deadline or description_date
+        merge_sections(sections, fields)
+    for section, name in (
+        ("주요업무", "responsibilities"),
+        ("자격요건", "qualifications"),
+    ):
+        field = record.get(name)
+        if isinstance(field, str):
+            sections[section].extend(
+                PREFIX.sub("", line).strip() for line in PostingMarkup(field).lines()
+            )
+    blocks = [
+        "\n".join([section, *(f"- {item}" for item in dict.fromkeys(items) if item)])
+        for section, items in sections.items()
+        if any(items)
+    ]
+    text = "\n\n".join(blocks)
+    if len(text.encode("utf-16-le")) > 2 * TEXT_LIMIT:
+        raise JobPostingError(
+            413,
+            "가져온 공고가 50,000자를 넘습니다. 필요한 부분을 원문으로 붙여 넣으세요.",
+            "job_description_too_long",
+        )
+    if not text:
+        raise JobPostingError(
+            422,
+            f"공고의 요구사항이나 문항을 찾지 못했습니다. {FALLBACK}",
+            "job_content_unavailable",
+        )
+    org = record.get("hiringOrganization")
+    title = (
+        clean_text(record.get("title"))
+        or clean_text(next(iter(page.headings), ""))
+        or clean_text(page.meta.get("og:title"))
+    )
+    return {
+        "text": text,
+        "source": source,
+        "title": title[:200],
+        "organization": clean_text(org.get("name") if isinstance(org, dict) else org)[
+            :200
+        ],
+        "deadline": parse_date(record.get("validThrough")) or deadline,
+    }
+
+
+def import_job_posting(data, fetch=fetch_job_posting):
+    if isinstance(data, dict) and data.keys() == {"url"}:
+        html, source = fetch(canonical_posting_url(data["url"]))
+        return extract_posting(html, source)
+    if (
+        isinstance(data, dict)
+        and data.keys() == {"html"}
+        and isinstance(data["html"], str)
+    ):
+        html = data["html"].strip()
+        if html and len(html.encode("utf-8", errors="replace")) <= HTML_LIMIT:
+            return extract_posting(html, "")
+    raise JobPostingError(
+        422, "공고 URL 또는 1MiB 이하의 HTML을 하나만 입력하세요.", "invalid_job_import"
+    )

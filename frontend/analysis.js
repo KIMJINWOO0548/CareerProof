@@ -71,7 +71,8 @@ export function countText(text, rule = {}) {
 }
 
 const stockPhrases = /이를 통해|이러한 경험을 (?:통해|바탕으로)|이를 바탕으로|끊임없(?:이|는)|최선을 다하|귀사의 발전에 기여/gu;
-const endForm = /(했습니다|하였습니다|하겠습니다|합니다|됩니다|입니다|있습니다|습니다)(?:[.!?。！？]+)?$/u;
+const endForm = /(했습니다|하였습니다|됐습니다|되었습니다|하겠습니다|합니다|됩니다|입니다|있습니다|습니다)(?:[.!?。！？…"'”’」』)\]]*)$/u;
+const equivalentEndings = new Map([["하였습니다", "했습니다"], ["되었습니다", "됐습니다"]]);
 const formatSymbols = /[·→•]|^\s*[-*]\s/gu;
 const fallingResult = /단축|감소|줄[였이]|낮[췄춘추]/u;
 const risingResult = /증가|늘[렸리]|높[였이]/u;
@@ -225,6 +226,13 @@ function coveredAxes(parts, facts) {
 
 const connector = /^(또한|특히|뿐만\s+아니라)(?=[\s,，]|$)/u;
 const abstractPhrase = /인사이트(?:를|의)?\s*(?:도출|발굴)|역량(?:을|의)?\s*(?:함양|제고)/gu;
+const throughPhrase = /(?<![\p{L}\p{N}·-])[\p{L}\p{N}][\p{L}\p{N}·-]*[을를][ \t]+통해(?=[ \t])/gu;
+const objectParticle = /[\p{L}\p{N}][을를](?=[\s,，]|$)/u;
+
+function endingOf(part) {
+  const ending = part.prose ? part.text.match(endForm)?.[1] : undefined;
+  return equivalentEndings.get(ending) ?? ending;
+}
 
 function hasConcreteOutcome(text) {
   const outcome = text.match(measurement)?.some(amount => /[a-z가-힣%]/iu.test(amount)) ||
@@ -289,7 +297,7 @@ export function scoreText(text, { kind = 'self_intro', facts = [] } = {}) {
   const emptyAxes = { pattern: null, cliche: null, specificity_deficit: null };
   const result = {
     total: null, axes: emptyAxes, highlights: [], questions: [], factIds: [],
-    abstain: true, calibrated: false, confidence: 'low', version: 'ko-rules-2',
+    abstain: true, calibrated: false, confidence: 'low', version: 'ko-rules-3',
   };
   if (!parts.length || !['self_intro', 'career_desc'].includes(kind)) return result;
 
@@ -305,15 +313,22 @@ export function scoreText(text, { kind = 'self_intro', facts = [] } = {}) {
         'cliche_phrase', '자주 쓰이는 표현입니다. 연결되는 행동이나 근거를 확인하세요.');
       clicheHits.add(index);
     }
+    const through = part.prose ? [...part.text.matchAll(throughPhrase)] : [];
+    const lastThrough = through.at(-1);
+    if (through.length > 1 && objectParticle.test(part.text.slice(lastThrough.index + lastThrough[0].length))) {
+      add(part.start + through[0].index, part.start + lastThrough.index + lastThrough[0].length,
+        'nested_through', '수단을 나타내는 표현이 한 문장에 겹칩니다. 수행한 일을 동사로 직접 써 보세요.');
+      clicheHits.add(index);
+    }
     if (kind === 'self_intro' && [...part.text.matchAll(formatSymbols)].length >= 3) {
       patternHits.add(index);
       add(part.start, part.end, 'symbol_density', '한 문장에 열거 기호가 여러 번 나타납니다.');
     }
   }
   for (let start = 0; start < parts.length;) {
-    const ending = parts[start].text.match(endForm)?.[1];
+    const ending = endingOf(parts[start]);
     let end = start + 1;
-    while (ending && end < parts.length && parts[end].text.match(endForm)?.[1] === ending) end++;
+    while (ending && end < parts.length && parts[end].paragraph === parts[start].paragraph && endingOf(parts[end]) === ending) end++;
     if (end - start >= 3) {
       for (let i = start; i < end; i++) patternHits.add(i);
       add(parts[start].start, parts[end - 1].end, 'repeated_ending', '세 문장 이상이 같은 종결 표현으로 끝납니다.');

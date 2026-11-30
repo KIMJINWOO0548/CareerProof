@@ -102,6 +102,33 @@ class DesktopHttpTests(unittest.TestCase):
         self.assertEqual(self.request("POST", DESKTOP_WORKSPACES, SESSION)[0], 503)
         self.assertEqual(self.path.read_bytes(), b"{truncated")
 
+    def test_keeps_resume_page_and_profile_in_local_session(self):
+        session = json.loads(json.dumps(SESSION))
+        project = session["projects"][0]
+        project["page"] = "resume"
+        project["workspace"]["resume"] = {"name": "가상 지원자"}
+        self.assertEqual(self.request("POST", DESKTOP_WORKSPACES, session)[0], 200)
+        self.assertEqual(
+            json.loads(self.request("GET", DESKTOP_WORKSPACES)[1]), session
+        )
+
+    def test_restores_a_pipeline_with_more_than_sixteen_projects(self):
+        session = json.loads(json.dumps(SESSION))
+        original = session["projects"][0]
+        session["projects"] = [
+            {
+                **original,
+                "workspace": {"company": f"가상 회사 {i}"},
+                "page": "applications",
+            }
+            for i in range(40)
+        ]
+        session["selected"] = 39
+        self.assertEqual(self.request("POST", DESKTOP_WORKSPACES, session)[0], 200)
+        self.assertEqual(
+            json.loads(self.request("GET", DESKTOP_WORKSPACES)[1]), session
+        )
+
     def test_desktop_privacy_erase_also_clears_saved_workspaces(self):
         code, _, cookie = self.request("POST", "/api/history/session", {})
         self.assertEqual(code, 200)

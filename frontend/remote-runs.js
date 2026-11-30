@@ -19,7 +19,10 @@ function get(path, signal) {
 async function send(path, body, id, key) {
   const headers = {"Content-Type": "application/json", "X-CareerProof-Request": "1"};
   if (key) headers["X-LLM-API-Key"] = key;
-  const options = {method: "POST", headers, body: JSON.stringify(body), cache: "no-store"};
+  // Resume and submission archives are local-only, outside the writing worker's contract.
+  const { resume, application, ...writingWorkspace } = body.workspace ?? {};
+  const payload = resume === undefined && application === undefined ? body : { ...body, workspace: writingWorkspace };
+  const options = {method: "POST", headers, body: JSON.stringify(payload), cache: "no-store"};
   try {
     try { return await readResponse(await fetch(base + path, options)); }
     catch (error) {

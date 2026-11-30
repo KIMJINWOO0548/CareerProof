@@ -1,9 +1,12 @@
 import { countText } from "./analysis.js";
 import { mountCalibration } from "./calibration.js";
 import { applyCountingPreset, countingPresets } from "./counting-presets.js";
-import { matchRequirements } from "./research.js";
+import { matchRequirements, recommendQuestionFacts } from "./research.js";
 import { mountResearch } from "./research-ui.js";
 import { mountFacts } from "./facts-ui.js";
+import { mountResume } from "./resume-ui.js";
+import { mountApplications } from "./application-ui.js";
+import { questionGuide } from "./writer-guide.js";
 import { highlightAnswer, mountWriterReview } from "./writer-review.js";
 import { mountWriterProposal } from "./writer-proposal.js";
 import { mountWriterContext } from "./writer-context.js";
@@ -17,7 +20,7 @@ import { openAgentDraft } from "./agent-ui.js";
 import { download } from "./export-file.js";
 import { RemoteRun, listRemoteRuns, openRemoteRun, startRemoteRun, deleteRemoteRun } from "./remote-runs.js";
 import {
-  createWorkspace, importResume, addQuestion, setResearch,
+  createWorkspace, copyFacts, importResume, addQuestion, setResearch, setResumeProfile, setApplicationState,
   saveRevision, approveRevision, backupWorkspace, restoreWorkspace,
 } from "./workspace.js";
 
@@ -35,8 +38,9 @@ const projects = [];
 let drafts = new Map();
 let loops = new Map();
 const recentWriter = new WeakMap();
-const titles = { writer: "문항 작성", facts: "사실 원장", research: "공고·포트폴리오", committee: "심사 위원회", export: "확정본 내보내기" };
+const titles = { writer: "문항 작성", facts: "사실 원장", research: "공고·포트폴리오", committee: "심사 위원회", resume: "이력서 · 경력기술서", applications: "지원 현황", export: "확정본 내보내기" };
 let committeeView;
+let disposeResume;
 let writerReview;
 let writerProposal;
 let linkingRequirement = null;
@@ -55,7 +59,7 @@ let openingWorker = false;
 const desktopMode = window.careerProofDesktop === true;
 const desktopEndpoint = "/api/desktop/workspaces";
 const desktopFormat = "careerproof-desktop-session";
-const desktopProjectLimit = 16;
+const desktopProjectLimit = 128;
 let desktopStarting = desktopMode;
 let desktopReady = false;
 let desktopPaused = false;
@@ -341,7 +345,7 @@ function activateProject(next, documentId) {
     return;
   }
   if (desktopMode && projects.length >= desktopProjectLimit && !projects.includes(next)) {
-    throw new Error("데스크톱에서는 지원 프로젝트를 최대 16개까지 열 수 있습니다.");
+    throw new Error(`데스크톱에서는 지원 프로젝트를 최대 ${desktopProjectLimit}개까지 열 수 있습니다.`);
   }
   const localWork = [...loops.values()].some(run =>
     run.controller.busy || (!run.remote && ["idle", "running", "pausing"].includes(run.controller.state.phase)));
@@ -379,7 +383,7 @@ function renderChrome() {
   const question = writing && activeQuestion();
   title.textContent = question ? questionHeading(question) : workspace ? titles[currentPage] : "새 지원 프로젝트";
   const breadcrumb = document.querySelector("#breadcrumb-project");
-  breadcrumb.hidden = !workspace;
+  breadcrumb.hidden = !workspace || currentPage === "applications";
   breadcrumb.textContent = workspace ? "지원서  ›  " + workspace.company + "  ›" : "";
   document.querySelector("#project-company").textContent = workspace?.company ?? "지원 프로젝트";
   const role = document.querySelector("#project-role");
@@ -417,6 +421,8 @@ function questionHeading(question) {
 
 function render() {
   committeeView?.dispose();
+  disposeResume?.();
+  disposeResume = undefined;
   committeeView = null;
   writerReview = null;
   writerProposal = null;
@@ -452,6 +458,7 @@ function render() {
   } else if (currentPage === "facts") {
     mountFacts(stage, { workspace,
       onChanged: message => { trackChanges(true); if (message) tell(message); },
+      onCopyFacts: factSourceProjects().length ? openFactCopy : undefined,
       linkLabel: linkingRequirement ? "요건에 이 사실 연결" : undefined,
       onLinkFact: linkingRequirement ? fact => {
         try { changeRequirementLink(linkingRequirement, fact.id, true); }
@@ -470,6 +477,26 @@ function render() {
       onLinkRequirement: row => { linkingRequirement = row; goto("facts"); tell(row.text + " · 연결할 확인된 사실을 선택하세요."); },
       onUnlinkRequirement: (row, factId) => changeRequirementLink(row, factId, false),
     });
+  } else if (currentPage === "resume") {
+    disposeResume = mountResume(stage, workspace.resume, { onSave: async profile => {
+      setResumeProfile(workspace, profile);
+      trackChanges(true);
+      if (desktopMode && !await flushDesktopSession()) {
+        throw new Error(desktopError || "이력서 정보를 이 기기에 저장하지 못했습니다.");
+      }
+    } });
+  } else if (currentPage === "applications") {
+    mountApplications(stage, { projects: projects.map(record => record.workspace), selectedWorkspace: workspace, onSave: saveApplication,
+      onOpen: target => {
+        const record = projects.find(item => item.workspace === target);
+        if (!record) return;
+        try {
+          const questionId = (target === workspace ? activeId : record.activeId) ?? target.questions[0]?.id;
+          activateProject(record, questionId);
+          if (!questionId) goto("facts");
+        } catch (error) { report(error); }
+      },
+    });
   } else if (currentPage === "committee") {
     const reviewedProject = workspace;
     committeeView = mountCommittee(stage, { workspace, writerModel: recentWriter.get(workspace) ?? "",
@@ -477,6 +504,22 @@ function render() {
   }
   else stage.innerHTML = exportPage();
   publishDesktopTitle();
+}
+
+async function saveApplication(target, application) {
+  const record = projects.find(item => item.workspace === target);
+  if (!record) throw new Error("지원 프로젝트를 찾을 수 없습니다.");
+  setApplicationState(target, application);
+  if (target === workspace) trackChanges(true);
+  else {
+    record.needsBackup = true;
+    record.unsaved = true;
+    scheduleDesktopSave();
+    refreshUnloadGuard();
+  }
+  if (desktopMode && !await flushDesktopSession()) {
+    throw new Error(desktopError || "지원 현황을 이 기기에 저장하지 못했습니다.");
+  }
 }
 
 function welcome() {
@@ -495,12 +538,70 @@ function welcome() {
 }
 
 function createProjectForm(includeDemo = false) {
+  const sources = factSourceProjects(true);
   return `<form id="create-form" class="form-flow">
     ${field("회사명", "company", 'required maxlength="120" placeholder="지원할 회사 이름" autocomplete="off"')}
     ${field("지원 직무", "role", 'required maxlength="120" placeholder="예: 장비 제어 소프트웨어 개발" autocomplete="off"')}
+    ${sources.length ? `<label class="field"><span>다른 프로젝트의 확인된 사실 복사</span><select name="factSource">
+      <option value="">빈 원장으로 시작</option>${factSourceOptions(sources, true)}</select></label>` : ""}
     <div class="cta-row"><button class="btn primary" type="submit">프로젝트 만들기</button>
       ${includeDemo ? button("가상 지원서로 체험", "demo") : ""}</div>
   </form>`;
+}
+
+function factSourceProjects(verifiedOnly = false) {
+  return projects.map(({ workspace: source }, index) => ({ source, index }))
+    .filter(({ source }) => (verifiedOnly || source !== workspace) && source.facts.some(fact => !verifiedOnly || fact.verified));
+}
+
+function factSourceOptions(sources, verifiedOnly = false) {
+  return sources.map(({ source, index }) => {
+    const count = verifiedOnly ? source.facts.filter(fact => fact.verified).length : source.facts.length;
+    return `<option value="${index}">${esc(source.company)} · ${esc(source.role)} (${count}건)</option>`;
+  }).join("");
+}
+
+function openFactCopy() {
+  const destination = workspace;
+  const sources = factSourceProjects();
+  if (!sources.length) return;
+  openDialog("다른 프로젝트에서 사실 복사", `<form class="form-flow">
+    <label class="field"><span>원본 프로젝트</span><select name="source" autofocus>${factSourceOptions(sources)}</select></label>
+    <p class="metadata">선택한 사실과 확인 상태를 복사합니다. 이후 변경 사항은 각 프로젝트에 따로 저장됩니다.</p>
+    <fieldset class="form-flow"><legend>복사할 사실</legend><ul class="list-reset fact-copy-options"></ul></fieldset>
+    <div class="cta-row"><button type="submit" class="btn primary">선택한 사실 복사</button>
+      <button type="button" class="btn secondary" data-clear-copy>선택 해제</button></div>
+  </form>`, modal => {
+    const form = modal.querySelector("form");
+    const submit = form.querySelector('button[type="submit"]');
+    const choose = () => projects[Number(form.elements.source.value)].workspace;
+    const update = () => { submit.disabled = !form.querySelector('input:checked'); };
+    function showFacts() {
+      form.querySelector("ul").innerHTML = choose().facts.toSorted((a, b) => Number(b.verified) - Number(a.verified)).map(fact => `
+        <li><label class="fact-choice"><input type="checkbox" name="fact" value="${esc(fact.id)}" ${fact.verified ? "checked" : ""}>
+          <span><strong>${esc(fact.text)}</strong><small>${fact.verified ? "확인됨" : "검토 필요"} · ${esc(fact.source)}</small></span></label></li>`).join("");
+      update();
+    }
+    form.elements.source.addEventListener("change", showFacts);
+    form.addEventListener("change", update);
+    form.querySelector("[data-clear-copy]").addEventListener("click", () => {
+      for (const checkbox of form.querySelectorAll("input:checked")) checkbox.checked = false;
+      update();
+    });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      try {
+        const selected = new FormData(form).getAll("fact");
+        const added = copyFacts(destination, choose(), selected);
+        modal.close();
+        if (added.length) trackChanges(true);
+        goto("facts");
+        tell(added.length === selected.length ? `사실 ${added.length}건을 복사했습니다.` :
+          `사실 ${added.length}건을 복사했습니다. 이미 있는 사실 ${selected.length - added.length}건은 건너뛰었습니다.`);
+      } catch (error) { showError(error); }
+    });
+    showFacts();
+  });
 }
 
 function changeRequirementLink(row, factId, enabled) {
@@ -606,9 +707,8 @@ function mountQuestionSettings(form) {
   });
 }
 
-function evidenceRecommendations() {
-  if (!workspace.research?.jdText.trim()) return "";
-  const rows = matchRequirements(workspace).filter(row => row.recommended?.length);
+function evidenceRecommendations(requirementRows) {
+  const rows = requirementRows.filter(row => row.recommended.length);
   if (!rows.length) return "";
   return `<details class="action-details"><summary>공고 요건에서 근거 찾기</summary>
     <ul class="list-reset form-flow">${rows.map(row => `<li>
@@ -620,6 +720,23 @@ function evidenceRecommendations() {
       </li>`).join("")}</ul></details></li>`).join("")}</ul></details>`;
 }
 
+function recommendedFacts(rows) {
+  if (!rows.length) return "";
+  return `<section class="writer-recommendations" aria-labelledby="recommendations-title"><h3 id="recommendations-title">추천 근거</h3>
+    <ul class="list-reset">${rows.map(row => `<li><div class="recommended-copy">
+      <p title="${esc(row.span.quote)}">${esc(row.span.quote)}</p>
+      <small title="${esc(row.source)}">${row.priority === "required" ? "필수·업무" : "우대"} · ${esc(row.requirement)} · ${esc(row.source)}</small>
+    </div><button class="btn ghost" type="button" data-recommended-fact="${esc(row.factId)}"
+      aria-label="근거 연결 · ${esc(row.span.quote)}" aria-pressed="false">근거 연결</button></li>`).join("")}</ul></section>`;
+}
+
+function writingGuide(question) {
+  if (!narrativeKind(question.kind)) return "";
+  const { label, focus, steps } = questionGuide(question.title);
+  return `<details class="action-details writer-structure"><summary>문항 구성 가이드 <span>${esc(label)}</span></summary>
+    <p>${esc(focus)}</p><ol>${steps.map(step => `<li><strong>${esc(step.title)}</strong><p>${esc(step.text)}</p></li>`).join("")}</ol></details>`;
+}
+
 function writerPage() {
   const q = activeQuestion();
   if (!q) return `<div class="grid-main"><section class="panel"><h2>첫 문항 추가</h2>${questionForm()}</section>
@@ -627,6 +744,7 @@ function writerPage() {
       <p class="project-count"><strong>${workspace.facts.filter(f => f.verified).length}</strong>건의 확인된 사실</p>
       ${button("사실 원장 열기", "to-facts")}</aside></div>`;
   const draft = draftOf(q);
+  const requirementRows = workspace.research?.jdText.trim() ? matchRequirements(workspace) : [];
   const choices = workspace.facts.filter(fact => fact.verified).map(fact => `<li><label class="fact-choice">
     <input type="checkbox" data-fact="${esc(fact.id)}" ${draft.factIds.includes(fact.id) ? "checked" : ""}>
     <span><strong>${esc(fact.text)}</strong><small>${esc(fact.source)}</small></span>
@@ -637,6 +755,7 @@ function writerPage() {
           <h2 class="writer-title">${esc(questionHeading(q))}</h2>
           ${q.title.length > 28 ? `<p>${esc(q.title)}</p>` : ""}
         </header>
+        ${recommendedFacts(recommendQuestionFacts(workspace, q.title, requirementRows))}
         <div id="writer-proposal" hidden></div>
         <div class="writer-document">
           <div class="editor-mirror" aria-hidden="true"></div>
@@ -652,12 +771,13 @@ function writerPage() {
         </div>
         <section class="writer-inspector-pane" id="writer-pane-review" role="tabpanel" aria-labelledby="writer-tab-review">
           <div class="writer-metrics" aria-label="AI 탐지율과 구체성"></div>
+          ${writingGuide(q)}
           <div class="writer-findings-head"><h2 id="writer-inspector-title" tabindex="-1">지적 사항</h2></div>
           <ol class="writer-findings"></ol>
           <details class="action-details writer-questions"><summary>근거 보강 질문</summary><ul></ul></details>
           <details id="writer-pane-facts" class="writer-accessory action-details">
             <summary>연결 근거 <span id="linked-fact-count">${draft.factIds.length}</span>건</summary>
-            ${evidenceRecommendations()}
+            ${evidenceRecommendations(requirementRows)}
             ${choices ? `<ul class="list-reset">${choices}</ul>` : '<p class="empty-message">원장에서 사실을 확인하면 선택할 수 있습니다.</p>'}
             <div class="actions">${button("사실 원장 열기", "to-facts", "ghost")}</div>
           </details>
@@ -850,11 +970,16 @@ function exportPage() {
     ${approved.length ? `<ul class="list-reset">${approved.map(q => `<li><div class="row-between"><h3>${esc(q.title)}</h3>
       <span class="revision-tag">확정본 ${revisionLabel(q, q.approvedRevisionId)}</span></div>
       <p class="plain-output">${esc(revisionOf(q, q.approvedRevisionId).text)}</p>
-      <button type="button" class="btn secondary" data-txt="${esc(q.id)}">답변 TXT 다운로드</button></li>`).join("")}</ul>`
+      <div class="cta-row"><button type="button" class="btn secondary" data-copy-answer="${esc(q.id)}"
+        aria-label="답변 복사 · ${esc(q.title)}">답변 복사</button>
+      <button type="button" class="btn secondary" data-txt="${esc(q.id)}">답변 TXT 다운로드</button></div></li>`).join("")}</ul>`
       : `<p class="empty-message">확정한 답변이 없습니다. 문항에서 편집본을 저장한 뒤 확정해 주세요.</p>${button("문항 작성으로", "to-writer")}`}
       ${approved.length ? button("확정본 인쇄 · PDF 저장", "print") : ""}
       </section>
-      <aside class="rail"><section class="panel"><h2>전체 작업 JSON</h2>
+      <aside class="rail"><section class="panel"><h2>이력서 · 경력기술서</h2>
+      <p class="description">경력·학력·프로젝트·기술 스택을 A4 제출 문서로 구성합니다.</p>
+      ${button("이력서 · 경력기술서 열기", "to-resume", "secondary")}</section>
+      <section class="panel"><h2>전체 작업 JSON</h2>
       <p class="description">${desktopMode ? "프로젝트는 이 기기에 자동 저장됩니다. " : "이 탭을 닫으면 작업 내용이 사라집니다. "}사실 원장, 문항, 저장한 편집 이력과 확정본이 파일에 포함됩니다.</p>
       ${dirty ? `<p class="note">저장 전인 문항 ${dirty}개가 있습니다. 편집본을 저장하면 작업 파일을 받을 수 있습니다.</p>` : ""}
       <div class="cta-row">${button("작업 JSON 다운로드","backup","primary",Boolean(dirty))}${button("작업 JSON 복원","restore")}</div>
@@ -874,6 +999,22 @@ function showError(error) {
   }
   note.textContent = error.message;
   note.scrollIntoView({block: "nearest"});
+}
+
+async function copyApprovedAnswer(questionId) {
+  const question = workspace.questions.find(item => item.id === questionId);
+  const revision = question?.approvedRevisionId && revisionOf(question, question.approvedRevisionId);
+  if (!revision) throw new Error("확정본을 찾을 수 없습니다.");
+  try {
+    await navigator.clipboard.writeText(revision.text);
+    tell("확정 답변을 클립보드에 복사했습니다.");
+  } catch {
+    openDialog("확정 답변 복사", `<p>선택된 본문을 복사하세요. Windows는 Ctrl+C, macOS는 ⌘C를 누르세요.</p>
+      <textarea rows="10" class="manual-answer-copy" aria-label="확정 답변" readonly autofocus></textarea>`, modal => {
+      modal.querySelector("textarea").value = revision.text;
+    });
+    dialog.querySelector("textarea").select();
+  }
 }
 
 function selectedFacts(q) {
@@ -1259,11 +1400,17 @@ async function fetchDraft(form) {
 function handleSubmit(form) {
   const data = new FormData(form);
   switch (form.id) {
-    case "create-form":
-      setWorkspace(createWorkspace({company: data.get("company"), role: data.get("role")}), true);
+    case "create-form": {
+      const next = createWorkspace({company: data.get("company"), role: data.get("role")});
+      const selection = data.get("factSource");
+      const source = selection ? projects[Number(selection)]?.workspace : undefined;
+      const copied = source ? copyFacts(next, source, source.facts.filter(fact => fact.verified).map(fact => fact.id)) : [];
+      setWorkspace(next, true);
       if (dialog.open) dialog.close();
-      tell("프로젝트를 만들었습니다. 작성에 사용할 경험을 추가하세요.");
+      tell(copied.length ? `프로젝트를 만들고 확인된 사실 ${copied.length}건을 복사했습니다.` :
+        "프로젝트를 만들었습니다. 작성에 사용할 경험을 추가하세요.");
       break;
+    }
     case "question-form": {
       const limit = Number(data.get("limit"));
       const rule = {maxChars: limit, maxBytes: Number(data.get("maxBytes")) || null, maxLines: Number(data.get("maxLines")) || null,
@@ -1316,6 +1463,7 @@ async function handleAction(action) {
     case "to-facts": goto("facts"); break;
     case "to-writer": goto("writer"); break;
     case "to-export": goto("export"); break;
+    case "to-resume": goto("resume"); break;
     case "add-question": openDialog("새 문항", questionForm()); break;
     case "save": {
       const draft = draftOf(q);
@@ -1538,6 +1686,7 @@ stage.addEventListener("click", event => {
       goto("writer", false);
       questionSelect.focus();
     } else if (target.dataset.history) previewRevision(activeQuestion(), revisionOf(activeQuestion(), target.dataset.history));
+    else if (target.dataset.copyAnswer) copyApprovedAnswer(target.dataset.copyAnswer).catch(showError);
     else if (target.dataset.txt) {
       const q = workspace.questions.find(item => item.id === target.dataset.txt);
       const name = `${workspace.company}-${q.title}`.replace(/[\\/:*?"<>|]/g, "-").slice(0, 160).replace(/[.\s]+$/, "");

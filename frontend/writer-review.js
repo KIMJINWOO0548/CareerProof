@@ -3,7 +3,7 @@ import { unsupportedNumericClaim } from "./workspace.js";
 
 const labels = {
   cliche_phrase: "상투 표현", abstract_phrase: "추상 표현", repeated_connector: "접속어 반복",
-  repeated_ending: "종결 표현 반복", uniform_sentence_lengths: "문장 길이 반복", symbol_density: "기호 과다",
+  repeated_ending: "종결 표현 반복", nested_through: "수단 표현 중첩", uniform_sentence_lengths: "문장 길이 반복", symbol_density: "기호 과다",
 };
 const escapeHTML = value => String(value).replace(/[&<>"']/g, char =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
@@ -77,7 +77,7 @@ export function mountWriterReview(stage, workspace, question, draft, onShowEdito
 
   function underline() {
     const ranges = issues.flatMap(issue => issue.rule === "repeated_ending"
-      ? [...editor.value.slice(issue.start, issue.end).matchAll(/(?:했습니다|하였습니다|하겠습니다|합니다|됩니다|입니다|있습니다|습니다)(?=[.!?。！？]|$)/gu)]
+      ? [...editor.value.slice(issue.start, issue.end).matchAll(/(?:했습니다|하였습니다|됐습니다|되었습니다|하겠습니다|합니다|됩니다|입니다|있습니다|습니다)(?=[.!?。！？…"'”’」』)\]\r\n]|$)/gu)]
         .map(match => ({ ...issue, start: issue.start + match.index, end: issue.start + match.index + match[0].length }))
       : [issue]);
     const boundaries = [...new Set([0, editor.value.length, ...ranges.flatMap(issue => [issue.start, issue.end])])].sort((a, b) => a - b);

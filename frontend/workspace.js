@@ -1,5 +1,7 @@
 import { countText } from "./analysis.js";
 import { validateResearch } from "./research.js";
+import { normalizeResumeProfile } from "./resume.js";
+import { normalizeApplicationState } from "./application.js";
 
 const FORMAT = "careerproof-workspace";
 const VERSION = 1;
@@ -131,9 +133,31 @@ function appendFacts(workspace, added) {
 }
 
 export function addFact(workspace, input) {
-  const fact = makeFact(input);
-  appendFacts(workspace, [fact]);
-  return fact;
+  return addFacts(workspace, [input])[0];
+}
+
+export function addFacts(workspace, inputs) {
+  const added = array(inputs, MAX_FACTS).map(input => makeFact(input));
+  appendFacts(workspace, added);
+  return added;
+}
+
+const factIdentity = ({ text, source }) => JSON.stringify([text, source]);
+
+export function copyFacts(workspace, fromWorkspace, factIds) {
+  const known = new Set(workspace.facts.map(factIdentity));
+  const added = [];
+  for (const factId of new Set(array(factIds, MAX_FACTS))) {
+    const original = find(fromWorkspace.facts, factId);
+    const copy = makeFact(original);
+    const key = factIdentity(copy);
+    if (known.has(key)) continue;
+    known.add(key);
+    copy.verified = original.verified;
+    added.push(copy);
+  }
+  appendFacts(workspace, added);
+  return added;
 }
 
 export function updateFact(workspace, factId, changes) {
@@ -170,7 +194,7 @@ const RESUME_FIELDS = {
 export function importResume(workspace, resume) {
   object(resume);
   if (Object.hasOwn(resume, "format")) fail("이 파일은 JSON Resume 형식이 아닙니다.");
-  const known = new Set(workspace.facts.map(fact => JSON.stringify([fact.text, fact.source])));
+  const known = new Set(workspace.facts.map(factIdentity));
   const added = [];
   let seen = 0;
   function collect(value, source) {
@@ -178,7 +202,7 @@ export function importResume(workspace, resume) {
     const text = string(value, 4000, "가져올 사실", true).trim();
     if (!text) return;
     seen++;
-    const identity = JSON.stringify([text, source]);
+    const identity = factIdentity({ text, source });
     if (!known.has(identity)) {
       if (workspace.facts.length + added.length === MAX_FACTS) fail("사실은 프로젝트당 최대 500개입니다.");
       known.add(identity);
@@ -335,8 +359,28 @@ export function approveRevision(workspace, questionId, revisionId) {
 
 export function backupWorkspace(workspace) {
   if (workspace.research !== undefined) validateResearch(workspace.research);
+  if (workspace.resume !== undefined) normalizeResumeProfile(workspace.resume);
+  if (workspace.application !== undefined) normalizeApplicationState(workspace.application);
   validateExternalReviews(workspace);
   return serialize(workspace);
+}
+
+export function setResumeProfile(workspace, input) {
+  const resume = normalizeResumeProfile(input);
+  serialize({ ...workspace, resume });
+  workspace.resume = resume;
+  return resume;
+}
+
+export function setApplicationState(workspace, input) {
+  const application = normalizeApplicationState(input);
+  const archived = workspace.application?.snapshots ?? [];
+  if (archived.some((snapshot, index) => JSON.stringify(snapshot) !== JSON.stringify(application.snapshots[index]))) {
+    fail("저장된 제출본 기록은 변경할 수 없습니다.");
+  }
+  serialize({ ...workspace, application });
+  workspace.application = application;
+  return application;
 }
 
 export function setResearch(workspace, input) {
@@ -355,8 +399,10 @@ export function restoreWorkspace(input) {
   } catch {
     fail("작업 파일의 JSON 형식을 확인해 주세요.");
   }
-  object(workspace, ["format", "version", "company", "role", "facts", "questions", "research", "externalReviews"]);
+  object(workspace, ["format", "version", "company", "role", "facts", "questions", "research", "externalReviews", "resume", "application"]);
   if (workspace.research !== undefined) workspace.research = validateResearch(workspace.research);
+  if (workspace.resume !== undefined) workspace.resume = normalizeResumeProfile(workspace.resume);
+  if (workspace.application !== undefined) workspace.application = normalizeApplicationState(workspace.application);
   if (workspace.format !== FORMAT || workspace.version !== VERSION) fail("지원하는 CareerProof 작업 파일 버전이 아닙니다.");
   string(workspace.company, 200, "회사명");
   string(workspace.role, 200, "직무");

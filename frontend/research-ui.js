@@ -1,5 +1,6 @@
 import { addFact, addQuestion, setResearch } from "./workspace.js";
 import { emptyResearch, parseJobDescription, matchRequirements, prioritizedActions, portfolioCandidates } from "./research.js";
+import { base64File, postEvidence as post } from "./evidence-api.js";
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -31,13 +32,125 @@ function safeLink(parent, title, url) {
   try { if (!["https:", "http:"].includes(new URL(url).protocol)) return; } catch { return; }
   const link = node("a", title); link.href = url; link.target = "_blank"; link.rel = "noopener noreferrer"; parent.append(link);
 }
-async function post(path, body, headers = {}) {
-  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-CareerProof-Request": "1", ...headers }, body: JSON.stringify(body) });
-  const data = await response.json();
-  if (!response.ok) { const error = new Error(data.error?.message ?? data.message ?? (typeof data.error === "string" ? data.error : "요청을 처리하지 못했습니다.")); error.code = data.code ?? data.error?.code; throw error; }
-  return data;
+
+function renderPostingMeta(host, posting) {
+  host.replaceChildren();
+  if (!posting) return;
+  const details = [posting.title, posting.organization, posting.deadline && `마감일 ${posting.deadline}`].filter(Boolean);
+  if (details.length) host.append(node("p", details.join(" · "), "metadata"));
+  if (posting.source) safeLink(host, "가져온 공고 열기", posting.source);
 }
-function base64File(file) { return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onerror = () => reject(new Error("파일을 읽지 못했습니다.")); reader.onload = () => resolve(String(reader.result).split(",")[1]); reader.readAsDataURL(file); }); }
+
+function jobImportPanel(onApply, hasCurrentPosting) {
+  const area = node("section", null, "research-section form-flow job-import-panel");
+  area.append(node("h2", "공고 URL·HTML 가져오기"));
+  const method = node("label", null, "field");
+  method.append(node("span", "가져오기 방식"));
+  const select = node("select");
+  for (const [value, label] of [["url", "공고 URL"], ["html", "복사한 HTML"]]) {
+    const choice = node("option", label); choice.value = value; select.append(choice);
+  }
+  method.append(select); area.append(method);
+
+  const fields = node("div", null, "form-flow");
+  const urlInput = field(fields, "공개 공고 URL", "", "url");
+  urlInput.maxLength = 4096;
+  urlInput.placeholder = "https://www.wanted.co.kr/wd/…";
+  const htmlInput = field(fields, "채용 공고 HTML", "", "textarea");
+  htmlInput.rows = 6; htmlInput.maxLength = 1024 * 1024;
+  const help = node("p", "", "metadata"); help.id = "job-import-help";
+  urlInput.setAttribute("aria-describedby", help.id); htmlInput.setAttribute("aria-describedby", help.id);
+  const status = node("p", "", "status-message job-import-status"); status.setAttribute("role", "status");
+  const preview = node("section", null, "evidence-preview job-import-preview");
+  preview.hidden = true;
+  area.append(fields, help);
+  let request;
+  const load = button(area, "공고 미리보기", async () => {
+    const mode = select.value;
+    const input = mode === "html" ? htmlInput : urlInput;
+    const value = input.value.trim();
+    if (!value) {
+      showStatus(mode === "html" ? "채용 공고 HTML을 붙여 넣으세요." : "공개 공고 URL을 입력하세요.", true);
+      input.focus(); return;
+    }
+    const payload = { [mode]: value };
+    if (mode === "html" && new TextEncoder().encode(JSON.stringify(payload)).length > 1024 * 1024) {
+      showStatus("HTML이 너무 깁니다. 채용 공고 본문 부분만 복사해 가져오세요.", true);
+      return;
+    }
+    const pending = new AbortController();
+    request = pending;
+    load.disabled = true;
+    preview.hidden = true;
+    preview.replaceChildren();
+    showStatus(mode === "url" ? "공개 공고를 읽는 중입니다." : "HTML에서 공고 내용을 찾고 있습니다.");
+    try {
+      const posting = await post("/api/job-posting", payload, {}, pending.signal);
+      if (request !== pending || !area.isConnected) return;
+      showPreview(posting);
+      showStatus("가져온 내용과 분량을 확인하세요.");
+    } catch (error) {
+      if (request === pending && area.isConnected) showStatus(error.message, true);
+    } finally {
+      if (request === pending) { request = null; load.disabled = false; }
+    }
+  }, true);
+  area.append(status, preview);
+
+  function showStatus(text, error = false) {
+    status.textContent = text; status.dataset.level = error ? "error" : "info";
+  }
+
+  function showPreview(posting) {
+    const parsed = parseJobDescription(posting.text);
+    const name = node("h3", "가져온 공고 미리보기");
+    const metadata = node("div", null, "job-posting-meta");
+    renderPostingMeta(metadata, posting);
+    preview.append(name, metadata);
+    const sections = [
+      ["필수·업무", parsed.requirements.filter(row => row.priority === "required").map(row => row.text)],
+      ["우대사항", parsed.requirements.filter(row => row.priority === "preferred").map(row => row.text)],
+      ["지원 문항", parsed.questions.map(row => `${row.title}${row.inferredCharLimit ? "" : ` (${row.limit}자)`}`)],
+    ];
+    const grid = node("div", null, "job-preview-sections");
+    for (const [label, items] of sections) {
+      const section = node("section"); section.append(node("h4", `${label} ${items.length}건`));
+      if (items.length) {
+        const list = node("ul");
+        for (const item of items) list.append(node("li", item));
+        section.append(list);
+      }
+      grid.append(section);
+    }
+    const text = node("details", null, "action-details");
+    text.append(node("summary", "가져온 공고 텍스트"), node("p", posting.text, "plain-output"));
+    preview.append(grid, text);
+    if (hasCurrentPosting()) preview.append(node("p", "적용하면 이 프로젝트의 공고 원문이 바뀝니다.", "metadata"));
+    button(preview, "검토한 공고 적용", () => {
+      try { onApply(posting); reset(); }
+      catch (error) { showStatus(error.message, true); }
+    }, true);
+    preview.hidden = false;
+  }
+
+  function reset() {
+    request?.abort(); request = null; load.disabled = false;
+    preview.hidden = true; preview.replaceChildren(); showStatus("");
+  }
+
+  function updateMethod() {
+    reset();
+    urlInput.parentElement.hidden = select.value !== "url";
+    htmlInput.parentElement.hidden = select.value !== "html";
+    help.textContent = select.value === "url" ? "사람인·원티드·잡코리아의 공개 상세 공고 URL을 지원합니다. 로그인이나 이미지로만 제공되는 공고는 복사한 HTML이나 원문을 사용하세요." :
+      "본문이 들어 있는 HTML을 붙여 넣으세요. 외부 사이트를 조회하거나 HTML을 실행하지 않습니다.";
+  }
+  select.addEventListener("change", updateMethod);
+  for (const input of [urlInput, htmlInput]) input.addEventListener("input", reset);
+  urlInput.addEventListener("keydown", event => { if (event.key === "Enter" && !event.isComposing) load.click(); });
+  updateMethod();
+  return area;
+}
 
 function requirementStatus(row) {
   return row.conditionReview && row.status !== "covered" ? "review" : row.status;
@@ -104,7 +217,24 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
     const sourceDetails = node("section", null, "jd-source research-section form-flow");
     const jdInput = field(sourceDetails, "채용 공고 원문", research.jdText ?? "", "textarea"); jdInput.rows = 8; jdInput.maxLength = 50000; jdInput.setAttribute("aria-describedby", "jd-source-help");
     const sourceHelp = node("p", "원문은 이 작업 파일에 저장됩니다. 추출된 요건과 작성 문항을 원문과 대조할 수 있습니다.", "metadata"); sourceHelp.id = "jd-source-help"; sourceDetails.append(sourceHelp);
-    button(sourceDetails, "공고 저장 · 요구사항 갱신", guard(() => { save({ jdText: jdInput.value }); renderRequirements(); tell("공고를 저장하고 요구사항을 갱신했습니다."); }), true);
+    const sourceMeta = node("div", null, "job-posting-meta");
+    sourceDetails.append(sourceMeta);
+    renderPostingMeta(sourceMeta, research.jobPosting);
+    button(sourceDetails, "공고 저장 · 요구사항 갱신", guard(() => {
+      const jobPosting = jdInput.value === workspace.research?.jdText ? workspace.research.jobPosting : undefined;
+      save({ jdText: jdInput.value, jobPosting });
+      renderPostingMeta(sourceMeta, jobPosting);
+      renderRequirements(); tell("공고를 저장하고 요구사항을 갱신했습니다.");
+    }), true);
+    const importHost = jobImportPanel(({ text, ...jobPosting }) => {
+      save({ jdText: text, jobPosting });
+      jdInput.value = text;
+      renderPostingMeta(sourceMeta, jobPosting);
+      renderRequirements();
+      selectTool(null);
+      toolEntries.at(-1).control.focus();
+      tell("검토한 공고를 저장했습니다.");
+    }, () => Boolean(workspace.research?.jdText.trim()));
     const requirements = node("div", null, "requirement-matrix");
     const requirementColumn = node("section", null, "matrix-column");
     requirementColumn.append(node("h3", "공고 요구사항", "matrix-heading"));
@@ -127,6 +257,7 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
       { key: "source", label: "공고 원문 보기 · 수정", content: sourceDetails },
       { key: "actions", label: "보완 과제", content: actionsHost },
       { key: "questions", label: "공고 문항 가져오기", content: questionsHost },
+      { key: "import", label: "공고 URL·HTML 가져오기", content: importHost },
     ];
     let openTool = null;
     function selectTool(selected) {

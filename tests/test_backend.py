@@ -393,6 +393,21 @@ class LocalHTTPTests(unittest.TestCase):
                 self.assertIsInstance(json.loads(body)["error"], str)
         self.assertEqual(self.draft.call_count, 1)
 
+    def test_job_posting_import_is_local_and_uses_the_html_argument(self):
+        markup = '<script type="application/ld+json">' + json.dumps({
+            "@type": "JobPosting", "title": "백엔드 개발자",
+            "description": "<h2>자격요건</h2><p>Python API 개발 경험</p>",
+        }) + "</script>"
+        body = json.dumps({"html": markup}).encode()
+        status, _, response = self.post(path="/api/job-posting", body=body)
+        self.assertEqual(status, 200)
+        self.assertIn("Python API 개발 경험", json.loads(response)["text"])
+        self.assertEqual(
+            self.post(path="/api/job-posting", body=body, Origin="https://example.invalid")[0],
+            403,
+        )
+        self.draft.assert_not_called()
+
     def test_http_preserves_known_charge_and_uncertain_dispatch(self):
         usage = {"inputTokens": 50, "outputTokens": 3, "costUsd": str(drafts.usage_cost(50, 3))}
         for code, reported in [("provider_error", usage), ("cost_unknown", None)]:

@@ -46,6 +46,12 @@ def extracted(pages, kind, warning=""):
 
 
 def pdf_tool():
+    if os.name == "nt":
+        app = Path(__file__).resolve().parent.parent
+        if app.name == "app":
+            bundled = app.parent / "runtime" / "poppler" / "Library" / "bin" / "pdftotext.exe"
+            if bundled.is_file():
+                return str(bundled)
     path = shutil.which("pdftotext")
     if path or os.name != "nt":
         return path

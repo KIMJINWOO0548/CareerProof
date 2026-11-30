@@ -87,6 +87,15 @@ $nodeFolder = "node-v$nodeVersion-win-x64"
 $nodeUrl = "https://nodejs.org/dist/v$nodeVersion/$nodeFolder.zip"
 $nodeArchive = Get-VerifiedArchive $nodeUrl 'e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f1f7'
 
+$popplerManifestPath = Join-Path $PSScriptRoot 'poppler-win-x64.json'
+$popplerManifest = Get-Content -LiteralPath $popplerManifestPath -Raw | ConvertFrom-Json
+foreach ($package in $popplerManifest.packages) {
+    [void](Get-VerifiedArchive "https://conda.anaconda.org/conda-forge/$($package.file)" $package.sha256)
+}
+foreach ($source in $popplerManifest.sources) {
+    [void](Get-VerifiedArchive $source.url $source.sha256)
+}
+
 & $dotnet publish $project --configuration Release --runtime win-x64 --self-contained true --output $outputDirectory
 if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed with exit code $LASTEXITCODE."
@@ -136,6 +145,19 @@ try {
     }
 } finally {
     $nodeZip.Dispose()
+}
+
+$bundlePoppler = Join-Path $PSScriptRoot 'bundle_poppler.py'
+& (Join-Path $pythonDirectory 'python.exe') -B $bundlePoppler $popplerManifestPath $cache $outputDirectory
+if ($LASTEXITCODE -ne 0) {
+    throw "Poppler packaging failed with exit code $LASTEXITCODE."
+}
+Copy-Item -LiteralPath $popplerManifestPath -Destination (Join-Path $outputDirectory 'licenses\Poppler')
+
+$pdfTool = Join-Path $outputDirectory 'runtime\poppler\Library\bin\pdftotext.exe'
+$pdfVersion = & $pdfTool -v 2>&1
+if ($LASTEXITCODE -ne 0 -or ($pdfVersion -join ' ') -notmatch 'The Poppler Developers') {
+    throw 'Bundled Poppler did not start successfully.'
 }
 
 $exe = Join-Path $outputDirectory 'CareerProof.exe'

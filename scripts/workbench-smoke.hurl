@@ -31,6 +31,72 @@ HTTP 200
 [Asserts]
 header "Content-Type" contains "text/css"
 
+GET {{base_url}}/facts-import-ui.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+
+GET {{base_url}}/fact-evidence-import.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+
+GET {{base_url}}/evidence-api.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+
+GET {{base_url}}/resume-ui.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+
+GET {{base_url}}/resume.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+
+GET {{base_url}}/resume.css
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/css"
+
+GET {{base_url}}/resume-import.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+
+GET {{base_url}}/application-ui.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+
+GET {{base_url}}/application.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+
+GET {{base_url}}/application.css
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/css"
+
+GET {{base_url}}/writer-guide.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+
+POST {{base_url}}/api/job-posting
+Origin: {{base_url}}
+Content-Type: application/json
+X-CareerProof-Request: 1
+{
+  "html": "<script type='application/ld+json'>{\"@type\":\"JobPosting\",\"title\":\"개발자\",\"description\":\"<h2>자격요건</h2><p>Python 개발 경험</p>\"}</script>"
+}
+HTTP 200
+[Asserts]
+jsonpath "$.text" contains "Python 개발 경험"
+
 GET {{base_url}}/fonts/pretendard.woff2
 HTTP 200
 [Asserts]

@@ -7,9 +7,17 @@ from tempfile import NamedTemporaryFile
 from threading import Lock
 
 SESSION_LIMIT = 32 * 1024 * 1024
-PROJECT_LIMIT = 16
+PROJECT_LIMIT = 128
 SESSION_FORMAT = "careerproof-desktop-session"
-SESSION_PAGES = {"writer", "facts", "research", "committee", "export"}
+SESSION_PAGES = {
+    "writer",
+    "facts",
+    "research",
+    "committee",
+    "export",
+    "resume",
+    "applications",
+}
 TEMP_PREFIX = ".workspaces-"
 TEMP_SUFFIX = ".tmp"
 

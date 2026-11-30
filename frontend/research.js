@@ -361,9 +361,10 @@ function indexEvidence(item, cache) {
 
   const clauses = literals.map(row => {
     const terms = item.supportedTerms ? row.terms.filter(term => item.supportedTerms.includes(term)) : row.terms;
+    const issue = item.revisionId ? "확정본 인용" : item.repositoryObservation ? "공개 저장소 정보 · 본인 수행 확인 필요" :
+      item.verified ? row.issue : "미확인 자료";
     return {
-      ...row, terms, item,
-      issue: item.revisionId ? "확정본 인용" : item.verified ? row.issue : "미확인 자료",
+      ...row, terms, item, issue,
     };
   });
   return clauses;
@@ -486,6 +487,7 @@ function bestBranch(branches, groupIndex, unasserted) {
 export function matchRequirements(workspace, requirements = parseJobDescription(workspace.research?.jdText ?? "").requirements) {
   const evidence = workspace.facts.map(fact => ({
     text: fact.text, source: fact.source, factId: fact.id, verified: fact.verified && Boolean(fact.source.trim()),
+    repositoryObservation: fact.text.startsWith("공개 저장소 ") && fact.source.startsWith("https://github.com/"),
   }));
   const cache = new Map();
   const indexedFacts = evidence.map(item => indexEvidence(item, cache));
@@ -586,6 +588,27 @@ export function matchRequirements(workspace, requirements = parseJobDescription(
   });
 }
 
+export function recommendQuestionFacts(workspace, title, rows = matchRequirements(workspace)) {
+  const technologies = new Set(matchingTerms(termsIn(title)));
+  const topicWords = new Set(scopeWords(title));
+  const candidates = rows.flatMap(row => {
+    const topic = scopeWords(row.text).some(word => topicWords.has(word));
+    return row.recommended.map(match => ({
+      ...match, requirement: row.text, priority: row.priority, status: row.status,
+      relevance: 2 * match.strongTerms.filter(term => technologies.has(term)).length + Number(topic),
+    }));
+  }).sort((a, b) => b.relevance - a.relevance ||
+    Number(b.priority === "required") - Number(a.priority === "required") ||
+    Number(b.status === "covered") - Number(a.status === "covered") ||
+    b.strongTerms.length - a.strongTerms.length);
+  const distinct = new Map();
+  for (const candidate of candidates) {
+    if (!distinct.has(candidate.factId)) distinct.set(candidate.factId, candidate);
+    if (distinct.size === 3) break;
+  }
+  return [...distinct.values()];
+}
+
 export function prioritizedActions(matches) {
   return matches.filter(row => row.status !== "covered").sort((a, b) => (a.priority === "required" ? 0 : 2) + (a.status === "missing" ? 0 : 1) - ((b.priority === "required" ? 0 : 2) + (b.status === "missing" ? 0 : 1))).map((row, index) => ({ priority: index + 1, requirementId: row.id, text: `${row.priority === "required" ? "필수" : "우대"} · ${row.text}`, action: row.status === "weak" ? "원문의 역할·행동·결과를 확인하여 사실 원장에 근거를 등록하세요." : "실제 경험의 출처를 찾아 등록하세요. 경험이 없다면 답변에 보유 역량으로 쓰지 마세요.", reason: row.reason, span: row.span }));
 }
@@ -621,13 +644,30 @@ export function researchContext(workspace) {
 
 export function emptyResearch() { return { jdText: "", officialSources: [], portfolio: null, github: null, dart: null }; }
 
+const postingSources = [
+  /^https:\/\/(?:(?:www|recruit)\.)?wanted\.co\.kr\/wd\/[0-9]{1,18}$/u,
+  /^https:\/\/(?:www\.)?jobkorea\.co\.kr\/Recruit\/GI_Read\/[0-9]{1,18}$/u,
+  /^https:\/\/(?:www\.)?saramin\.co\.kr\/zf_user\/jobs\/(?:relay\/)?view\?rec_idx=[0-9]{1,18}$/u,
+];
+
 export function validateResearch(value) {
   const error = () => { throw new Error("공고·포트폴리오 자료 형식 또는 크기를 확인해 주세요."); };
   const obj = (v, keys) => { if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).some(k => !keys.includes(k))) error(); };
   const str = (v, max = 50000) => { if (typeof v !== "string" || v.length > max) error(); };
   const list = (v, max) => { if (!Array.isArray(v) || v.length > max) error(); };
   const url = v => { str(v, 2000); try { if (!["https:", "http:"].includes(new URL(v).protocol)) error(); } catch { error(); } };
-  obj(value, ["jdText", "officialSources", "portfolio", "github", "dart", "requirementLinks"]); str(value.jdText); list(value.officialSources, 30);
+  obj(value, ["jdText", "officialSources", "portfolio", "github", "dart", "requirementLinks", "jobPosting"]); str(value.jdText); list(value.officialSources, 30);
+  if (value.jobPosting !== undefined) {
+    const { source, title, organization, deadline } = value.jobPosting ?? {};
+    obj(value.jobPosting, ["source", "title", "organization", "deadline"]);
+    str(source, 500); str(title, 400); str(organization, 400); str(deadline, 10);
+    if (source && (source !== source.trim() || !postingSources.some(pattern => pattern.test(source)))) error();
+    if (deadline) {
+      const date = new Date(`${deadline}T00:00:00Z`);
+      if (!/^\d{4}-\d{2}-\d{2}$/u.test(deadline) || deadline.startsWith("0000") ||
+          !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== deadline) error();
+    }
+  }
   if (value.requirementLinks !== undefined) {
     list(value.requirementLinks, 500);
     for (const link of value.requirementLinks) {
