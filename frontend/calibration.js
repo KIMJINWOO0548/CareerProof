@@ -3,7 +3,7 @@ import { countText } from './analysis.js';
 export const calibrationProbes = Object.freeze({
   spacing: '가 나 다 라\n마',
   emoji: '가👍🏽나',
-  unit: 'Ax\u0301B',
+  unit: 'A\u1100\u1161B',
 });
 
 function measurement(input) {
@@ -14,7 +14,7 @@ function measurement(input) {
 }
 
 /** Match only observed character counts. An explicit rejection is distinct from a displayed zero. */
-export function matchCalibration({ spacing, emoji, unit } = {}) {
+export function matchCalibration({ spacing, emoji, unit } = {}, { normalize } = {}) {
   const spacingValue = measurement(spacing);
   const unitValue = measurement(unit);
   const rejectedEmoji = emoji === 'forbid';
@@ -33,6 +33,7 @@ export function matchCalibration({ spacing, emoji, unit } = {}) {
         if (!rejectedEmoji && charUnit === 'utf16') emojiOptions.push('native');
         for (const emojiPolicy of emojiOptions) {
           const rule = { includeSpaces, newline, charUnit, emojiPolicy };
+          if (normalize === 'NFC') rule.normalize = 'NFC';
           if (countText(calibrationProbes.spacing, rule).chars !== spacingValue) continue;
           if (!rejectedEmoji && countText(calibrationProbes.emoji, rule).chars !== emojiValue) continue;
           if (unitValue !== null && countText(calibrationProbes.unit, rule).chars !== unitValue) continue;
@@ -48,12 +49,14 @@ export function matchCalibration({ spacing, emoji, unit } = {}) {
 function describe(rule) {
   const newline = { count_1: '줄바꿈 1자', count_2: '줄바꿈 2자', strip: '줄바꿈 제외' };
   const emoji = { count_1: '이모지 1자', count_2: '이모지 2자', forbid: '이모지 금지', native: '이모지 원래 길이' };
-  return [rule.includeSpaces ? '공백 포함' : '공백 제외', newline[rule.newline], emoji[rule.emojiPolicy],
-    rule.charUnit === 'utf16' ? 'UTF-16' : '표시 문자'].join(' · ');
+  const description = [rule.includeSpaces ? '공백 포함' : '공백 제외', newline[rule.newline],
+    emoji[rule.emojiPolicy], rule.charUnit === 'utf16' ? 'UTF-16' : '표시 문자'];
+  if (rule.normalize === 'NFC') description.push('완성형으로 계산');
+  return description.join(' · ');
 }
 
 /** Mount on a question form after render, including forms inside dialogs. */
-export function mountCalibration(form) {
+export function mountCalibration(form, { onApply } = {}) {
   if (!form || form.querySelector('[data-calibration]')) return;
   const settings = form.querySelector('details');
   if (!settings) return;
@@ -113,7 +116,7 @@ export function mountCalibration(form) {
       spacing: observed.spacing.value.trim(),
       emoji: rejected.checked ? 'forbid' : observed.emoji.value.trim(),
       unit: observed.unit.value.trim(),
-    });
+    }, { normalize: form.elements.normalization?.value });
     candidates = match.candidates;
     picker.hidden = match.status !== 'ambiguous';
     select.replaceChildren(new Option('규칙을 선택하세요', ''));
@@ -137,7 +140,9 @@ export function mountCalibration(form) {
     form.elements.newline.value = rule.newline;
     form.elements.unit.value = rule.charUnit;
     form.elements.emoji.value = rule.emojiPolicy;
+    onApply?.();
     result.textContent = '문항 설정에 적용했습니다. ' + describe(rule);
   });
   refresh();
+  return refresh;
 }

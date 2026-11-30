@@ -1,0 +1,152 @@
+#requires -Version 7.0
+[CmdletBinding()]
+param(
+    [string]$OutputPath,
+    [switch]$Zip
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+if (-not $IsWindows) {
+    throw 'CareerProof desktop packaging requires Windows.'
+}
+
+$repo = Split-Path -Parent $PSScriptRoot
+$project = Join-Path $repo 'desktop\CareerProof.Desktop.csproj'
+$buildRoot = Join-Path ([IO.Path]::GetTempPath()) 'CareerProof-build'
+$cache = Join-Path $buildRoot 'downloads'
+
+if ($OutputPath) {
+    $outputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+} else {
+    $id = [Guid]::NewGuid().ToString('N').Substring(0, 8)
+    $outputDirectory = Join-Path $buildRoot "CareerProof-win-x64-$id"
+}
+$outputDirectory = [IO.Path]::TrimEndingDirectorySeparator($outputDirectory)
+$zipPath = "$outputDirectory.zip"
+
+if (Test-Path -LiteralPath $outputDirectory) {
+    if (-not (Test-Path -LiteralPath $outputDirectory -PathType Container) -or
+        (Get-Item -LiteralPath $outputDirectory -Force).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+        (Get-ChildItem -LiteralPath $outputDirectory -Force | Select-Object -First 1)) {
+        throw "Choose a new or empty output directory: $outputDirectory"
+    }
+}
+if ($Zip -and (Test-Path -LiteralPath $zipPath)) {
+    throw "Choose an output path with no existing ZIP: $zipPath"
+}
+
+function Get-VerifiedArchive {
+    param(
+        [string]$Url,
+        [string]$ExpectedHash
+    )
+
+    $name = [IO.Path]::GetFileName(([Uri]$Url).AbsolutePath)
+    $path = Join-Path $cache $name
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $ExpectedHash) {
+            throw "Cached runtime failed SHA-256 verification. Remove the file and rerun: $path"
+        }
+        return $path
+    }
+
+    $download = "$path.$([Guid]::NewGuid().ToString('N')).partial"
+    try {
+        Invoke-WebRequest -Uri $Url -OutFile $download -TimeoutSec 120
+        if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $ExpectedHash) {
+            throw "Downloaded runtime failed SHA-256 verification: $name"
+        }
+
+        try {
+            [IO.File]::Move($download, $path)
+        } catch [IO.IOException] {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $ExpectedHash) {
+                throw
+            }
+        }
+    } finally {
+        if (Test-Path -LiteralPath $download -PathType Leaf) {
+            Remove-Item -LiteralPath $download
+        }
+    }
+    return $path
+}
+
+$dotnet = (Get-Command dotnet -CommandType Application).Source
+[void][IO.Directory]::CreateDirectory($cache)
+
+# Hashes from the Python and Node release pages linked in docs/windows-desktop.md.
+$pythonVersion = '3.14.10'
+$pythonUrl = "https://www.python.org/ftp/python/$pythonVersion/python-$pythonVersion-embed-amd64.zip"
+$pythonArchive = Get-VerifiedArchive $pythonUrl '90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159'
+$nodeVersion = '26.13.1'
+$nodeFolder = "node-v$nodeVersion-win-x64"
+$nodeUrl = "https://nodejs.org/dist/v$nodeVersion/$nodeFolder.zip"
+$nodeArchive = Get-VerifiedArchive $nodeUrl 'e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f1f7'
+
+& $dotnet publish $project --configuration Release --runtime win-x64 --self-contained true --output $outputDirectory
+if ($LASTEXITCODE -ne 0) {
+    throw "dotnet publish failed with exit code $LASTEXITCODE."
+}
+
+$assets = Get-Content -LiteralPath (Join-Path $repo 'desktop\obj\project.assets.json') -Raw | ConvertFrom-Json -AsHashtable
+$runtimeConfig = Get-Content -LiteralPath (Join-Path $outputDirectory 'CareerProof.runtimeconfig.json') -Raw | ConvertFrom-Json
+$licensePackages = [ordered]@{}
+foreach ($framework in $runtimeConfig.runtimeOptions.includedFrameworks) {
+    $licensePackages[$framework.name] = "$($framework.name.ToLowerInvariant()).runtime.win-x64/$($framework.version)"
+}
+$webViewPackage = $assets.libraries.Keys | Where-Object { $_ -like 'Microsoft.Web.WebView2/*' }
+$licensePackages['Microsoft.Web.WebView2'] = $assets.libraries[$webViewPackage].path
+
+foreach ($package in $licensePackages.GetEnumerator()) {
+    $packageDirectory = $assets.packageFolders.Keys |
+        ForEach-Object { Join-Path $_ $package.Value } |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Container } |
+        Select-Object -First 1
+    if (-not $packageDirectory) {
+        throw "Could not locate the restored package for $($package.Key)."
+    }
+    $notices = Get-ChildItem -LiteralPath $packageDirectory -File |
+        Where-Object { $_.Name -match '^(LICENSE|NOTICE|THIRD-PARTY-NOTICES)(\.txt)?$' }
+    if (-not $notices) {
+        throw "Could not locate license files for $($package.Key)."
+    }
+    $licenseDirectory = Join-Path $outputDirectory "licenses\$($package.Key)"
+    [void][IO.Directory]::CreateDirectory($licenseDirectory)
+    $notices | Copy-Item -Destination $licenseDirectory
+}
+
+$pythonDirectory = Join-Path $outputDirectory 'runtime\python'
+Expand-Archive -LiteralPath $pythonArchive -DestinationPath $pythonDirectory
+Add-Content -LiteralPath (Join-Path $pythonDirectory 'python314._pth') -Value '..\..\app' -Encoding ascii
+
+$nodeDirectory = Join-Path $outputDirectory 'runtime\node'
+[void][IO.Directory]::CreateDirectory($nodeDirectory)
+$nodeZip = [IO.Compression.ZipFile]::OpenRead($nodeArchive)
+try {
+    foreach ($name in 'node.exe', 'LICENSE') {
+        $entry = $nodeZip.GetEntry("$nodeFolder/$name")
+        if ($null -eq $entry) {
+            throw "Node.js runtime is missing $name."
+        }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $nodeDirectory $name))
+    }
+} finally {
+    $nodeZip.Dispose()
+}
+
+$exe = Join-Path $outputDirectory 'CareerProof.exe'
+if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+    throw "CareerProof.exe was not published: $outputDirectory"
+}
+
+if ($Zip) {
+    [IO.Compression.ZipFile]::CreateFromDirectory(
+        $outputDirectory, $zipPath, [IO.Compression.CompressionLevel]::Fastest, $true
+    )
+    Write-Host "Windows x64 archive: $zipPath"
+}
+Write-Host "Windows x64 executable: $exe"

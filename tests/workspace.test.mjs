@@ -55,6 +55,25 @@ test("UTF-16 원래 이모지 길이 규칙을 백업하고 확정 분량 검사
   assert.equal(restoreWorkspace(backupWorkspace(ws)).questions[0].rule.emojiPolicy, "native");
 });
 
+test("추정 문자 제한 여부를 보존하고 구버전 문항으로부터 추정하지 않는다", () => {
+  const ws = project();
+  addQuestion(ws, { title: "제한 없는 공고 문항", limit: 50000, inferredCharLimit: true });
+  addQuestion(ws, { title: "명시된 제한", limit: 50000, inferredCharLimit: false });
+  addQuestion(ws, { title: "기존 문항", limit: 50000 });
+  const restored = restoreWorkspace(backupWorkspace(ws));
+  assert.equal(restored.questions[0].inferredCharLimit, true);
+  assert.equal(restored.questions[1].inferredCharLimit, false);
+  assert.equal(Object.hasOwn(restored.questions[2], "inferredCharLimit"), false);
+});
+
+test("추정 문자 제한 여부가 잘못된 문항은 생성과 복원에서 거절한다", () => {
+  const ws = project();
+  assert.throws(() => addQuestion(ws, { title: "문항", limit: 500, inferredCharLimit: "true" }));
+  const question = addQuestion(ws, { title: "문항", limit: 500 });
+  question.inferredCharLimit = null;
+  assert.throws(() => restoreWorkspace(backupWorkspace(ws)));
+});
+
 test("수동 초안에는 미확인 사실을 연결할 수 없고 stale 편집은 기존 이력을 보존한다", () => {
   const { workspace, question, save } = example();
   const unverified = addFact(workspace, { text: "검토 전", source: "가상" });

@@ -50,7 +50,8 @@ export function mountStyleTools(container, workspace, question, onChanged) {
     <p class="metadata">저장한 편집본만 선택할 수 있습니다. 입력한 점수는 참고 기록이며 내부 점수·추천본·확정 상태에 영향을 주지 않습니다. 비교는 이 브라우저에서만 실행됩니다.</p>
     ${revisions.length ? `<label class="field"><span>저장 리비전</span><select data-revision>${revisions.map((revision, i) => `<option value="${esc(revision.id)}" ${revision === selected ? "selected" : ""}>편집본 ${i + 1} · ${esc(new Date(revision.createdAt).toLocaleDateString("ko-KR"))}</option>`).join("")}</select></label>
       <form data-review-form><label class="field"><span>외부 평가 도구 이름</span><input name="provider" required maxlength="80" placeholder="예: 직접 평가"></label>
-      <label class="field"><span>전체 점수 (0–100)</span><input name="score" type="number" min="0" max="100" step="1" required></label>
+      <label class="field"><span>평가 항목</span><select name="kind"><option value="">일반 점수</option><option value="ai_detection">AI 탐지율 (%)</option></select></label>
+      <label class="field"><span>전체 수치 (0–100)</span><input name="score" type="number" min="0" max="100" step="1" required></label>
       <label class="field"><span>문단별 점수 (선택, 쉼표로 구분)</span><input name="paragraphs" inputmode="numeric" placeholder="예: 78, 84"></label>
       <button class="btn secondary" type="submit">선택한 리비전에 기록</button><p data-note-status role="status"></p></form>
       <ul data-reviews class="list-reset"></ul>
@@ -64,7 +65,7 @@ export function mountStyleTools(container, workspace, question, onChanged) {
     if (!list) return;
     const revisionId = getRevision()?.id;
     const entries = (workspace.externalReviews ?? []).filter(entry => entry.questionId === question.id && entry.revisionId === revisionId);
-    list.innerHTML = entries.length ? entries.map(entry => `<li><span class="badge">${esc(entry.score)} / 100</span> ${esc(entry.provider)} · 문단 ${esc((entry.paragraphScores ?? []).join(", ") || "미입력")} · ${esc(new Date(entry.createdAt).toLocaleString("ko-KR"))}</li>`).join("") : '<li class="metadata">아직 외부 평가 기록이 없습니다.</li>';
+    list.innerHTML = entries.length ? entries.map(entry => `<li><span class="badge">${esc(entry.score)}${entry.kind === "ai_detection" ? "% · AI 탐지율" : " / 100"}</span> ${esc(entry.provider)} · 문단 ${esc((entry.paragraphScores ?? []).join(", ") || "미입력")} · ${esc(new Date(entry.createdAt).toLocaleString("ko-KR"))}</li>`).join("") : '<li class="metadata">아직 외부 평가 기록이 없습니다.</li>';
   };
   panel.querySelector("[data-revision]")?.addEventListener("change", showReviews);
   const paragraphField = panel.querySelector('[name="paragraphs"]');
@@ -81,7 +82,8 @@ export function mountStyleTools(container, workspace, question, onChanged) {
     const revision = getRevision();
     const feedback = event.currentTarget.querySelector("[data-note-status]");
     try {
-      recordExternalReview(workspace, question.id, revision.id, { provider: form.get("provider"), score: Number(form.get("score")), paragraphScores });
+      recordExternalReview(workspace, question.id, revision.id, { provider: form.get("provider"), score: Number(form.get("score")), paragraphScores,
+        kind: form.get("kind") || undefined });
       event.currentTarget.reset(); showReviews(); onChanged();
       feedback.textContent = "선택한 편집본의 외부 점수를 기록했습니다.";
     } catch (error) { feedback.textContent = error.message; }

@@ -1,4 +1,4 @@
-import { scoreText } from './analysis.js';
+import { contentCues, latinWords, scoreText } from './analysis.js';
 import { checkApproval } from './workspace.js';
 
 const feedbackFor = {
@@ -12,7 +12,7 @@ const fallbackQuestions = [
   '실제로 맡은 역할이나 행동을 뒷받침할 수 있는 기록이 있나요?',
   '측정 조건과 결과를 확인할 수 있는 근거가 있나요?',
 ];
-const providerReasons = new Set(['key_required', 'budget_limit', 'invalid_request', 'provider_error', 'cost_unknown']);
+const providerReasons = new Set(['key_required', 'budget_limit', 'invalid_request', 'provider_error', 'output_limit', 'cost_unknown']);
 const blockedResume = new Set(['budget_limit', 'invalid_request', 'cost_unknown']);
 
 function fail(code, message) {
@@ -39,38 +39,12 @@ function selectedFacts(workspace, ids) {
   });
 }
 
-// Match conservative surface cues. Generic activities shared by many resumes give no evidence.
-const genericCues = new Set((
-  '제가 저는 직접 당시 위해 통해 해당 대해 관련 이러 그러 가장 새로 함께 스스로 우리 이후 이전 바탕 ' +
-  '프로젝트 업무 경험 팀원 역할 담당 책임 수행 참여 진행 기여 활동 활용 사용 기록 작성 도입 확인 ' +
-  '성공 성과 결과 성장 공유 완료 실행 개발 구현 적용 해결 개선 노력 기술 역량 지원 상황 과정 부분 목적 ' +
-  '정리 관리 분석 검토 계획 비교 점검 준비 학습 진행 기획 설계 협업 방법 사례 내용 기간 시간 사용 방식 ' +
-  'i we a an and or of the to for my our in on by as is was with from at project team work done ms s mb gb kb'
-).split(/\s+/));
-const cueAliases = new Map([['시험', '테스트'], ['에러', '오류'], ['버그', '결함'], ['문서화', '문서']]);
-const latinTokens = /[A-Za-z][A-Za-z0-9]*(?:(?:[._/-][A-Za-z0-9]+)|(?:[+#]+[0-9]*))*/gu;
 const lowerCaseTools = new Set(['react', 'vue', 'angular', 'svelte', 'python', 'java', 'kotlin', 'swift',
   'ruby', 'rust', 'git', 'github', 'gitlab', 'docker', 'kubernetes', 'redis', 'mysql', 'postgresql', 'linux']);
-const particle = /(?:으로부터|에게서|에서도|에서는|으로는|에서|에게|부터|까지|처럼|으로|에는|과의|와의|은|는|이|가|을|를|에|로|와|과|도|만|의)$/u;
-const actionEnding = /(?:하였습니다|했습니다|하겠습니다|하였으며|했으며|하였고|합니다|하였다|했다|했어요|하며|하여|해서|하고|했고|하는|하던|했던|하기|했을|한|해)$/u;
-
-function words(text) {
-  return text.normalize('NFKC').match(latinTokens) ?? [];
-}
-
-function contentCues(text) {
-  const cues = new Set(words(text).map(w => w.toLowerCase()).filter(w => !genericCues.has(w)));
-  for (const matched of text.normalize('NFKC').match(/[가-힣]+/gu) ?? []) {
-    const stem = matched.replace(particle, '').replace(actionEnding, '');
-    if (/^(?:배우|배웠|있습니|있었|했습니|합니|하였|했으며|됩니다|위하|이러한|그래서)/u.test(stem)) continue;
-    if (stem.length >= 2 && !genericCues.has(stem)) cues.add(cueAliases.get(stem) ?? stem);
-  }
-  return cues;
-}
 
 function groundedSurface(text, facts) {
-  const known = new Set(facts.flatMap(f => words(f.text)).map(w => w.toLowerCase()));
-  for (const word of words(text)) {
+  const known = new Set(facts.flatMap(fact => latinWords(fact.text)).map(word => word.toLowerCase()));
+  for (const word of latinWords(text)) {
     const named = /[A-Z].*[A-Z]|^[A-Z][a-z]{2,}|[a-z][A-Z]|[0-9._/+#-]/u.test(word)
       || lowerCaseTools.has(word.toLowerCase());
     if (named && !known.has(word.toLowerCase())) return 'evidence';
@@ -103,6 +77,7 @@ function gate(candidate, question, facts, generated = false) {
 function improves(candidate, best) {
   if (!best) return true;
   const next = candidate.score, old = best.score;
+  if (next.version !== old.version) return false;
   const moreSpecific = next.axes.specificity_deficit < old.axes.specificity_deficit;
   if (next.abstain || old.abstain) {
     // A short answer can gain evidence. Cosmetic edits alone cannot promote it.

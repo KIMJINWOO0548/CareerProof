@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const source = fs.readFileSync(new URL('../frontend/app.js', import.meta.url), 'utf8');
 const handler = source.slice(source.indexOf('document.querySelector("#privacy-erase").onclick'), source.lastIndexOf('mountRecovery();'));
 
-function harness(response = {ok: true, deleted: true}, busy = false) {
+function harness(response = {ok: true, deleted: true}, busy = false, desktop = {}) {
   const nodes = Object.fromEntries(['#privacy-erase', '#privacy-consent', '#privacy-confirm', '#privacy-error', '[data-close]'].map(id => [id, {disabled: id === '#privacy-confirm', checked: false}]));
   const observed = {requests: [], reloads: [], dialog: ''};
   const context = {
@@ -14,13 +14,15 @@ function harness(response = {ok: true, deleted: true}, busy = false) {
     openDialog(_title, html, bind) {observed.dialog = html; bind({querySelector: id => nodes[id]});},
     dialog: {addEventListener() {}, removeEventListener() {}},
     request: busy ? {} : null, openingWorker: false, committeeView: null, loops: new Map(),
+    desktopMode: false, desktopStarting: false, desktopPaused: false,
+    desktopEraseRunning: false, desktopTimer: null, ...desktop,
     ensureSession: async () => {}, flushRunJournals: async () => {}, warnBeforeUnload() {},
     fetch: async (url, options) => {observed.requests.push({url, options}); return {ok: response.ok, json: async () => response};},
-    window: {removeEventListener() {}, location: {pathname: '/', replace: path => observed.reloads.push(path)}},
+    window: {clearTimeout() {}, removeEventListener() {}, location: {pathname: '/', replace: path => observed.reloads.push(path)}},
   };
   vm.runInNewContext(handler, context);
   nodes['#privacy-erase'].onclick();
-  return {nodes, observed};
+  return {nodes, observed, context};
 }
 
 test('erase requires explicit checked confirmation and resets only after server success', async () => {
@@ -50,4 +52,20 @@ test('server refusal preserves document and allows retry; active local requests 
     assert.equal(nodes['#privacy-consent'].disabled, false);
     assert.equal(observed.requests.length, busy ? 0 : 1);
   }
+});
+
+test('desktop erasure pauses autosave and waits for an active write before deleting', async () => {
+  let finishWrite;
+  const desktopWrite = new Promise(resolve => { finishWrite = resolve; });
+  const {nodes, observed, context} = harness(undefined, false, {desktopMode: true, desktopWrite});
+  nodes['#privacy-consent'].checked = true;
+  const erasing = nodes['#privacy-confirm'].onclick();
+  assert.equal(context.desktopPaused, true);
+  assert.equal(observed.requests.length, 0);
+  finishWrite();
+  await erasing;
+  assert.equal(observed.requests.length, 1);
+  assert.match(observed.dialog, /로컬 프로젝트 파일/);
+  assert.equal(context.desktopPaused, true);
+  assert.deepEqual(observed.reloads, ['/']);
 });

@@ -1,0 +1,144 @@
+"""Atomic local storage for the workspaces restored by the desktop app."""
+
+import json
+import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from threading import Lock
+
+SESSION_LIMIT = 32 * 1024 * 1024
+PROJECT_LIMIT = 16
+SESSION_FORMAT = "careerproof-desktop-session"
+SESSION_PAGES = {"writer", "facts", "research", "committee", "export"}
+TEMP_PREFIX = ".workspaces-"
+TEMP_SUFFIX = ".tmp"
+
+
+class DesktopStateError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def validate_session(session):
+    """Check the desktop envelope. The editor validates workspace internals."""
+    error = DesktopStateError(422, "저장할 데스크톱 프로젝트 형식을 확인하세요.")
+    if (
+        not isinstance(session, dict)
+        or set(session) != {"format", "version", "projects", "selected"}
+        or session["format"] != SESSION_FORMAT
+        or type(session["version"]) is not int
+        or session["version"] != 1
+    ):
+        raise error
+    projects, selected = session["projects"], session["selected"]
+    if not isinstance(projects, list) or len(projects) > PROJECT_LIMIT:
+        raise error
+    if projects and (type(selected) is not int or not 0 <= selected < len(projects)):
+        raise error
+    if not projects and selected is not None:
+        raise error
+    for item in projects:
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"workspace", "drafts", "activeId", "page"}
+            or not isinstance(item["workspace"], dict)
+            or not isinstance(item["drafts"], list)
+            or not isinstance(item["page"], str)
+            or item["page"] not in SESSION_PAGES
+            or (item["activeId"] is not None and not isinstance(item["activeId"], str))
+        ):
+            raise error
+
+
+def reject_nonfinite(value):
+    raise ValueError(value)
+
+
+def encode_session(value):
+    return json.dumps(
+        value, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+    ).encode("utf-8")
+
+
+class DesktopState:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.lock = Lock()
+        self.closed = False
+
+    def _load_locked(self):
+        if self.closed:
+            raise DesktopStateError(503, "데스크톱 저장소가 닫혔습니다.")
+        try:
+            with self.path.open("rb") as source:
+                raw = source.read(SESSION_LIMIT + 1)
+            if len(raw) > SESSION_LIMIT:
+                raise ValueError("Session data exceeds the limit")
+            current = json.loads(raw.decode("utf-8"), parse_constant=reject_nonfinite)
+            validate_session(current)
+            return encode_session(current)
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, RecursionError, DesktopStateError) as error:
+            raise DesktopStateError(
+                503,
+                "기존 데스크톱 프로젝트 파일을 읽지 못했습니다. 원본 파일은 보존됩니다.",
+            ) from error
+
+    def load(self):
+        with self.lock:
+            return self._load_locked() or b"null"
+
+    def save(self, session):
+        validate_session(session)
+        try:
+            payload = encode_session(session)
+        except (ValueError, RecursionError) as error:
+            raise DesktopStateError(
+                422, "프로젝트 내용을 JSON으로 변환하지 못했습니다."
+            ) from error
+        if len(payload) > SESSION_LIMIT:
+            raise DesktopStateError(
+                413, "데스크톱 프로젝트의 전체 저장 한도는 32MiB입니다."
+            )
+        with self.lock:
+            self._load_locked()
+            temporary = None
+            try:
+                with NamedTemporaryFile(
+                    dir=self.path.parent,
+                    prefix=TEMP_PREFIX,
+                    suffix=TEMP_SUFFIX,
+                    delete=False,
+                ) as stream:
+                    temporary = Path(stream.name)
+                    stream.write(payload)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary, self.path)
+            except OSError as error:
+                raise DesktopStateError(
+                    503, "데스크톱 프로젝트를 저장하지 못했습니다."
+                ) from error
+            finally:
+                if temporary:
+                    try:
+                        temporary.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
+    def erase(self):
+        with self.lock:
+            try:
+                self.path.unlink(missing_ok=True)
+                for temporary in self.path.parent.glob(f"{TEMP_PREFIX}*{TEMP_SUFFIX}"):
+                    temporary.unlink(missing_ok=True)
+            except OSError as error:
+                raise DesktopStateError(
+                    503, "데스크톱 프로젝트 파일을 지우지 못했습니다."
+                ) from error
+
+    def close(self):
+        with self.lock:
+            self.closed = True

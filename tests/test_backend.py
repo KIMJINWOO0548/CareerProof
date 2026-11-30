@@ -41,6 +41,43 @@ def local_response(candidate):
 
 
 class ProviderTests(unittest.TestCase):
+    def test_output_length_budget_and_truncation_for_anthropic(self):
+        candidate = {"text": "검토표를 작성했습니다.", "factIds": ["F-1"]}
+        expected = 2660
+        budget = drafts.usage_cost(164, expected)
+        payload = dict(example_input("anthropic"), charLimit=1500, budgetUsd=str(budget))
+        send = Mock(side_effect=[{"input_tokens": 100}, cloud_response(candidate)])
+        self.assertEqual(drafts.make_draft(payload, "fake-key", send)["text"], candidate["text"])
+        self.assertEqual(send.call_args.args[2]["max_tokens"], expected)
+
+        send = Mock(return_value={"input_tokens": 100})
+        with self.assertRaises(drafts.DraftError) as caught:
+            drafts.make_draft({**payload, "budgetUsd": str(budget - Decimal("0.000001"))}, "fake-key", send)
+        self.assertEqual(caught.exception.code, "budget_limit")
+        self.assertEqual([call.args[1] for call in send.call_args_list], ["/v1/messages/count_tokens"])
+
+        send = Mock(side_effect=[{"input_tokens": 100}, {**cloud_response(candidate), "stop_reason": "max_tokens"}])
+        with self.assertRaises(drafts.DraftError) as caught:
+            drafts.make_draft(payload, "fake-key", send)
+        self.assertEqual(caught.exception.code, "output_limit")
+        self.assertEqual(caught.exception.usage["outputTokens"], 31)
+        self.assertEqual(send.call_count, 2)
+
+    def test_ollama_scales_caps_and_reports_truncation(self):
+        candidate = {"text": "검토표를 작성했습니다.", "factIds": ["F-1"]}
+        for fields, expected in [({}, 1200), ({"charLimit": 500}, 1200),
+                                 ({"charLimit": 1000}, 1860), ({"charLimit": 1500}, 2660),
+                                 ({"charLimit": 100000}, 3000)]:
+            with self.subTest(fields=fields):
+                reply = dict(candidate, text="가" * min(fields.get("charLimit", 500), 1500))
+                send = Mock(side_effect=[{}, local_response(reply)])
+                self.assertEqual(drafts.make_draft({**example_input(), **fields}, send=send)["text"], reply["text"])
+                self.assertEqual(send.call_args.args[2]["options"]["num_predict"], expected)
+        send = Mock(side_effect=[{}, {**local_response(candidate), "done_reason": "length"}])
+        with self.assertRaises(drafts.DraftError) as caught:
+            drafts.make_draft(example_input(), send=send)
+        self.assertEqual(caught.exception.code, "output_limit")
+
     def test_cloud_masks_both_calls_restores_text_and_bills_actual_usage(self):
         terms = ["가상별칭", "sample@example.invalid", "010-0000-0000", "000000-1000000"]
         private_text = " / ".join(terms)
@@ -128,7 +165,8 @@ class ProviderTests(unittest.TestCase):
                     self.assertEqual(error.exception.code, "cost_unknown")
                     self.assertIsNone(error.exception.usage)
                 else:
-                    self.assertEqual(error.exception.code, "provider_error")
+                    expected_code = "output_limit" if change.get("stop_reason") == "max_tokens" else "provider_error"
+                    self.assertEqual(error.exception.code, expected_code)
                     self.assertEqual(error.exception.usage, {
                         "inputTokens": 87, "outputTokens": 31, "costUsd": str(drafts.usage_cost(87, 31)),
                     })
@@ -318,6 +356,7 @@ class LocalHTTPTests(unittest.TestCase):
             ("/", "text/html"), ("/index.html", "text/html"), ("/app.css", "text/css"),
             ("/design.css", "text/css"), ("/app.js", "text/javascript"),
             ("/analysis.js", "text/javascript"), ("/workspace.js", "text/javascript"),
+            ("/counting-presets.js", "text/javascript"),
             ("/rubric.json", "application/json"), ("/committee-ui.js", "text/javascript"),
             ("/demo.js", "text/javascript"), ("/remote-runs.js", "text/javascript"),
             ("/research-ui.js", "text/javascript"), ("/research.js", "text/javascript"),

@@ -56,6 +56,7 @@ function verifyExtension(previous, next) {
   for (const q of previous.questions) {
     const update = questions.get(q.id);
     requireValue(update && update.title === q.title && update.kind === q.kind && update.limit === q.limit &&
+      update.inferredCharLimit === q.inferredCharLimit &&
       isDeepStrictEqual(update.rule, q.rule) && update.revisions.length >= q.revisions.length &&
       q.revisions.every((r, i) => isDeepStrictEqual(r, update.revisions[i])), 'stale_workspace');
   }

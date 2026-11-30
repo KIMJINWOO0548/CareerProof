@@ -1,24 +1,27 @@
 import argparse
 import hashlib
+import hmac
 import json
 import os
 import re
 import secrets
 import sqlite3
-from http.cookies import SimpleCookie, CookieError
+import sys
 from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Thread
 from urllib.parse import urlsplit
 
 from .agent_tasks import AgentTasks
+from .committee import review_application
+from .desktop_state import SESSION_LIMIT, DesktopState, DesktopStateError
 from .drafts import DraftError, make_draft
+from .evidence import dart_company, extract_document, repo_signals
 from .history import EVENT_LIMIT, RUN_ID, History, HistoryError
 from .receipts import DraftReceipts
-from .workers import WorkerManager, WorkerError
-from .evidence import extract_document, repo_signals, dart_company
-from .committee import review_application
+from .workers import WorkerError, WorkerManager
 
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = {
@@ -26,11 +29,24 @@ ASSETS = {
     "/index.html": ("frontend/index.html", "text/html"),
     "/design.css": ("docs/ui/style.css", "text/css"),
     "/app.css": ("frontend/app.css", "text/css"),
+    "/facts.css": ("frontend/facts.css", "text/css"),
+    "/facts-ui.js": ("frontend/facts-ui.js", "text/javascript"),
+    "/writer-review.js": ("frontend/writer-review.js", "text/javascript"),
+    "/project-tree.js": ("frontend/project-tree.js", "text/javascript"),
+    "/project-tree.css": ("frontend/project-tree.css", "text/css"),
+    "/writer-context.js": ("frontend/writer-context.js", "text/javascript"),
+    "/writer-context.css": ("frontend/writer-context.css", "text/css"),
+    "/writer-proposal.js": ("frontend/writer-proposal.js", "text/javascript"),
+    "/writer-proposal.css": ("frontend/writer-proposal.css", "text/css"),
+    "/fonts/pretendard.woff2": ("frontend/fonts/pretendard.woff2", "font/woff2"),
+    "/fonts/inter.woff2": ("frontend/fonts/inter.woff2", "font/woff2"),
     "/agent-ui.js": ("frontend/agent-ui.js", "text/javascript"),
+    "/export-file.js": ("frontend/export-file.js", "text/javascript"),
     "/app.js": ("frontend/app.js", "text/javascript"),
     "/workspace.js": ("frontend/workspace.js", "text/javascript"),
     "/analysis.js": ("frontend/analysis.js", "text/javascript"),
     "/calibration.js": ("frontend/calibration.js", "text/javascript"),
+    "/counting-presets.js": ("frontend/counting-presets.js", "text/javascript"),
     "/loop.js": ("frontend/loop.js", "text/javascript"),
     "/journal.js": ("frontend/journal.js", "text/javascript"),
     "/remote-runs.js": ("frontend/remote-runs.js", "text/javascript"),
@@ -44,10 +60,28 @@ ASSETS = {
     "/research.css": ("frontend/research.css", "text/css"),
 }
 BODY_LIMIT = 1024 * 1024
+DESKTOP_WORKSPACES = "/api/desktop/workspaces"
+DESKTOP_HEADER = "X-CareerProof-Desktop"
+DESKTOP_BRIDGE_POST = {"/api/agent/read", "/api/agent/claim", "/api/agent/submit"}
 
 
 class LocalApp(ThreadingHTTPServer):
-    def __init__(self, address, draft=make_draft, history_path=":memory:", review=review_application):
+    def __init__(
+        self,
+        address,
+        draft=make_draft,
+        history_path=":memory:",
+        review=review_application,
+        *,
+        desktop_secret=None,
+        desktop_state=None,
+    ):
+        if desktop_secret is not None and address[0] != "127.0.0.1":
+            raise ValueError("Desktop backend requires IPv4 loopback")
+        if desktop_state is not None and desktop_secret is None:
+            raise ValueError("Desktop workspaces require desktop authentication")
+        self.desktop_secret = desktop_secret
+        self.desktop_state = desktop_state
         super().__init__(address, Handler)
         self.draft = draft
         self.review = review
@@ -70,6 +104,8 @@ class LocalApp(ThreadingHTTPServer):
 
     def server_close(self):
         super().server_close()
+        if self.desktop_state is not None:
+            self.desktop_state.close()
         if hasattr(self, "agent_tasks"):
             self.agent_tasks.close()
         if hasattr(self, "workers"):
@@ -119,9 +155,28 @@ class Handler(BaseHTTPRequestHandler):
             hosts.update(("localhost", "127.0.0.1"))
         return self.headers.get("Host") in hosts
 
+    def desktop_access(self):
+        secret = self.server.desktop_secret
+        if secret is None:
+            return True
+        if self.command == "POST" and self.path in DESKTOP_BRIDGE_POST:
+            # These existing native clients carry a short-lived writing task
+            # code. The task handler authorizes their limited operations.
+            return True
+        values = self.headers.get_all(DESKTOP_HEADER, [])
+        return (
+            len(values) == 1
+            and re.fullmatch("[a-f0-9]{64}", values[0])
+            and hmac.compare_digest(values[0], secret)
+        )
+
     def history_owner(self, initialize=False):
         cookies = SimpleCookie()
-        name = f"cp_history_{self.server.server_port}"
+        name = (
+            "cp_history_desktop"
+            if self.server.desktop_secret is not None
+            else f"cp_history_{self.server.server_port}"
+        )
         try:
             cookies.load(self.headers.get("Cookie", ""))
         except CookieError:
@@ -153,6 +208,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 count = self.server.workers.erase_owner(owner)
                 self.server.agent_tasks.erase_owner(owner)
+                if self.server.desktop_state is not None:
+                    self.server.desktop_state.erase()
             finally:
                 self.server.draft_slot.release()
             self.respond_json(200, {"deleted": True, "runs": count, "receiptTtlSeconds": 600})
@@ -220,8 +277,14 @@ class Handler(BaseHTTPRequestHandler):
         self.respond_json(200, result or {})
 
     def do_GET(self):
-        if not self.valid_host():
+        if not self.valid_host() or not self.desktop_access():
             self.respond_json(403, {"error": "로컬 작업 주소를 사용하세요."})
+            return
+        if self.path == DESKTOP_WORKSPACES and self.server.desktop_state is not None:
+            try:
+                self.respond(200, self.server.desktop_state.load(), "application/json")
+            except DesktopStateError as error:
+                self.respond_json(error.status, {"error": str(error)})
             return
         if self.command == "GET" and self.path.startswith(("/api/history", "/api/runs")):
             try:
@@ -247,13 +310,24 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
-            if not self.valid_host() or self.headers.get("Origin") != "http://" + self.headers["Host"]:
+            if (
+                not self.valid_host()
+                or not self.desktop_access()
+                or self.headers.get("Origin") != "http://" + self.headers["Host"]
+            ):
                 raise DraftError(403, "현재 로컬 작업 화면에서 요청하세요.")
             history = self.path.startswith("/api/history/")
             workers = self.path == "/api/runs" or self.path.startswith("/api/runs/")
             agent = re.fullmatch(r"/api/agent/(start|result|cancel|read|claim|submit)", self.path)
             evidence = self.path in {"/api/extract", "/api/github", "/api/dart"}
-            if self.path not in {"/api/draft", "/api/committee"} and not history and not workers and not evidence and not agent:
+            desktop = (
+                self.path == DESKTOP_WORKSPACES
+                and self.server.desktop_state is not None
+            )
+            if not (
+                self.path in {"/api/draft", "/api/committee"}
+                or history or workers or evidence or agent or desktop
+            ):
                 raise DraftError(404, "요청 경로를 찾을 수 없습니다.")
             if self.headers.get("X-CareerProof-Request") != "1":
                 raise DraftError(403, "초안 요청을 확인할 수 없습니다.")
@@ -263,13 +337,23 @@ class Handler(BaseHTTPRequestHandler):
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
                 raise DraftError(400, "요청 크기가 올바르지 않습니다.") from None
-            limit = 10 * 1024 * 1024 if workers or self.path == "/api/extract" else BODY_LIMIT
+            limit = (
+                10 * 1024 * 1024
+                if workers or self.path == "/api/extract"
+                else BODY_LIMIT
+            )
+            if desktop:
+                limit = SESSION_LIMIT
             if not 0 < length <= limit:
                 raise DraftError(413, "초안 요청 크기를 줄이세요.")
             try:
                 data = json.loads(self.rfile.read(length).decode("utf-8"))
             except (ValueError, RecursionError):
                 raise DraftError(400, "JSON 요청을 읽을 수 없습니다.") from None
+            if desktop:
+                self.server.desktop_state.save(data)
+                self.respond_json(200, {"saved": True})
+                return
             if agent:
                 op = agent[1]
                 owner = self.history_owner()[0] if op in {"start", "result", "cancel"} else None
@@ -305,20 +389,55 @@ class Handler(BaseHTTPRequestHandler):
             if error.usage is not None:
                 payload["usage"] = error.usage
             self.respond_json(error.status, payload)
-        except HistoryError as error:
+        except (HistoryError, DesktopStateError) as error:
             self.respond_json(error.status, {"error": str(error)})
         except sqlite3.Error:
             self.respond_json(503, {"error": "로컬 기록 저장소를 사용할 수 없습니다."})
 
 
+def wait_for_desktop_close(pipe, server):
+    try:
+        while os.read(pipe, 4096):
+            pass
+    except OSError:
+        pass
+    finally:
+        server.shutdown()
+
+
 def main():
     parser = argparse.ArgumentParser(description="CareerProof 로컬 워크벤치")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--desktop", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    host = "0.0.0.0" if os.environ.get("CAREERPROOF_CONTAINER") == "1" else "127.0.0.1"
-    state_dir = Path(os.environ.get("CAREERPROOF_DATA_DIR") or Path.home() / ".careerproof")
+    secret = None
+    if args.desktop:
+        token = sys.stdin.buffer.readline(68)
+        if not re.fullmatch(rb"[a-f0-9]{64}\r?\n", token):
+            parser.error("데스크톱 앱의 시작 요청을 확인할 수 없습니다.")
+        secret = token.rstrip(b"\r\n").decode("ascii")
+    container = not args.desktop and os.environ.get("CAREERPROOF_CONTAINER") == "1"
+    host = "0.0.0.0" if container else "127.0.0.1"
+    default_state = ".careerproof-desktop" if args.desktop else ".careerproof"
+    state_dir = Path(
+        os.environ.get("CAREERPROOF_DATA_DIR") or Path.home() / default_state
+    )
     state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with LocalApp((host, args.port), history_path=state_dir / "history.sqlite3") as server:
+    desktop_state = (
+        DesktopState(state_dir / "workspaces.json") if args.desktop else None
+    )
+    with LocalApp(
+        (host, args.port),
+        history_path=state_dir / "history.sqlite3",
+        desktop_secret=secret,
+        desktop_state=desktop_state,
+    ) as server:
+        if args.desktop:
+            Thread(
+                target=wait_for_desktop_close,
+                args=(sys.stdin.fileno(), server),
+                daemon=True,
+            ).start()
         print(f"CareerProof http://127.0.0.1:{server.server_port}", flush=True)
         try:
             server.serve_forever()

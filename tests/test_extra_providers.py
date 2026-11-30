@@ -1,6 +1,7 @@
 """Offline contracts for additional BYOK providers; never makes paid calls."""
 import json
 import unittest
+from decimal import Decimal
 from unittest.mock import Mock, patch
 
 from backend import drafts
@@ -52,6 +53,34 @@ class ExtraProviderTests(unittest.TestCase):
                         drafts.make_draft({**self.payload(provider), **override}, key, send)
                     send.assert_not_called()
 
+    def test_structured_output_uses_same_token_cap_for_budget_and_generation(self):
+        facts = [{"id": f"{index:036d}", "text": "검토표 작성"} for index in range(40)]
+        for provider in ("openai", "gemini"):
+            with self.subTest(provider=provider):
+                data = {**self.payload(provider), "facts": facts, "charLimit": 1500}
+                result = self.response(provider)
+                choice = (result["choices"][0]["message"] if provider == "openai"
+                          else result["candidates"][0]["content"]["parts"][0])
+                key = "content" if provider == "openai" else "text"
+                choice[key] = json.dumps({"text": "검" * 1500, "factIds": [fact["id"] for fact in facts]})
+                send = Mock(return_value=result)
+                self.assertEqual(len(drafts.make_draft(data, "fake-key", send)["text"]), 1500)
+                body = send.call_args.args[2]
+                cap = (body["max_completion_tokens"] if provider == "openai"
+                       else body["generationConfig"]["maxOutputTokens"])
+                self.assertEqual(cap, 3000)
+                upper_input = len(json.dumps(body, ensure_ascii=False).encode("utf-8")) + 4096
+                budget = drafts.usage_cost(upper_input, cap, provider)
+                send.reset_mock()
+                drafts.make_draft({**data, "budgetUsd": str(budget)}, "fake-key", send)
+                send.assert_called_once()
+                send.reset_mock()
+                with self.assertRaises(drafts.DraftError) as caught:
+                    below_budget = str(budget - Decimal("0.000001"))
+                    drafts.make_draft({**data, "budgetUsd": below_budget}, "fake-key", send)
+                self.assertEqual(caught.exception.code, "budget_limit")
+                send.assert_not_called()
+
     def test_incomplete_responses_keep_receipts_and_missing_usage_stops(self):
         for provider in ("openai", "gemini"):
             with self.subTest(provider=provider):
@@ -59,6 +88,7 @@ class ExtraProviderTests(unittest.TestCase):
                     drafts.make_draft(self.payload(provider), "fake-key",
                                       Mock(return_value=self.response(provider, finish=False)))
                 self.assertIsNotNone(caught.exception.usage)
+                self.assertEqual(caught.exception.code, "output_limit")
                 with self.assertRaises(drafts.DraftError) as caught:
                     drafts.make_draft(self.payload(provider), "fake-key", Mock(return_value={}))
                 self.assertEqual(caught.exception.code, "cost_unknown")

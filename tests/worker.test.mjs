@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { scoreText } from '../frontend/analysis.js';
 import { addFact, addQuestion, confirmFact, createWorkspace, recordExternalReview, saveRevision } from '../frontend/workspace.js';
 
 const workerFile = fileURLToPath(new URL('../backend/worker.mjs', import.meta.url));
@@ -128,6 +129,22 @@ test('a zero-call target closes the worker only after the completed snapshot and
   assert.deepEqual(await worker.close, [0, null]);
 });
 
+test('the server grades a paraphrase like the editor and preserves its original wording', async t => {
+  const { start, fact } = setup();
+  const worker = run(t);
+  const text = '통신 오류 재현과 테스트 12건 작성을 맡았습니다.';
+  worker.send({ ...start, maxIterations: 1 });
+  assert.equal((await worker.ack('start')).ok, true);
+  const call = await worker.generated();
+  worker.send({ type: 'result', callId: call.callId, result: { text, factIds: [fact.id], usage: null } });
+  const { best } = (await worker.state('completed')).state;
+  assert.equal(best.text, text);
+  assert.equal(best.score.axes.specificity_deficit, 10);
+  assert.deepEqual(best.score.factIds, [fact.id]);
+  assert.deepEqual(best.score, scoreText(text, { facts: [fact] }));
+  assert.deepEqual(await worker.close, [0, null]);
+});
+
 test('one-shot editing and approval use the immutable revision chain and the existing approval gates', () => {
   const { workspace, q, initial } = setup();
   const first = { kind: 'edit', previous: workspace, workspace, questionId: q.id, baseRevisionId: null,
@@ -156,6 +173,7 @@ test('a checkpoint refuses replacement of project history or the approval pointe
     w => { w.company = '다른 회사'; },
     w => { w.facts[0].text = '교체한 사실'; },
     w => { w.questions[0].revisions[0].text = '교체한 이력'; },
+    w => { w.questions[0].inferredCharLimit = true; },
     w => { w.questions = []; },
     w => { w.questions[0].approvedRevisionId = rev.id; },
   ]) {

@@ -110,6 +110,23 @@ test('original words, Korean case-ending changes, synonym cues, and named tools 
   }
 });
 
+test('a specific paraphrase can become the recommended draft without copying the fact', async () => {
+  const { workspace, config } = example();
+  const fact = addFact(workspace, {
+    text: '주문 조회 p95를 120ms에서 85ms로 낮췄습니다.', source: '가상 지연 기록',
+  });
+  confirmFact(workspace, fact.id);
+  const factIds = [fact.id];
+  const text = '주문 조회의 p95 응답 시간을 120ms에서 85ms로 줄였습니다.';
+  const loop = createLoop(config(async () => ({ text, factIds }), {
+    initial: { text: '주문 조회를 개발하며 성능 개선에 참여했습니다.', factIds }, maxIterations: 1,
+  }));
+  await loop.start();
+  assert.equal(loop.state.best.text, text);
+  assert.deepEqual(loop.state.best.score.factIds, factIds);
+  assert.equal(loop.state.best.score.axes.specificity_deficit, 30);
+});
+
 test('two unsupported claims pause for input; an explicitly confirmed new fact can resume', async () => {
   const { config, base, answer, workspace, question } = example();
   const proposals = [];
@@ -229,6 +246,27 @@ test('unknown paid outcome blocks resume, known-charge failure accounts before e
   assert.equal(calls.length, 1);
   await loop.resume(base, null);
   assert.equal(calls[1].remainingUsd, 0.018999);
+  assert.equal(loop.state.spentUsd, 0.004334);
+});
+
+test('a truncated response pauses with known usage and leaves the existing best intact until explicit retry', async () => {
+  const { config, base, answer } = example();
+  let calls = 0;
+  const initial = { ...base, text: source };
+  const loop = createLoop(config(async () => {
+    calls++;
+    if (calls === 1) throw Object.assign(Error('output ended early'), {
+      code: 'output_limit', usage: { costUsd: '0.001001' },
+    });
+    return answer(source, '0.003333');
+  }, { initial, provider: 'anthropic', budgetUsd: '0.02', maxIterations: 2 }));
+  await loop.start();
+  assert.equal(loop.state.reason, 'output_limit');
+  assert.equal(loop.state.spentUsd, 0.001001);
+  assert.equal(loop.state.best.text, source);
+  assert.equal(calls, 1);
+  await loop.resume(initial, null);
+  assert.equal(calls, 2);
   assert.equal(loop.state.spentUsd, 0.004334);
 });
 

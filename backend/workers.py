@@ -494,8 +494,11 @@ class WorkerManager:
             provider = run.config["provider"]
             active_question = question(run.workspace, run.config["questionId"])
             body = dict(provider=provider, model=run.config["model"], question=args["question"],
-                        facts=args["facts"], feedback=args["feedback"], charLimit=active_question["limit"],
+                        facts=args["facts"], feedback=args["feedback"],
                         documentKind=active_question["kind"])
+            limit = active_question["limit"]
+            if not active_question.get("inferredCharLimit", limit == 50_000):
+                body["charLimit"] = limit
             if args.get("previous"):
                 body["previousText"] = args["previous"]["text"]
             if provider in CLOUD_PROVIDERS:

@@ -14,7 +14,7 @@ EVENTS = {"run_state", "iteration_start", "best_updated", "gate_rejected",
           "budget_update", "needs_user_input"}
 REASONS = {"user", "target_reached", "max_iter", "stagnated", "needs_user_input",
            "user_stop", "cancelled", "key_required", "budget_limit", "invalid_request",
-           "provider_error", "cost_unknown", "length", "evidence", "preservation",
+           "provider_error", "output_limit", "cost_unknown", "length", "evidence", "preservation",
            "no_improvement", "invalid_candidate", "settled", "none", "input_required"}
 EVENT_FIELDS = {"seq", "type", "phase", "reason", "iteration", "spentMicros"}
 RUN_ID = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"

@@ -94,12 +94,33 @@ export function createWorkspace({ company, role }) {
   };
 }
 
-function makeFact({ text, source }) {
+const FACT_DETAILS = {
+  quantity: [120, "수치 근거"], category: [60, "분류"], period: [120, "기간"], project: [200, "연결 프로젝트"],
+};
+const FACT_FIELDS = ["id", "text", "source", "verified", "technologies", ...Object.keys(FACT_DETAILS)];
+
+function factDetails(input) {
+  const details = {};
+  for (const [key, [limit, label]] of Object.entries(FACT_DETAILS)) {
+    if (input[key] === undefined) continue;
+    const value = string(input[key], limit, label, true).trim();
+    if (value) details[key] = value;
+  }
+  if (input.technologies !== undefined) {
+    const technologies = array(input.technologies, 30).map(value => string(value, 60, "기술").trim());
+    if (technologies.length) details.technologies = [...new Set(technologies)];
+  }
+  return details;
+}
+
+function makeFact(input, factId = crypto.randomUUID()) {
+  const { text, source } = input;
   return {
-    id: crypto.randomUUID(),
+    id: factId,
     text: string(text, 4000, "사실").trim(),
     source: string(source, 500, "출처").trim(),
     verified: false,
+    ...factDetails(input),
   };
 }
 
@@ -113,6 +134,22 @@ export function addFact(workspace, input) {
   const fact = makeFact(input);
   appendFacts(workspace, [fact]);
   return fact;
+}
+
+export function updateFact(workspace, factId, changes) {
+  const fact = find(workspace.facts, factId);
+  const next = makeFact({ ...fact, ...changes }, factId);
+  const evidenceChanged = ["text", "source", "quantity"].some(key => next[key] !== fact[key]);
+  const linked = workspace.research?.requirementLinks?.some(link => link.factId === factId) ||
+    workspace.questions.some(question => question.revisions.some(revision => revision.factIds.includes(factId)));
+  if (evidenceChanged && linked) {
+    return addFact(workspace, next);
+  }
+  next.verified = fact.verified && !evidenceChanged;
+  const facts = workspace.facts.map(item => item === fact ? next : item);
+  serialize({ ...workspace, facts });
+  workspace.facts = facts;
+  return next;
 }
 
 export function confirmFact(workspace, factId) {
@@ -168,11 +205,13 @@ export function importResume(workspace, resume) {
   return added;
 }
 
-export function addQuestion(workspace, { title, limit, kind = "self_intro", rule = {} }) {
+export function addQuestion(workspace, { title, limit, kind = "self_intro", rule = {}, inferredCharLimit }) {
   if (!KINDS.has(kind)) fail("문서 유형을 확인해 주세요.");
   if (workspace.questions.length >= MAX_QUESTIONS) fail("문항은 프로젝트당 최대 100개입니다.");
+  if (inferredCharLimit !== undefined && typeof inferredCharLimit !== "boolean") fail("문자 제한의 확인 상태가 잘못되었습니다.");
   const question = {
     id: crypto.randomUUID(), title: string(title, 1000, "문항").trim(), kind, limit,
+    ...(inferredCharLimit === undefined ? {} : { inferredCharLimit }),
     rule: checkedRule(limit, rule), revisions: [], headRevisionId: null, approvedRevisionId: null,
   };
   serialize({ ...workspace, questions: [...workspace.questions, question] });
@@ -209,6 +248,7 @@ export function saveRevision(workspace, questionId, { text, factIds, baseRevisio
 function validateExternalReview(review, fields) {
   object(review, fields);
   string(review.provider, 80, "평가 도구");
+  if (review.kind !== undefined && review.kind !== "ai_detection") fail("외부 평가 종류를 확인해 주세요.");
   if (!Number.isInteger(review.score) || review.score < 0 || review.score > 100) fail("외부 점수를 확인해 주세요.");
   if (review.paragraphScores !== undefined && array(review.paragraphScores, 200).some(score => !Number.isInteger(score) || score < 0 || score > 100)) fail("문단 점수를 확인해 주세요.");
   const timestamp = new Date(review.createdAt);
@@ -219,7 +259,7 @@ function validateExternalReviews(workspace) {
   if (workspace.externalReviews === undefined) return;
   const counts = new Map();
   for (const review of array(workspace.externalReviews, 50000)) {
-    validateExternalReview(review, ["questionId", "revisionId", "provider", "score", "paragraphScores", "createdAt"]);
+    validateExternalReview(review, ["questionId", "revisionId", "provider", "score", "paragraphScores", "createdAt", "kind"]);
     id(review.questionId); id(review.revisionId);
     const question = find(workspace.questions, review.questionId);
     find(question.revisions, review.revisionId);
@@ -232,9 +272,10 @@ function validateExternalReviews(workspace) {
 export function recordExternalReview(workspace, questionId, revisionId, review) {
   const question = find(workspace.questions, questionId);
   find(question.revisions, revisionId);
-  object(review, ["provider", "score", "paragraphScores"]);
+  object(review, ["provider", "score", "paragraphScores", "kind"]);
   const entry = { questionId, revisionId, provider: typeof review.provider === "string" ? review.provider.trim() : review.provider,
-    score: review.score, paragraphScores: review.paragraphScores === undefined ? [] : structuredClone(review.paragraphScores), createdAt: new Date().toISOString() };
+    score: review.score, paragraphScores: review.paragraphScores === undefined ? [] : structuredClone(review.paragraphScores), createdAt: new Date().toISOString(),
+    ...(review.kind === undefined ? {} : { kind: review.kind }) };
   // Notes belong to the workspace, never to immutable revision snapshots.
   const externalReviews = [...(workspace.externalReviews ?? []), entry];
   const next = { ...workspace, externalReviews };
@@ -246,9 +287,29 @@ export function recordExternalReview(workspace, questionId, revisionId, review) 
 
 // Numeric claims are compared with their units. Human review covers authorship,
 // causality, and free-form claims that cannot be inferred from number matching.
-function numericClaims(text) {
-  const pattern = /(?:C\+\+|C#|\.NET|Python|React|Java|CUDA|Windows)\s*v?\d+(?:\.\d+)*|[−+-]?\d+(?:,\d{3})*(?:\.\d+)?(?:[ \t]*(?:%p|%|퍼센트포인트|퍼센트|시간|개월|분기|주일|밀리초|(?:천|만|억|조)(?:[ \t]*(?:개사|달러|유로|원|명|개|건|회|배))?|개사|달러|유로|회|건|명|배|개|대|초|분|일|주|달|월|년|원|점|[a-zA-Zµμ]+))?/gu;
-  return (text.normalize("NFKC").match(pattern) ?? []).map(token => token.replace(/[\s,]/gu, "").replace("−", "-"));
+const claimPattern = /(?:C\+\+|C#|\.NET|Python|React|Java|CUDA|Windows)\s*v?\d+(?:\.\d+)*|[−+-]?\d+(?:,\d{3})*(?:\.\d+)?(?:[ \t]*(?:%p|%|퍼센트포인트|퍼센트|시간|개월|분기|주일|밀리초|(?:천|만|억|조)(?:[ \t]*(?:개사|달러|유로|원|명|개|건|회|배))?|개사|달러|유로|회|건|명|배|개|대|초|분|일|주|달|월|년|원|점|[a-zA-Zµμ]+))?/gu;
+const normalizeClaim = token => token.replace(/[\s,]/gu, "").replace("−", "-");
+
+export function unsupportedNumericClaim(text, facts) {
+  const supported = new Set(facts.flatMap(fact => [...fact.text.normalize("NFKC").matchAll(claimPattern)].map(match => normalizeClaim(match[0]))));
+  const normalized = text.normalize("NFKC");
+  const match = [...normalized.matchAll(claimPattern)].find(value => !supported.has(normalizeClaim(value[0])));
+  if (!match) return null;
+  let start = match.index;
+  let end = start + match[0].length;
+  if (normalized !== text) {
+    // Project normalized match offsets back to whole graphemes in the answer.
+    let cursor = 0;
+    const offsets = [];
+    for (const { segment, index } of new Intl.Segmenter("ko").segment(text)) {
+      const next = cursor + segment.normalize("NFKC").length;
+      offsets.push({ cursor, next, index, end: index + segment.length });
+      cursor = next;
+    }
+    start = offsets.find(part => part.next > start)?.index;
+    end = offsets.find(part => part.next >= end)?.end;
+  }
+  return { token: normalizeClaim(match[0]), start, end };
 }
 
 export function checkApproval(workspace, question, revision) {
@@ -257,9 +318,8 @@ export function checkApproval(workspace, question, revision) {
   if (violations.length) fail(violations.join(" "), "count_limit");
   const facts = linkedFacts(workspace, revision.factIds);
   if (!facts.length) fail("본문을 뒷받침하는 확인된 사실을 연결해 주세요.", "missing_evidence");
-  const supported = new Set(facts.flatMap(fact => numericClaims(fact.text)));
-  const unsupported = numericClaims(revision.text).find(claim => !supported.has(claim));
-  if (unsupported) fail(`연결한 사실에서 수치·단위 ‘${unsupported}’를 확인할 수 없습니다.`, "unsupported_number");
+  const unsupported = unsupportedNumericClaim(revision.text, facts);
+  if (unsupported) fail(`연결한 사실에서 수치·단위 ‘${unsupported.token}’를 확인할 수 없습니다.`, "unsupported_number");
 }
 
 export function approveRevision(workspace, questionId, revisionId) {
@@ -302,17 +362,21 @@ export function restoreWorkspace(input) {
   string(workspace.role, 200, "직무");
   uniqueIds(array(workspace.facts, MAX_FACTS));
   for (const fact of workspace.facts) {
-    object(fact, ["id", "text", "source", "verified"]);
+    object(fact, FACT_FIELDS);
     string(fact.text, 4000, "사실");
     string(fact.source, 500, "출처");
     if (typeof fact.verified !== "boolean") fail("사실의 확인 상태가 잘못되었습니다.");
+    factDetails(fact);
   }
   uniqueIds(array(workspace.questions, MAX_QUESTIONS));
   const revisionIds = new Set();
   for (const question of workspace.questions) {
-    object(question, ["id", "title", "kind", "limit", "rule", "revisions", "headRevisionId", "approvedRevisionId"]);
+    object(question, ["id", "title", "kind", "limit", "inferredCharLimit", "rule", "revisions", "headRevisionId", "approvedRevisionId"]);
     string(question.title, 1000, "문항");
     if (!KINDS.has(question.kind)) fail("문서 유형이 잘못되었습니다.");
+    if (question.inferredCharLimit !== undefined && typeof question.inferredCharLimit !== "boolean") {
+      fail("문자 제한의 확인 상태가 잘못되었습니다.");
+    }
     question.rule = checkedRule(question.limit, question.rule);
     let parentId = null;
     for (const revision of array(question.revisions, MAX_REVISIONS)) {
@@ -326,7 +390,7 @@ export function restoreWorkspace(input) {
       // Migrate the unreleased annotation shape without changing official v1 backups.
       if (revision.externalReviews !== undefined) {
         for (const review of array(revision.externalReviews, 100)) {
-          validateExternalReview(review, ["provider", "score", "paragraphScores", "createdAt"]);
+          validateExternalReview(review, ["provider", "score", "paragraphScores", "createdAt", "kind"]);
           if (workspace.externalReviews === undefined) workspace.externalReviews = [];
           array(workspace.externalReviews, 50000).push({ ...review, questionId: question.id, revisionId: revision.id });
         }

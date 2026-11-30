@@ -87,6 +87,20 @@ class WorkerIntegration(unittest.TestCase):
         self.assertEqual(events[0]["phase"], "completed")
         self.assertNotIn(FACT.encode(), self.path.read_bytes())
 
+    def test_worker_forwards_explicit_and_omits_inferred_character_limits(self):
+        self.release.set()
+        for limit, inferred, expected in [(1500, None, 1500), (50000, None, None),
+                                          (50000, True, None), (50000, False, 50000)]:
+            with self.subTest(limit=limit, inferred=inferred):
+                payload = start_payload()
+                q = payload["workspace"]["questions"][0]
+                q.update(limit=limit, rule={"maxChars": limit})
+                if inferred is not None:
+                    q["inferredCharLimit"] = inferred
+                self.manager.create(self.owner, payload)
+                self.wait(payload["runId"], lambda state: state["phase"] == "completed")
+                self.assertEqual(self.calls[-1][0].get("charLimit"), expected)
+
     def test_two_tabs_pause_edit_resume_compare_and_swap(self):
         p = start_payload(maxIterations=2)
         start = self.manager.create(self.owner, p)

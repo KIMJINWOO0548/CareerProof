@@ -10,68 +10,191 @@
   <link rel="stylesheet" href="/app.css">
   <link rel="stylesheet" href="/review.css">
   <link rel="stylesheet" href="/research.css">
+  <link rel="stylesheet" href="/facts.css">
+  <link rel="stylesheet" href="/project-tree.css">
+  <link rel="stylesheet" href="/writer-context.css">
+  <link rel="stylesheet" href="/writer-proposal.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#page-title">본문으로 이동</a>
+  <a class="skip-link" href="#workspace-main">본문으로 이동</a>
   <div class="app-shell">
+    <header class="topbar">
+      <div class="shell-brand">
+        <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path fill="#18181b" d="M12 1.5 22 7v10l-10 5.5L2 17V7z"/>
+          <path fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M15.5 8h-4a4 4 0 1 0 2.8 6.85L18 11m-6 1 2 2"/>
+        </svg>
+        <span>CareerProof</span>
+      </div>
+      <div class="topbar-context">
+        <span id="breadcrumb-project" class="breadcrumb-project" hidden></span>
+        <h1 id="page-title" tabindex="-1">새 지원 프로젝트</h1>
+        <select id="question-select" aria-label="문항 선택" hidden></select>
+      </div>
+      <button id="command-open" type="button" class="command-trigger" aria-haspopup="dialog" aria-labelledby="command-label command-shortcut">
+        <svg class="shell-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+        <span id="command-label">검색 또는 명령어 입력</span>
+        <kbd id="command-shortcut">Ctrl K</kbd>
+      </button>
+      <div id="topbar-actions" class="topbar-actions"></div>
+    </header>
     <aside class="sidebar">
-      <div class="brand"><span class="brand-sign" aria-hidden="true"><i></i></span><span>CareerProof</span></div>
+      <!--
+        Lucide 0.468.0 (f12b0de177fbc2a6795e99be065887e72b237123), ISC License.
+        Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT).
+        All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+
+        Permission to use, copy, modify, and/or distribute this software for any
+        purpose with or without fee is hereby granted, provided that the above
+        copyright notice and this permission notice appear in all copies.
+
+        THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+        WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+        MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+        ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+        WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+        ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+        OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+      -->
+      <div id="project-tree"></div>
+      <details id="project-switcher" class="compact-project-switcher">
+        <summary class="project-trigger">
+          <span class="project-labels">
+            <span id="project-company">CareerProof</span>
+            <span id="project-role">지원 프로젝트</span>
+          </span>
+          <svg class="shell-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path d="m7 15 5 5 5-5"/>
+            <path d="m7 9 5-5 5 5"/>
+          </svg>
+        </summary>
+        <div class="project-menu">
+          <div id="project-list"></div>
+          <button type="button" data-action="new-project">새 프로젝트</button>
+          <button type="button" data-action="restore">작업 JSON 열기</button>
+        </div>
+      </details>
       <nav id="navigation" aria-label="작업 메뉴">
+        <span class="sidebar-section-label">참고 자료</span>
         <div class="nav-group">
-          <span class="nav-label">지원서 작업</span>
-          <button type="button" data-nav="writer" class="nav-link"><i class="icon doc" aria-hidden="true"></i>문항 작성</button>
-          <button type="button" data-nav="facts" class="nav-link"><i class="icon people" aria-hidden="true"></i>사실 원장</button>
-          <button type="button" data-nav="research" class="nav-link"><i class="icon brief" aria-hidden="true"></i>공고·포트폴리오</button>
-          <button type="button" data-nav="committee" class="nav-link"><i class="icon review" aria-hidden="true"></i>심사 위원회</button>
-          <button type="button" data-nav="export" class="nav-link"><i class="icon out" aria-hidden="true"></i>확정본 내보내기</button>
+          <button type="button" data-nav="writer" class="nav-link">
+            <svg class="shell-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"/>
+              <path d="M2 6h4"/>
+              <path d="M2 10h4"/>
+              <path d="M2 14h4"/>
+              <path d="M2 18h4"/>
+              <path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"/>
+            </svg>
+            문항 작성
+          </button>
+          <button type="button" data-nav="facts" class="nav-link">
+            <svg class="shell-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/>
+              <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/>
+              <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>
+            </svg>
+            사실 원장
+          </button>
+          <button type="button" data-nav="research" class="nav-link">
+            <svg class="shell-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M12 12h.01"/>
+              <path d="M16 6V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/>
+              <path d="M22 13a18.15 18.15 0 0 1-20 0"/>
+              <rect width="20" height="14" x="2" y="6" rx="2"/>
+            </svg>
+            공고 원문
+          </button>
+          <button type="button" data-nav="committee" class="nav-link">
+            <svg class="shell-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+            </svg>
+            심사 위원회
+          </button>
+          <button type="button" data-nav="export" class="nav-link">
+            <svg class="shell-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" x2="12" y1="15" y2="3"/>
+            </svg>
+            확정본 내보내기
+          </button>
         </div>
       </nav>
+      <div class="sidebar-footer">
+        <div id="workspace-progress" hidden>
+          <div class="workspace-progress-label"><span>지원서 완성도</span><span id="approval-count"></span></div>
+          <progress id="approval-progress" max="1" value="0" aria-label="지원서 완성도" aria-describedby="approval-count"></progress>
+        </div>
+        <details class="workspace-utilities action-details">
+          <summary aria-labelledby="workspace-utilities-label">
+            <svg class="shell-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M20 7h-9"/>
+              <path d="M14 17H5"/>
+              <circle cx="17" cy="17" r="3"/>
+              <circle cx="7" cy="7" r="3"/>
+            </svg>
+            <span id="workspace-utilities-label">작업 및 기록 관리</span>
+          </summary>
+          <div class="utilities-menu">
+            <details class="action-details" id="workspace-privacy">
+              <summary>개인정보와 작업 삭제</summary>
+              <p class="metadata">현재 탭의 편집 내용과 이 브라우저의 전체 서버 작업·실행 기록을 삭제합니다. 내려받은 파일과 다른 탭의 메모리는 별도로 정리하세요.</p>
+              <button type="button" class="btn ghost" id="privacy-erase">작업과 전체 기록 삭제…</button>
+            </details>
+            <details id="server-runs" class="action-details">
+              <summary>서버 작성 목록 · 작업 다시 열기</summary>
+              <p class="metadata">같은 브라우저에서 시작한 서버 실행의 문항과 추천본을 엽니다. 서버 재시작 후에는 최근 반복 작성 기록에서 마지막 회차와 상태를 확인할 수 있습니다.</p>
+              <div class="form-flow">
+                <label class="field"><span>서버 작업</span><select id="worker-choice" disabled></select></label>
+                <div class="cta-row">
+                  <button class="btn primary" type="button" id="worker-open" disabled>선택한 작업 열기</button>
+                  <button class="btn secondary" type="button" id="worker-refresh">목록 새로고침</button>
+                  <button class="btn ghost" type="button" id="worker-delete" disabled>서버 작업 삭제</button>
+                </div>
+                <p class="metadata" id="worker-status" role="status"></p>
+              </div>
+            </details>
+            <details id="run-history" class="action-details">
+              <summary>최근 반복 작성 기록</summary>
+              <p class="metadata">이 브라우저의 회차와 상태, 확인된 비용을 로컬에 기록합니다. 새로고침한 뒤에도 결과를 조회할 수 있습니다.</p>
+              <div class="form-flow">
+                <label class="field"><span>실행 선택</span><select id="history-select" disabled></select></label>
+                <div class="cta-row">
+                  <button class="btn secondary" type="button" id="history-refresh">목록 새로고침</button>
+                  <button class="btn ghost" type="button" id="history-delete" disabled>선택한 기록 삭제</button>
+                </div>
+                <p class="metadata" id="history-status" role="status"></p>
+                <ol id="history-events"></ol>
+              </div>
+            </details>
+          </div>
+        </details>
+      </div>
     </aside>
     <div class="main-area">
-      <header class="topbar">
-        <span class="breadcrumbs" id="context">내 작업 공간</span>
-        <span class="mode"><i aria-hidden="true"></i>로컬 메모리</span>
-      </header>
-      <main class="page">
-        <header class="page-head"><h1 id="page-title" tabindex="-1">새 지원 프로젝트</h1><p id="subtitle"></p></header>
-        <p id="status" class="status-message" role="status" aria-live="polite"></p>
+      <main id="workspace-main" class="page" tabindex="-1">
+        <div id="shell-notice" class="shell-notice" hidden>
+          <p id="status" class="status-message" role="status" aria-live="polite"></p>
+          <button type="button" id="status-dismiss" class="icon-btn shell-notice-dismiss" aria-label="알림 닫기">
+            <svg class="shell-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M18 6 6 18"/>
+              <path d="m6 6 12 12"/>
+            </svg>
+          </button>
+        </div>
         <div id="stage"></div>
-        <section class="panel" aria-labelledby="privacy-title">
-          <h2 id="privacy-title">개인정보와 작업 삭제</h2>
-          <p class="metadata">현재 탭의 편집 내용과 이 브라우저의 전체 서버 작업·실행 기록을 삭제합니다. 내려받은 파일과 다른 탭의 메모리는 별도로 정리하세요.</p>
-          <button type="button" class="btn ghost" id="privacy-erase">작업과 전체 기록 삭제…</button>
-        </section>
-        <details id="server-runs" class="panel action-details">
-          <summary>서버 작성 목록 · 작업 다시 열기</summary>
-          <p class="metadata">같은 브라우저에서 시작한 서버 실행의 문항과 추천본을 엽니다. 서버 재시작 후에는 최근 반복 작성 기록에서 마지막 회차와 상태를 확인할 수 있습니다.</p>
-          <div class="form-flow">
-            <label class="field"><span>서버 작업</span><select id="worker-choice" disabled></select></label>
-            <div class="cta-row">
-              <button class="btn primary" type="button" id="worker-open" disabled>선택한 작업 열기</button>
-              <button class="btn secondary" type="button" id="worker-refresh">목록 새로고침</button>
-              <button class="btn ghost" type="button" id="worker-delete" disabled>서버 작업 삭제</button>
-            </div>
-            <p class="metadata" id="worker-status" role="status"></p>
-          </div>
-        </details>
-        <details id="run-history" class="panel action-details">
-          <summary>최근 반복 작성 기록</summary>
-          <p class="metadata">이 브라우저의 회차와 상태, 확인된 비용을 로컬에 기록합니다. 새로고침한 뒤에도 결과를 조회할 수 있습니다.</p>
-          <div class="form-flow">
-            <label class="field"><span>실행 선택</span><select id="history-select" disabled></select></label>
-            <div class="cta-row">
-              <button class="btn secondary" type="button" id="history-refresh">목록 새로고침</button>
-              <button class="btn ghost" type="button" id="history-delete" disabled>선택한 기록 삭제</button>
-            </div>
-            <p class="metadata" id="history-status" role="status"></p>
-            <ol id="history-events"></ol>
-          </div>
-        </details>
         <noscript>지원서 편집기를 열려면 브라우저의 JavaScript를 활성화해 주세요.</noscript>
       </main>
     </div>
   </div>
+  <dialog id="command-palette" aria-labelledby="command-title">
+    <div class="dialog-head"><h2 id="command-title">검색 또는 명령어 입력</h2><button type="button" class="icon-btn" id="command-close" aria-label="닫기">×</button></div>
+    <label class="visually-hidden" for="command-query">검색어</label>
+    <input type="search" id="command-query" placeholder="회사명, 문항 또는 동작 검색" autocomplete="off">
+    <ul id="command-results" aria-label="검색 결과"></ul>
+  </dialog>
   <dialog id="review" aria-labelledby="review-title"></dialog>
   <input id="restore-file" type="file" accept=".json,application/json" hidden>
 </body>

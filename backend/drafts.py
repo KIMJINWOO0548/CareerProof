@@ -12,7 +12,9 @@ from .writing_skill import DOCUMENT_KINDS, writing_instructions
 
 PRICING = json.loads(Path(__file__).with_name("pricing.json").read_text(encoding="utf-8"))
 CLOUD_PROVIDERS = tuple(PRICING["providers"])
-MAX_OUTPUT = 1200
+DEFAULT_OUTPUT_TOKENS = 1200
+MAX_OUTPUT_TOKENS = 3000
+TRUNCATED_DRAFT = "출력 토큰 한도에서 초안이 잘렸습니다. 문항 분량을 확인해 주세요."
 MAX_RESPONSE_BYTES = 1024 * 1024
 FACT_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}")
@@ -148,6 +150,17 @@ def input_context(data):
     return context
 
 
+def draft_output_tokens(context):
+    limit = context.get("charLimit")
+    if limit is None:
+        return DEFAULT_OUTPUT_TOKENS
+    fact_ids = [fact["id"] for fact in context["facts"]]
+    ids_bytes = len(json.dumps(fact_ids, separators=(",", ":")).encode("utf-8"))
+    text_tokens = (8 * limit + 4) // 5
+    estimated = text_tokens + 256 + (ids_bytes + 1) // 2
+    return max(DEFAULT_OUTPUT_TOKENS, min(MAX_OUTPUT_TOKENS, estimated))
+
+
 def masked_context(context, terms):
     if not isinstance(terms, list) or len(terms) > 50:
         raise DraftError(422, "추가 마스킹 항목은 최대 50개입니다.")
@@ -223,6 +236,8 @@ def read_cloud_draft(result, allowed_ids, restore):
     outputs = token_count(reported.get("output_tokens"), error_code="cost_unknown")
     usage = {"inputTokens": inputs, "outputTokens": outputs, "costUsd": str(usage_cost(inputs, outputs))}
 
+    if result.get("stop_reason") == "max_tokens":
+        raise DraftError(502, TRUNCATED_DRAFT, "output_limit", usage=usage)
     blocks = result.get("content")
     if not isinstance(blocks, list) or result.get("stop_reason") != "tool_use":
         raise DraftError(502, "완전한 초안을 받지 못했습니다.", usage=usage)
@@ -276,10 +291,14 @@ def request_cloud_json(provider, model, context, policy, budget, key, schema, ma
             raise ValueError()
         choice = choices[0]
         if provider == "openai":
+            if name == "draft" and choice.get("finish_reason") == "length":
+                raise DraftError(502, TRUNCATED_DRAFT, "output_limit", usage=usage)
             if choice.get("finish_reason") != "stop":
                 raise ValueError()
             raw = choice["message"]["content"]
         else:
+            if name == "draft" and choice.get("finishReason") == "MAX_TOKENS":
+                raise DraftError(502, TRUNCATED_DRAFT, "output_limit", usage=usage)
             if choice.get("finishReason") != "STOP":
                 raise ValueError()
             parts = choice["content"]["parts"]
@@ -297,21 +316,11 @@ def request_cloud_json(provider, model, context, policy, budget, key, schema, ma
     return parsed, usage
 
 
-def make_other_cloud_draft(provider, model, context, policy, budget, key, allowed_ids, restore, send):
-    raw, usage = request_cloud_json(provider, model, context, policy, budget, key,
-                                    DRAFT_SCHEMA, MAX_OUTPUT, send)
-    try:
-        parsed = parse_candidate(raw, allowed_ids, restore)
-    except DraftError as error:
-        error.usage = usage
-        raise
-    return {**parsed, "usage": usage}
-
-
 def make_draft(data, key=None, send=request_json):
     if not isinstance(data, dict):
         raise DraftError(422, "JSON 객체를 입력하세요.")
     context = input_context(data)
+    output_tokens = draft_output_tokens(context)
     policy = POLICY + "\n\n" + writing_instructions(context.get("documentKind", "self_intro"))
     if "previousText" in context or "feedback" in context or "charLimit" in context:
         policy += REVISION_POLICY
@@ -333,8 +342,14 @@ def make_draft(data, key=None, send=request_json):
             raise DraftError(422, "요청당 예산은 0달러 초과, 1달러 이하로 입력하세요.") from None
         context, restore = masked_context(context, data.get("redactTerms", []))
         if provider != "anthropic":
-            return make_other_cloud_draft(provider, model, context, policy, budget, key,
-                                          allowed_ids, restore, send)
+            raw, usage = request_cloud_json(provider, model, context, policy, budget, key,
+                                            DRAFT_SCHEMA, output_tokens, send)
+            try:
+                parsed = parse_candidate(raw, allowed_ids, restore)
+            except DraftError as error:
+                error.usage = usage
+                raise
+            return {**parsed, "usage": usage}
         message = {"role": "user", "content": json.dumps(context, ensure_ascii=False)}
         body = {
             "model": model, "system": policy, "messages": [message],
@@ -344,9 +359,9 @@ def make_draft(data, key=None, send=request_json):
         }
         counted = send(provider, "/v1/messages/count_tokens", body, key)
         estimated = token_count(counted.get("input_tokens"))
-        if usage_cost(estimated + 64, MAX_OUTPUT) > budget:
+        if usage_cost(estimated + 64, output_tokens) > budget:
             raise DraftError(422, "최대 출력까지의 예상 비용이 예산을 초과해 초안 생성을 중지했습니다.", "budget_limit")
-        result = send(provider, "/v1/messages", {**body, "max_tokens": MAX_OUTPUT}, key)
+        result = send(provider, "/v1/messages", {**body, "max_tokens": output_tokens}, key)
         return read_cloud_draft(result, allowed_ids, restore)
     if provider == "ollama":
         if not MODEL_NAME.fullmatch(model) or "cloud" in model.lower() or key:
@@ -358,10 +373,12 @@ def make_draft(data, key=None, send=request_json):
             "model": model, "stream": False, "format": DRAFT_SCHEMA,
             "messages": [{"role": "system", "content": policy},
                          {"role": "user", "content": json.dumps(context, ensure_ascii=False)}],
-            "options": {"num_predict": MAX_OUTPUT},
+            "options": {"num_predict": output_tokens},
         })
+        if result.get("done_reason") == "length":
+            raise DraftError(502, TRUNCATED_DRAFT, "output_limit")
         message = result.get("message")
-        if not isinstance(message, dict) or result.get("done") is not True or result.get("done_reason") == "length":
+        if not isinstance(message, dict) or result.get("done") is not True:
             raise DraftError(502, "로컬 모델이 초안 작성을 완료하지 못했습니다.")
         parsed = parse_candidate(message.get("content"), allowed_ids, {})
         return {**parsed, "usage": None}

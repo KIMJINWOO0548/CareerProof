@@ -10,14 +10,19 @@ async function exchange(action, body) {
   return data;
 }
 
-export function terminalCommand(client, port) {
+export function terminalCommand(client, port, desktopAgent) {
   if (!["codex", "claude"].includes(client)) throw new Error("사용할 CLI를 선택하세요.");
   if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) throw new Error("로컬 서버 포트를 확인하세요.");
-  return `python scripts/careerproof_cli.py ${client}` + (port === "8765" ? "" : " --port " + port);
+  const powershellLiteral = value => "'" + value.replaceAll("'", "''") + "'";
+  const command = desktopAgent
+    ? `& ${powershellLiteral(desktopAgent.python)} ${powershellLiteral(desktopAgent.script)}`
+    : "python scripts/careerproof_cli.py";
+  return `${command} ${client}` + (port === "8765" ? "" : " --port " + port);
 }
 
 export function openAgentDraft({openDialog, ensureSession, esc, input, onProposal}) {
   const port = window.location.port || "80";
+  const desktopAgent = window.careerProofDesktopAgent;
   const previewText = task => [task.question, `최대 ${task.charLimit}자`, ...task.facts.map(fact => `${fact.text}\n근거 ID · ${fact.id}`)].join("\n\n");
   openDialog("내 Codex·Claude로 초안 작성", `<div class="form-flow" data-agent-view>
     <p>선택한 문항과 사실 ${input.facts.length}건으로 초안을 만듭니다. 모델 사용량은 실행하는 AI 계정에 적용됩니다.</p>
@@ -27,7 +32,7 @@ export function openAgentDraft({openDialog, ensureSession, esc, input, onProposa
     <section data-pair hidden class="form-flow">
       <details><summary>AI가 읽을 내용 확인</summary><p class="plain-output" data-preview></p></details>
       <label class="field"><span>터미널에서 실행할 CLI</span><select data-client><option value="codex">Codex CLI</option><option value="claude">Claude Code CLI</option></select></label>
-      <p class="metadata">CareerProof 폴더에서 아래 명령을 실행하고, 코드를 묻는 곳에 붙여넣으세요.</p>
+      <p class="metadata">${desktopAgent ? "PowerShell에서" : "CareerProof 폴더에서"} 아래 명령을 실행하고, 코드를 묻는 곳에 붙여넣으세요.</p>
       <pre class="agent-command" data-command></pre>
       <label class="field"><span>이 문항의 연결 코드</span><input data-code readonly autocomplete="off" spellcheck="false"></label>
       <div class="cta-row"><button type="button" class="btn secondary" data-copy>코드 복사</button>
@@ -66,7 +71,7 @@ export function openAgentDraft({openDialog, ensureSession, esc, input, onProposa
     }
     modal.addEventListener("close", finish, {once: true});
     window.addEventListener("pagehide", finish, {once: true});
-    el("client").onchange = () => { el("command").textContent = terminalCommand(el("client").value, port); };
+    el("client").onchange = () => { el("command").textContent = terminalCommand(el("client").value, port, desktopAgent); };
     el("prepare").onclick = async () => {
       el("prepare").disabled = true;
       try {

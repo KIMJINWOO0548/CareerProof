@@ -1,27 +1,46 @@
-import { countText, scoreText } from "./analysis.js";
+import { countText } from "./analysis.js";
 import { mountCalibration } from "./calibration.js";
+import { applyCountingPreset, countingPresets } from "./counting-presets.js";
+import { matchRequirements } from "./research.js";
 import { mountResearch } from "./research-ui.js";
+import { mountFacts } from "./facts-ui.js";
+import { highlightAnswer, mountWriterReview } from "./writer-review.js";
+import { mountWriterProposal } from "./writer-proposal.js";
+import { mountWriterContext } from "./writer-context.js";
+import { mountProjectTree } from "./project-tree.js";
 import { exampleWorkspace } from "./demo.js";
 import { mountCommittee } from "./committee-ui.js";
 import { createLoop } from "./loop.js";
 import { createRunJournal, ensureSession, flushRunJournals } from "./journal.js";
 import { mountStyleTools } from "./style-tools.js";
 import { openAgentDraft } from "./agent-ui.js";
+import { download } from "./export-file.js";
 import { RemoteRun, listRemoteRuns, openRemoteRun, startRemoteRun, deleteRemoteRun } from "./remote-runs.js";
 import {
-  createWorkspace, addFact, confirmFact, importResume, addQuestion,
+  createWorkspace, importResume, addQuestion, setResearch,
   saveRevision, approveRevision, backupWorkspace, restoreWorkspace,
 } from "./workspace.js";
 
 const stage = document.querySelector("#stage");
 const dialog = document.querySelector("#review");
 const status = document.querySelector("#status");
+const notice = document.querySelector("#shell-notice");
 const restoreFile = document.querySelector("#restore-file");
-const drafts = new Map();
-const loops = new Map();
+const topbarActions = document.querySelector("#topbar-actions");
+const questionSelect = document.querySelector("#question-select");
+const projectSwitcher = document.querySelector("#project-switcher");
+const tree = document.querySelector("#project-tree");
+const commandPalette = document.querySelector("#command-palette");
+const projects = [];
+let drafts = new Map();
+let loops = new Map();
 const recentWriter = new WeakMap();
 const titles = { writer: "문항 작성", facts: "사실 원장", research: "공고·포트폴리오", committee: "심사 위원회", export: "확정본 내보내기" };
 let committeeView;
+let writerReview;
+let writerProposal;
+let linkingRequirement = null;
+let researchSelection = null;
 const kinds = { self_intro: "자기소개서", career_desc: "경력기술서", portfolio: "포트폴리오 설명", resume_form: "이력서 양식" };
 const narrativeKind = kind => kind === "self_intro" || kind === "career_desc";
 const cloudModels = {anthropic: "claude-haiku-4-5-20251001", openai: "gpt-4.1-mini-2025-04-14", gemini: "gemini-2.5-flash-lite"};
@@ -33,20 +52,178 @@ let request = null;
 let modelName = "";
 let needsBackup = false;
 let openingWorker = false;
+const desktopMode = window.careerProofDesktop === true;
+const desktopEndpoint = "/api/desktop/workspaces";
+const desktopFormat = "careerproof-desktop-session";
+const desktopProjectLimit = 16;
+let desktopStarting = desktopMode;
+let desktopReady = false;
+let desktopPaused = false;
+let desktopEraseRunning = false;
+let desktopVersion = 0;
+let savedDesktopVersion = 0;
+let desktopTimer;
+let desktopWrite;
+let desktopError = "";
+let lastDesktopTitle = null;
+
+function publishDesktopTitle(workspaceReady = false) {
+  const host = desktopMode && window.chrome?.webview;
+  if (!host || workspaceReady !== (lastDesktopTitle === null)) return;
+  const company = (workspace?.company ?? "").trim().replace(/\s+/g, " ");
+  const title = Array.from(company).slice(0, 80).join("");
+  if (title === lastDesktopTitle) return;
+  lastDesktopTitle = title;
+  const type = workspaceReady ? "careerproof-workspace-ready" : "careerproof-window-title";
+  host.postMessage(workspaceReady && !title ? { type } : { type, title });
+}
 
 function warnBeforeUnload(event) {
   event.preventDefault();
   event.returnValue = "";
 }
 
-function trackChanges(workspaceChanged = needsBackup) {
-  needsBackup = workspaceChanged;
-  if (needsBackup || workspace?.questions.some(modified) || request ||
+function refreshUnloadGuard() {
+  const unsaved = desktopMode ? desktopVersion !== savedDesktopVersion : projects.some(item => item.unsaved);
+  if (unsaved || request ||
       [...loops.values()].some(run => !run.remote && ["running","pausing"].includes(run.controller.state.phase))) {
     window.addEventListener("beforeunload", warnBeforeUnload);
   } else {
     window.removeEventListener("beforeunload", warnBeforeUnload);
   }
+}
+
+function trackChanges(workspaceChanged = needsBackup, sessionChanged = true) {
+  needsBackup = workspaceChanged;
+  const project = projects.find(item => item.workspace === workspace);
+  if (project) project.unsaved = needsBackup || workspace.questions.some(modified);
+  updateProgress();
+  if (sessionChanged) scheduleDesktopSave();
+  refreshUnloadGuard();
+}
+
+function scheduleDesktopSave() {
+  if (!desktopMode || desktopStarting || !workspace) return;
+  desktopVersion += 1;
+  if (!desktopReady || desktopPaused) return;
+  window.clearTimeout(desktopTimer);
+  desktopTimer = window.setTimeout(() => void flushDesktopSession(), 400);
+}
+
+function captureDesktopSession() {
+  return {
+    format: desktopFormat,
+    version: 1,
+    projects: projects.map(project => {
+      const selected = project.workspace === workspace;
+      const verifiedIds = new Set(project.workspace.facts.filter(fact => fact.verified).map(fact => fact.id));
+      const savedDrafts = [];
+      for (const question of project.workspace.questions) {
+        const draft = project.drafts.get(question.id);
+        if (!draft || draft.baseRevisionId !== question.headRevisionId) continue;
+        const revision = revisionOf(question);
+        const recordedIds = revision?.factIds ?? [];
+        const factIds = draft.factIds.filter(id => verifiedIds.has(id));
+        if (draft.text !== (revision?.text ?? "") || factIds.length !== recordedIds.length ||
+            factIds.some(id => !recordedIds.includes(id))) {
+          savedDrafts.push({ questionId: question.id, text: draft.text, factIds, baseRevisionId: draft.baseRevisionId });
+        }
+      }
+      return {
+        workspace: JSON.parse(backupWorkspace(project.workspace)), drafts: savedDrafts,
+        activeId: selected ? activeId : project.activeId, page: selected ? currentPage : project.page,
+      };
+    }),
+    selected: projects.length ? projects.findIndex(project => project.workspace === workspace) : null,
+  };
+}
+
+function restoreDesktopSession(session) {
+  const invalidSession = () => { throw new Error("Invalid desktop session"); };
+  if (!session || session.format !== desktopFormat || session.version !== 1 ||
+      !Array.isArray(session.projects) || session.projects.length > desktopProjectLimit) invalidSession();
+  if (!session.projects.length) {
+    if (session.selected !== null) invalidSession();
+    return;
+  }
+  if (!Number.isInteger(session.selected) || session.selected < 0 || session.selected >= session.projects.length) {
+    invalidSession();
+  }
+  const restored = session.projects.map(record => {
+    if (!record?.workspace || !Array.isArray(record.drafts) || !Object.hasOwn(titles, record.page)) invalidSession();
+    const restoredWorkspace = restoreWorkspace(record.workspace);
+    const questions = new Map(restoredWorkspace.questions.map(question => [question.id, question]));
+    if ((record.activeId === null ? questions.size > 0 : !questions.has(record.activeId)) ||
+        record.drafts.length > questions.size) invalidSession();
+    const verifiedIds = new Set(restoredWorkspace.facts.filter(fact => fact.verified).map(fact => fact.id));
+    const restoredDrafts = new Map();
+    for (const draft of record.drafts) {
+      const question = questions.get(draft?.questionId);
+      if (!question || restoredDrafts.has(question.id) || draft.baseRevisionId !== question.headRevisionId ||
+          typeof draft.text !== "string" || draft.text.length > 50000 || !Array.isArray(draft.factIds) ||
+          new Set(draft.factIds).size !== draft.factIds.length || draft.factIds.some(id => !verifiedIds.has(id))) invalidSession();
+      restoredDrafts.set(question.id, { text: draft.text, factIds: draft.factIds,
+        baseRevisionId: draft.baseRevisionId, proposal: null });
+    }
+    return { workspace: restoredWorkspace, drafts: restoredDrafts, loops: new Map(), needsBackup: false,
+      activeId: record.activeId, page: record.page, researchSelection: null };
+  });
+  projects.push(...restored);
+  activateProject(restored[session.selected]);
+}
+
+async function loadDesktopSession() {
+  try {
+    const response = await fetch(desktopEndpoint, { cache: "no-store" });
+    if (!response.ok) throw new Error("Desktop session read failed");
+    const session = await response.json();
+    if (session !== null) restoreDesktopSession(session);
+    desktopReady = true;
+  } catch {
+    desktopError = "로컬 프로젝트를 불러오지 못해 자동 저장을 중지했습니다. 편집본은 저장 버튼을 누른 뒤 작업 JSON으로 내보낼 수 있습니다.";
+    tell(desktopError, "error");
+  } finally {
+    desktopStarting = false;
+  }
+}
+
+async function writeDesktopSession() {
+  try {
+    while (!desktopPaused && desktopVersion !== savedDesktopVersion) {
+      const version = desktopVersion;
+      const response = await fetch(desktopEndpoint, { method: "POST", cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-CareerProof-Request": "1" },
+        body: JSON.stringify(captureDesktopSession()) });
+      if (response.status === 413) {
+        throw new Error("로컬 프로젝트의 전체 저장 한도는 32MiB입니다. 편집본을 작업 JSON으로 내보내세요.");
+      }
+      if (!response.ok || (await response.json()).saved !== true) {
+        throw new Error("로컬 저장에 실패했습니다. 다시 저장하거나 작업 파일을 내보내세요.");
+      }
+      savedDesktopVersion = version;
+    }
+    if (desktopError && status.textContent === desktopError) tell();
+    desktopError = "";
+  } catch (error) {
+    desktopError = error instanceof Error && error.message.startsWith("로컬") ? error.message :
+      "로컬 저장에 실패했습니다. 다시 저장하거나 작업 파일을 내보내세요.";
+    tell(desktopError, "error");
+  } finally {
+    refreshUnloadGuard();
+    updateVersionState();
+  }
+  return desktopVersion === savedDesktopVersion;
+}
+
+async function flushDesktopSession() {
+  if (!desktopMode || desktopVersion === savedDesktopVersion) return true;
+  if (!desktopReady || desktopPaused) {
+    if (desktopError) tell(desktopError, "error");
+    return false;
+  }
+  window.clearTimeout(desktopTimer);
+  desktopWrite ??= writeDesktopSession().finally(() => { desktopWrite = null; });
+  return desktopWrite;
 }
 
 function esc(value) {
@@ -58,12 +235,14 @@ function esc(value) {
 function tell(message = "", level = "info") {
   status.dataset.level = level;
   status.textContent = message;
+  notice.hidden = !message;
 }
 
 function report(error) {
   tell(error instanceof Error ? error.message : "요청을 처리하지 못했습니다.", "error");
-  status.scrollIntoView({ block: "nearest" });
 }
+
+document.querySelector("#status-dismiss").onclick = () => tell();
 
 function button(label, action, variant = "secondary", disabled = false) {
   return `<button type="button" class="btn ${variant}" data-action="${action}" ${disabled ? "disabled" : ""}>${esc(label)}</button>`;
@@ -112,15 +291,22 @@ function openDialog(title, html, bind) {
     ${html}`;
   dialog.querySelector("[data-close]").onclick = () => dialog.close();
   bind?.(dialog);
-  mountCalibration(dialog.querySelector("#question-form"));
+  mountQuestionSettings(dialog.querySelector("#question-form"));
   dialog.showModal();
 }
 
 function goto(page, moveFocus = true) {
   currentPage = page;
+  if (page !== "facts") linkingRequirement = null;
   tell();
   render();
-  if (moveFocus) document.querySelector("#page-title").focus();
+  scheduleDesktopSave();
+  refreshUnloadGuard();
+  stage.scrollTop = 0;
+  if (moveFocus) {
+    const title = document.querySelector("#page-title");
+    (title.offsetParent ? title : questionSelect).focus();
+  }
 }
 
 function stopModelWork() {
@@ -141,23 +327,101 @@ window.addEventListener("pageshow", event => {
 });
 
 function setWorkspace(next, needsFirstBackup = false) {
-  stopModelWork();
-  loops.clear();
-  drafts.clear();
-  workspace = next;
-  trackChanges(needsFirstBackup);
-  activeId = next.questions[0]?.id ?? null;
-  goto(activeId ? "writer" : "facts");
+  activateProject({ workspace: next, drafts: new Map(), loops: new Map(),
+    needsBackup: needsFirstBackup, activeId: next.questions[0]?.id ?? null,
+    page: next.questions.length ? "writer" : "facts", researchSelection: null });
+}
+
+function activateProject(next, documentId) {
+  if (next.workspace === workspace) {
+    if (documentId) {
+      activeId = documentId;
+      goto("writer");
+    }
+    return;
+  }
+  if (desktopMode && projects.length >= desktopProjectLimit && !projects.includes(next)) {
+    throw new Error("데스크톱에서는 지원 프로젝트를 최대 16개까지 열 수 있습니다.");
+  }
+  const localWork = [...loops.values()].some(run =>
+    run.controller.busy || (!run.remote && ["idle", "running", "pausing"].includes(run.controller.state.phase)));
+  if (request || openingWorker || localWork || committeeView?.isBusy()) {
+    throw new Error("진행 중인 작성이나 심사를 마친 다음 지원 프로젝트를 전환하세요.");
+  }
+  const previous = projects.find(item => item.workspace === workspace);
+  if (previous) {
+    Object.assign(previous, { needsBackup, activeId, page: currentPage, researchSelection });
+    for (const run of loops.values()) if (run.remote) run.controller.dispose();
+  }
+  if (!projects.includes(next)) projects.push(next);
+  linkingRequirement = null;
+  ({ workspace, drafts, loops, needsBackup, activeId, researchSelection } = next);
+  if (documentId) activeId = documentId;
+  for (const run of loops.values()) {
+    if (run.remote) { run.controller.disposed = false; run.controller.watch(); }
+  }
+  trackChanges(needsBackup, false);
+  goto(documentId ? "writer" : next.page);
+}
+
+function updateProgress() {
+  const progress = document.querySelector("#workspace-progress");
+  const questions = workspace?.questions ?? [];
+  const approved = questions.filter(question => question.approvedRevisionId).length;
+  progress.hidden = !workspace;
+  progress.querySelector("#approval-count").textContent = `${approved} / ${questions.length}`;
+  progress.querySelector("#approval-progress").value = questions.length ? approved / questions.length : 0;
+}
+
+function renderChrome() {
+  const title = document.querySelector("#page-title");
+  const writing = workspace && currentPage === "writer";
+  const question = writing && activeQuestion();
+  title.textContent = question ? questionHeading(question) : workspace ? titles[currentPage] : "새 지원 프로젝트";
+  const breadcrumb = document.querySelector("#breadcrumb-project");
+  breadcrumb.hidden = !workspace;
+  breadcrumb.textContent = workspace ? "지원서  ›  " + workspace.company + "  ›" : "";
+  document.querySelector("#project-company").textContent = workspace?.company ?? "지원 프로젝트";
+  const role = document.querySelector("#project-role");
+  role.textContent = workspace?.role ?? "";
+  role.hidden = !workspace;
+  document.querySelector("#project-list").innerHTML = projects.map((item, index) =>
+    `<button type="button" class="workspace-option" data-project="${index}" ${item.workspace === workspace ? 'aria-current="true"' : ""}>
+      <strong>${esc(item.workspace.company)}</strong><span>${esc(item.workspace.role)}</span>
+    </button>`).join("");
+
+  questionSelect.hidden = !question;
+  questionSelect.innerHTML = question ? workspace.questions.map((item, index) =>
+    `<option value="${esc(item.id)}"${item === question ? " selected" : ""}>${index + 1}. ${esc(item.title)}</option>`).join("") : "";
+  topbarActions.innerHTML = workspace ? [
+    writing && button("문항 추가", "add-question", "ghost"),
+    question && button("편집본 저장", "save", "secondary", true),
+    question && button("확정 검토", "approve", "primary", true),
+    currentPage !== "export" && button("내보내기", "to-export", "ghost"),
+  ].filter(Boolean).join("") : "";
+  mountProjectTree(tree, { projects, workspace, activeId, page: currentPage,
+    onOpen: openProjectDocument, onCreate: () => handleAction("new-project").catch(showError) });
+  updateProgress();
+}
+
+function openProjectDocument(index, questionId) {
+  try { activateProject(projects[index], questionId); }
+  catch (error) { showError(error); }
+}
+
+function questionHeading(question) {
+  const index = workspace.questions.indexOf(question) + 1;
+  const title = question.title.length > 28 ? kinds[question.kind] : question.title;
+  return `${index}. ${title || question.title}`;
 }
 
 function render() {
   committeeView?.dispose();
   committeeView = null;
-  document.querySelector("#page-title").textContent = workspace ? titles[currentPage] : "새 지원 프로젝트";
-  document.querySelector("#context").textContent = workspace ? `${workspace.company} / ${workspace.role}` : "내 작업 공간";
-  document.querySelector("#subtitle").textContent = workspace
-    ? ({ writer: "문항별 분량과 근거를 확인하고 제출할 버전을 확정하세요.", facts: "원문에서 맡은 역할과 성과를 확인해 작성 근거로 등록하세요.", research: "지원 요건과 내 경험을 대조하고 부족한 근거를 찾으세요.", committee: "다섯 관점의 평가와 감점 근거를 원문에서 확인하세요.", export: "제출할 답변과 다시 편집할 작업 파일을 받을 수 있습니다." })[currentPage]
-    : "지원할 회사와 직무를 입력해 작업을 시작하세요.";
+  writerReview = null;
+  writerProposal = null;
+  stage.dataset.page = workspace ? currentPage : "welcome";
+  renderChrome();
   document.querySelectorAll("[data-nav]").forEach(link => {
     link.disabled = !workspace;
     if (workspace && link.dataset.nav === currentPage) link.setAttribute("aria-current", "page");
@@ -166,59 +430,113 @@ function render() {
   if (!workspace) stage.innerHTML = welcome();
   else if (currentPage === "writer") {
     stage.innerHTML = writerPage();
-    mountCalibration(stage.querySelector("#question-form"));
+    mountQuestionSettings(stage.querySelector("#question-form"));
     if (activeQuestion()) {
-      mountStyleTools(stage.querySelector(".primary-column"), workspace, activeQuestion(), () => trackChanges(true));
-      stage.querySelector("#answer").value = draftOf(activeQuestion()).text;
+      const question = activeQuestion();
+      const draft = draftOf(question);
+      mountStyleTools(stage.querySelector(".writer-tools"), workspace, question, () => {
+        trackChanges(true);
+        writerReview?.update();
+      });
+      stage.querySelector("#answer").value = draft.text;
+      writerReview = mountWriterReview(stage, workspace, question, draft, () => writerProposal?.showEditor());
+      writerProposal = mountWriterProposal(stage, { draft, question,
+        onAccept: () => handleAction("apply-offer").catch(showError),
+        onReject: () => handleAction("dismiss-offer").catch(showError),
+      });
+      mountWriterContext(stage, { workspace, question, onNavigate: goto,
+        onQuote: quote => editFromCommittee({ ...quote, questionId: question.id }) });
+      mountWriterTabs();
       updateEditor();
     }
-  } else if (currentPage === "facts") stage.innerHTML = factsPage();
-  else if (currentPage === "research") mountResearch(stage, { workspace, onChanged: () => trackChanges(true), onQuestion: q => { activeId = q.id; } });
-  else if (currentPage === "committee") committeeView = mountCommittee(stage, { workspace, writerModel: recentWriter.get(workspace) ?? "", onChanged: () => trackChanges(true) });
+  } else if (currentPage === "facts") {
+    mountFacts(stage, { workspace,
+      onChanged: message => { trackChanges(true); if (message) tell(message); },
+      linkLabel: linkingRequirement ? "요건에 이 사실 연결" : undefined,
+      onLinkFact: linkingRequirement ? fact => {
+        try { changeRequirementLink(linkingRequirement, fact.id, true); }
+        catch (error) { showError(error); }
+      } : undefined,
+    });
+  } else if (currentPage === "research") {
+    mountResearch(stage, { workspace, onChanged: () => trackChanges(true),
+      onQuestion: q => {
+        activeId = q.id;
+        updateProgress();
+        scheduleDesktopSave();
+        refreshUnloadGuard();
+      },
+      selectedRequirementId: researchSelection,
+      onLinkRequirement: row => { linkingRequirement = row; goto("facts"); tell(row.text + " · 연결할 확인된 사실을 선택하세요."); },
+      onUnlinkRequirement: (row, factId) => changeRequirementLink(row, factId, false),
+    });
+  } else if (currentPage === "committee") {
+    const reviewedProject = workspace;
+    committeeView = mountCommittee(stage, { workspace, writerModel: recentWriter.get(workspace) ?? "",
+      onChanged: () => { if (workspace === reviewedProject) trackChanges(true); }, onEdit: editFromCommittee });
+  }
   else stage.innerHTML = exportPage();
+  publishDesktopTitle();
 }
 
 function welcome() {
   return `<div class="grid-main">
     <section class="panel"><div class="section-line"><h2>지원 정보</h2></div>
-      <form id="create-form" class="form-flow">
-        ${field("회사명", "company", 'required maxlength="120" placeholder="지원할 회사 이름" autocomplete="off"')}
-        ${field("지원 직무", "role", 'required maxlength="120" placeholder="예: 장비 제어 소프트웨어 개발" autocomplete="off"')}
-        <div class="cta-row"><button class="btn primary" type="submit">프로젝트 만들기</button>${button("가상 지원서로 체험", "demo")}</div>
-      </form>
+      ${createProjectForm(true)}
     </section>
     <aside class="rail">
       <section class="project-summary"><h2>이어서 작성</h2>
         <p class="muted">이전에 내려받은 CareerProof 작업 JSON에서 문항과 작성 이력을 복원합니다.</p>
         <div class="actions">${button("작업 JSON 복원", "restore")}</div>
       </section>
-      <p class="metadata">작업은 이 탭의 메모리에 보관됩니다. 창을 닫거나 새로고침하기 전에 작업 JSON을 내보내세요.</p>
+      <p class="metadata">${desktopMode ? "프로젝트와 작성 중인 답변을 이 기기에 자동 저장합니다." :
+        "작업은 이 탭의 메모리에 보관됩니다. 창을 닫거나 새로고침하기 전에 작업 JSON을 내보내세요."}</p>
     </aside></div>`;
 }
 
-function factsPage() {
-  const verifiedCount = workspace.facts.filter(fact => fact.verified).length;
-  const list = workspace.facts.map(fact => `<li class="fact-item">
-    <div class="row-between"><span class="badge ${fact.verified ? "success" : "warning"}">${fact.verified ? "확인됨" : "검토 필요"}</span>
-      ${fact.verified ? "" : `<button type="button" class="btn secondary" data-confirm="${esc(fact.id)}">사실 확인</button>`}</div>
-    <p class="fact-body">${esc(fact.text)}</p><small class="muted">출처 · ${esc(fact.source)}</small>
-  </li>`).join("");
-  return `<div class="grid-main"><div class="primary-column">
-    <section class="panel"><div class="section-line"><h2>경험과 성과</h2><span class="badge">${verifiedCount} / ${workspace.facts.length}건 확인</span></div>
-      ${list ? `<ul class="list-reset">${list}</ul>` : '<p class="empty-message">아직 등록된 사실이 없습니다. 직접 입력하거나 JSON Resume에서 가져오세요.</p>'}
-    </section>
-    <section class="panel"><h2>사실 직접 입력</h2>
-      <form id="fact-form" class="form-flow">
-        <label class="field"><span>경험 또는 성과</span><textarea name="text" rows="3" required maxlength="3000" placeholder="맡은 일, 측정 조건, 결과를 적으세요."></textarea></label>
-        ${field("출처", "source", 'required maxlength="300" placeholder="예: 프로젝트 회고 문서 2쪽"')}
-        <div><button class="btn primary">검토 목록에 추가</button></div>
-      </form>
-    </section></div>
-    <aside class="rail"><section class="panel"><h2>JSON Resume 가져오기</h2>
-      <p class="description">경력·프로젝트·기술·학력에서 읽은 항목을 검토한 뒤 원장에 추가합니다.</p>
-      <label class="field"><span>프로필 파일 선택</span><input type="file" id="resume-file" accept=".json,application/json"></label>
-    </section><section class="panel"><h2>문항에 연결</h2><p class="description">확인한 사실을 문항별로 선택해 본문의 주장과 연결하세요.</p>
-      ${button("문항 작성으로", "to-writer")}</section></aside></div>`;
+function createProjectForm(includeDemo = false) {
+  return `<form id="create-form" class="form-flow">
+    ${field("회사명", "company", 'required maxlength="120" placeholder="지원할 회사 이름" autocomplete="off"')}
+    ${field("지원 직무", "role", 'required maxlength="120" placeholder="예: 장비 제어 소프트웨어 개발" autocomplete="off"')}
+    <div class="cta-row"><button class="btn primary" type="submit">프로젝트 만들기</button>
+      ${includeDemo ? button("가상 지원서로 체험", "demo") : ""}</div>
+  </form>`;
+}
+
+function changeRequirementLink(row, factId, enabled) {
+  const research = workspace.research;
+  const links = (research.requirementLinks ?? []).filter(link =>
+    !(link.text === row.text && link.priority === row.priority && link.factId === factId));
+  if (enabled) {
+    if (!workspace.facts.some(fact => fact.id === factId && fact.verified)) throw new Error("원문을 대조한 뒤 사실을 확인해 주세요.");
+    links.push({ text: row.text, priority: row.priority, factId });
+  }
+  setResearch(workspace, { ...research, requirementLinks: links });
+  trackChanges(true);
+  researchSelection = row.id;
+  goto("research");
+  tell(enabled ? "선택한 사실을 요건에 연결했습니다." : "수동 연결을 해제했습니다.");
+}
+
+function editFromCommittee({questionId, revisionId, start, end, quote}) {
+  const question = workspace.questions.find(item => item.id === questionId);
+  const source = question && revisionOf(question, revisionId);
+  if (!source || !quote) return;
+  const points = [...source.text];
+  if (points.slice(start, end).join("") !== quote) return;
+  const text = draftOf(question).text;
+  const originalOffset = points.slice(0, start).join("").length;
+  const position = source.text === text ? originalOffset : text.indexOf(quote);
+  activeId = questionId;
+  goto("writer", false);
+  writerProposal?.showEditor();
+  const editor = stage.querySelector("#answer");
+  if (position < 0 || (source.text !== text && text.indexOf(quote, position + 1) >= 0)) {
+    editor.focus();
+    tell("검토한 인용문의 위치가 현재 편집본에서 달라졌습니다. 본문에서 직접 확인하세요.");
+    return;
+  }
+  highlightAnswer(editor, position, position + quote.length);
 }
 
 function questionForm() {
@@ -227,17 +545,79 @@ function questionForm() {
     <div class="field-grid"><label class="field"><span>문서 종류</span><select name="kind">
       ${Object.entries(kinds).map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}
     </select></label>${field("최대 글자 수", "limit", 'required type="number" min="1" max="100000" value="1000"')}</div>
-    <details class="action-details"><summary>바이트·줄·문자 계산 규칙</summary><div class="form-flow">
+    <details class="action-details"><summary>글자 수 프리셋 · 바이트와 줄 설정</summary><div class="form-flow">
+      <label class="field"><span>글자 수 계산 프리셋</span><select name="countingPreset" aria-describedby="preset-info">
+        <option value="">직접 설정</option>${countingPresets.filter(preset => preset.kind !== "guide").map(preset =>
+          `<option value="${esc(preset.id)}">${esc(preset.label)}</option>`).join("")}
+      </select></label>
+      <p class="metadata" id="preset-info" aria-live="polite">문항 최대 분량은 실제 공고에서 확인하세요.</p>
+      <details class="action-details"><summary>지원 폼 확인</summary><ul>${countingPresets.filter(preset => preset.kind === "guide").map(preset =>
+        `<li><a href="${esc(preset.sourceUrl)}" target="_blank" rel="noreferrer">${esc(preset.label)}</a><p class="metadata">${esc(preset.scope)}</p></li>`).join("")}</ul></details>
       <div class="field-grid">${field("최대 바이트 (선택)", "maxBytes", 'type="number" min="1" max="1000000"')}${field("최대 줄 수 (선택)", "maxLines", 'type="number" min="1" max="100000"')}</div>
       <div class="field-grid">
         <label class="field"><span>바이트 인코딩</span><select name="encoding"><option value="utf-8">UTF-8</option><option value="cp949">CP949</option></select></label>
         <label class="field"><span>문자 단위</span><select name="unit"><option value="grapheme">표시 문자</option><option value="utf16">UTF-16</option></select></label>
         <label class="field"><span>줄바꿈</span><select name="newline"><option value="count_1">1자</option><option value="count_2">2자</option><option value="strip">문자 수에서 제외</option></select></label>
         <label class="field"><span>이모지</span><select name="emoji"><option value="count_1">1자</option><option value="count_2">2자</option><option value="native">선택한 문자 단위로 계산</option><option value="forbid">금지</option></select></label>
+        <label class="field"><span>한글 정규화</span><select name="normalization"><option value="none">원문 그대로</option><option value="NFC">결합형을 완성형으로 계산</option></select></label>
       </div>
       <label class="check-row"><input type="checkbox" name="spaces" checked>공백 포함</label>
     </div></details><div class="cta-row"><button class="btn primary" type="submit">문항 추가</button></div>
   </form>`;
+}
+
+function mountQuestionSettings(form) {
+  if (!form) return;
+  const {countingPreset, spaces, unit, newline, emoji, encoding, normalization} = form.elements;
+  const details = form.querySelector("#preset-info");
+  function clearPreset() {
+    countingPreset.value = "";
+    details.textContent = "문항 최대 분량은 실제 공고에서 확인하세요.";
+  }
+  const refreshCalibration = mountCalibration(form, {onApply: clearPreset});
+  for (const field of [spaces, unit, newline, emoji, normalization]) {
+    field.addEventListener("change", clearPreset);
+  }
+  normalization.addEventListener("change", refreshCalibration);
+  countingPreset.addEventListener("change", () => {
+    const preset = countingPresets.find(item => item.id === countingPreset.value);
+    if (!preset) {
+      clearPreset();
+      return;
+    }
+    const rule = applyCountingPreset({includeSpaces: spaces.checked, charUnit: unit.value, newline: newline.value,
+      emojiPolicy: emoji.value, byteEncoding: encoding.value, normalize: normalization.value}, preset.id);
+    spaces.checked = rule.includeSpaces;
+    unit.value = rule.charUnit;
+    newline.value = rule.newline;
+    emoji.value = rule.emojiPolicy;
+    encoding.value = rule.byteEncoding;
+    normalization.value = rule.normalize;
+    refreshCalibration();
+    details.textContent = preset.scope + (preset.verifiedOn ? ` · 확인 ${preset.verifiedOn}` : "");
+    if (preset.sourceUrl) {
+      const link = document.createElement("a");
+      link.href = preset.sourceUrl;
+      link.target = "_blank";
+      link.rel = "noreferrer";
+      link.textContent = "출처";
+      details.append(" · ", link);
+    }
+  });
+}
+
+function evidenceRecommendations() {
+  if (!workspace.research?.jdText.trim()) return "";
+  const rows = matchRequirements(workspace).filter(row => row.recommended?.length);
+  if (!rows.length) return "";
+  return `<details class="action-details"><summary>공고 요건에서 근거 찾기</summary>
+    <ul class="list-reset form-flow">${rows.map(row => `<li>
+      <details class="action-details"><summary>${esc(row.text)}</summary>
+      <ul class="list-reset form-flow">${row.recommended.map(match => `<li>
+        <blockquote>${esc(match.span.quote)}</blockquote><p class="metadata">${esc(match.source)}</p>
+        <button class="btn ghost" type="button" data-recommended-fact="${esc(match.factId)}"
+          aria-label="${esc(`${match.source} 근거를 문항에 연결`)}" aria-pressed="false">근거 연결</button>
+      </li>`).join("")}</ul></details></li>`).join("")}</ul></details>`;
 }
 
 function writerPage() {
@@ -247,30 +627,75 @@ function writerPage() {
       <p class="project-count"><strong>${workspace.facts.filter(f => f.verified).length}</strong>건의 확인된 사실</p>
       ${button("사실 원장 열기", "to-facts")}</aside></div>`;
   const draft = draftOf(q);
-  const tabs = workspace.questions.map((question, index) => `
-    <button type="button" class="tab ${q.id === question.id ? "active" : ""}" aria-pressed="${q.id === question.id}"
-      data-question="${esc(question.id)}" title="${esc(question.title)}">${index + 1}. ${esc(question.title)}</button>`).join("");
   const choices = workspace.facts.filter(fact => fact.verified).map(fact => `<li><label class="fact-choice">
     <input type="checkbox" data-fact="${esc(fact.id)}" ${draft.factIds.includes(fact.id) ? "checked" : ""}>
     <span><strong>${esc(fact.text)}</strong><small>${esc(fact.source)}</small></span>
     </label></li>`).join("");
-  return `<div class="question-nav"><div class="tabs" role="group" aria-label="문항 선택">${tabs}</div>${button("+ 문항 추가", "add-question")}</div>
-    <div class="grid-main"><div class="primary-column">
-      <section class="panel"><p class="eyebrow">${esc(kinds[q.kind] ?? q.kind)}</p><div class="section-line"><h2>${esc(q.title)}</h2></div>
-        <label class="field"><span>내 답변</span><textarea id="answer" aria-describedby="counter" maxlength="50000" rows="9" placeholder="확인한 사실을 바탕으로 답변을 작성하세요."></textarea></label>
-        <div id="counter" class="counter-box"></div>
-        <div class="editor-footer"><span class="metadata" id="version-state"></span><div class="cta-row">
-          ${button("편집본 저장", "save", "primary")}${button("확정 검토", "approve")}
-        </div></div>
+  return `<div class="writer-workspace">
+      <section class="writer-editor">
+        <header class="writer-question">
+          <h2 class="writer-title">${esc(questionHeading(q))}</h2>
+          ${q.title.length > 28 ? `<p>${esc(q.title)}</p>` : ""}
+        </header>
+        <div id="writer-proposal" hidden></div>
+        <div class="writer-document">
+          <div class="editor-mirror" aria-hidden="true"></div>
+          <textarea id="answer" aria-label="내 답변" aria-describedby="counter" maxlength="50000" rows="12" placeholder="확인한 사실을 바탕으로 답변을 작성하세요."></textarea>
+        </div>
+        <div class="writer-status"><div id="counter" class="counter-box"></div><span class="metadata" id="version-state"></span></div>
       </section>
-      ${modelPanel(q, draft)}
-      ${historyPanel(q)}
-    </div><aside class="rail">
-      <section class="panel"><div class="section-line"><h2>연결할 사실</h2></div>
-        ${choices ? `<ul class="list-reset">${choices}</ul>` : '<p class="empty-message">원장에서 사실을 확인하면 선택할 수 있습니다.</p>'}
-        <div class="actions">${button("사실 원장 열기", "to-facts", "ghost")}</div>
-      </section><section class="panel" id="score"></section>
-    </aside></div>`;
+      <aside class="writer-inspector" aria-label="문항 인스펙터">
+        <div class="writer-inspector-tabs" role="tablist" aria-label="문항 보기">
+          <button type="button" id="writer-tab-review" role="tab" aria-selected="true" aria-controls="writer-pane-review">AI 검사</button>
+          <button type="button" id="writer-tab-research" role="tab" aria-selected="false" tabindex="-1" aria-controls="writer-pane-research">공고 매칭</button>
+          <button type="button" id="writer-tab-committee" role="tab" aria-selected="false" tabindex="-1" aria-controls="writer-pane-committee">심사 위원</button>
+        </div>
+        <section class="writer-inspector-pane" id="writer-pane-review" role="tabpanel" aria-labelledby="writer-tab-review">
+          <div class="writer-metrics" aria-label="AI 탐지율과 구체성"></div>
+          <div class="writer-findings-head"><h2 id="writer-inspector-title" tabindex="-1">지적 사항</h2></div>
+          <ol class="writer-findings"></ol>
+          <details class="action-details writer-questions"><summary>근거 보강 질문</summary><ul></ul></details>
+          <details id="writer-pane-facts" class="writer-accessory action-details">
+            <summary>연결 근거 <span id="linked-fact-count">${draft.factIds.length}</span>건</summary>
+            ${evidenceRecommendations()}
+            ${choices ? `<ul class="list-reset">${choices}</ul>` : '<p class="empty-message">원장에서 사실을 확인하면 선택할 수 있습니다.</p>'}
+            <div class="actions">${button("사실 원장 열기", "to-facts", "ghost")}</div>
+          </details>
+          <details class="writer-accessory action-details writer-tools" id="writer-pane-tools">
+            <summary>작성 도구와 이력</summary>
+            ${modelPanel(q, draft)}${historyPanel(q)}
+          </details>
+        </section>
+        <section class="writer-inspector-pane" id="writer-pane-research" role="tabpanel" aria-labelledby="writer-tab-research" hidden></section>
+        <section class="writer-inspector-pane" id="writer-pane-committee" role="tabpanel" aria-labelledby="writer-tab-committee" hidden></section>
+      </aside>
+    </div>`;
+}
+
+function mountWriterTabs() {
+  const tablist = stage.querySelector(".writer-inspector-tabs");
+  const tabs = [...tablist.querySelectorAll("[role=tab]")];
+  const draft = draftOf(activeQuestion());
+  function select(tab, focus = false) {
+    for (const item of tabs) {
+      item.setAttribute("aria-selected", String(item === tab));
+      item.tabIndex = item === tab ? 0 : -1;
+      document.getElementById(item.getAttribute("aria-controls")).hidden = item !== tab;
+    }
+    draft.inspectorTab = tab.id;
+    if (focus) tab.focus();
+  }
+  tabs.forEach(tab => tab.addEventListener("click", () => select(tab)));
+  tablist.addEventListener("keydown", event => {
+    const index = tabs.indexOf(event.target);
+    if (index < 0) return;
+    const next = { ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length,
+      Home: 0, End: tabs.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    select(tabs[next], true);
+  });
+  select(tabs.find(tab => tab.id === draft.inspectorTab) ?? tabs[0]);
 }
 
 function historyPanel(q) {
@@ -298,6 +723,7 @@ const reasonLabel = {
   target_reached: "추천본이 설정한 문체 목표에 도달했습니다.", max_iter: "최대 작성 횟수에 도달했습니다.",
   stagnated: "연속된 제안에서 개선을 확인하지 못했습니다.", needs_user_input: "경험을 보강하거나 본문을 고친 뒤 재개하세요.",
   budget_limit: "남은 예산으로 추가 작성이 어렵습니다.", cost_unknown: "호출 비용을 확인할 수 없어 추가 작성을 멈췄습니다. 제공자 사용 내역을 확인하세요.",
+  output_limit: "출력 토큰 한도에서 초안이 잘렸습니다. 문항 분량과 남은 예산을 확인해 주세요.",
   key_required: "모델 접근 권한과 API 키를 확인하세요.", provider_error: "모델에 연결하지 못했거나 유효한 응답을 받지 못했습니다.",
   invalid_request: "보낼 원문이나 모델 설정을 확인하고 새 실행을 시작하세요.",
   input_required: "워커가 중단되었습니다. 현재 원고를 보관하고 새 실행을 시작하세요.",
@@ -367,65 +793,53 @@ function modelPanel(q, draft) {
   </section>`;
 }
 
-function reviewHighlights(text, highlights) {
-  if (!highlights.length) return "";
-  const offsets = [0];
-  for (const point of text) offsets.push(offsets.at(-1) + point.length);
-  const shown = highlights.slice(0, 10);
-  const list = shown.map(item => {
-    const start = offsets[item.start];
-    const end = offsets[item.end];
-    const quote = text.slice(start, end);
-    const excerpt = [...quote].slice(0, 100).join("");
-    return `<li><button type="button" class="quote-button" data-start="${start}" data-end="${end}"
-      aria-label="${esc(`본문에서 선택: ${excerpt}`)}">“${esc(excerpt)}${excerpt.length < quote.length ? "…" : ""}”</button>
-      <p class="metadata">${esc(item.reason)}</p></li>`;
-  }).join("");
-  const limitNote = shown.length < highlights.length ? " · 처음 10건 표시" : "";
-  return `<details class="action-details"><summary>표현 점검 ${highlights.length}건${limitNote}</summary><ul>${list}</ul></details>`;
-}
-
 function updateEditor() {
   const q = activeQuestion();
   const draft = draftOf(q);
   const counts = countText(draft.text, q.rule);
-  const visibleText = stage.querySelector("#answer").value;
-  const score = scoreText(visibleText, {kind: q.kind, facts: workspace.facts.filter(f => draft.factIds.includes(f.id))});
   const statusLabel = { ok: "제한 이내", near: "제한 임박", full: "한도에 맞음", over: "제한 초과" };
   const bytes = counts.bytes === null ? "인코딩 불가" : counts.bytes.toLocaleString("ko-KR");
-  document.querySelector("#counter").innerHTML = `
-    <div class="row-between"><span class="count-line" data-level="${esc(counts.status)}"><strong>${counts.chars} / ${q.limit}자</strong>
-      · ${statusLabel[counts.status] ?? ""}</span>
-      <span class="rule-summary">${q.rule.includeSpaces === false ? "공백 제외" : "공백 포함"}</span></div>
-    <progress max="1" value="${Math.min(1, counts.ratio)}" data-level="${esc(counts.status)}" aria-label="분량 한도 사용률"></progress>
-    <p class="count-line">${bytes}${q.rule.maxBytes ? ` / ${q.rule.maxBytes}` : ''} 바이트 (${esc(q.rule.byteEncoding || "utf-8")}) ·
-      ${counts.lines}${q.rule.maxLines ? ` / ${q.rule.maxLines}` : ''}줄</p>
-    ${counts.violations.map(message => `<p class="count-line" data-level="over">${esc(message)}</p>`).join("")}`;
-  const version = q.headRevisionId ? revisionLabel(q, q.headRevisionId) : "첫 편집";
-  document.querySelector("#version-state").textContent = `편집본 ${version}${modified(q) ? " · 저장 전" : ""} / 확정본 ${revisionLabel(q, q.approvedRevisionId)}`;
+  const otherLimits = [
+    q.rule.maxBytes && `${bytes} / ${q.rule.maxBytes}바이트 (${esc(q.rule.byteEncoding || "utf-8")})`,
+    q.rule.maxLines && `${counts.lines} / ${q.rule.maxLines}줄`,
+  ].filter(Boolean);
+  stage.querySelector("#counter").innerHTML = `<strong class="count-line" data-level="${esc(counts.status)}">${counts.chars} / ${q.limit}자</strong>
+    <span>${counts.status === "ok" ? (q.rule.includeSpaces === false ? "공백 제외" : "공백 포함") : statusLabel[counts.status]}</span>
+    ${otherLimits.map(limit => `<span>${limit}</span>`).join("")}
+    ${counts.violations.map(message => `<span class="visually-hidden">${esc(message)}</span>`).join("")}`;
+  updateVersionState();
+  stage.querySelector("#linked-fact-count").textContent = String(draft.factIds.length);
   setEditorLocks(q);
-  if (!narrativeKind(q.kind)) {
-    document.querySelector("#score").innerHTML = '<h2>문서 검토</h2><p class="muted-copy">항목별 사실과 출처, 본인의 기여 범위를 확인하세요. 문체 진단은 자기소개서와 경력기술서에 적용합니다.</p>';
-    return;
-  }
-  const axes = [["형식 반복","pattern",30],["상투 표현","cliche",30],["구체성 결핍","specificity_deficit",40]];
-  document.querySelector("#score").innerHTML = `<div class="section-line"><h2>문체 진단</h2><span class="badge">보정 전</span></div>
-    <p class="score-total">${score.total === null ? "—" : score.total}<span> / 100</span></p>
-    <div class="score-lines">${axes.map(([label,key,max]) => `<span>${label}<strong class="score-value">${score.axes[key] ?? "—"} / ${max}</strong></span>`).join("")}</div>
-    ${score.abstain ? '<p class="muted-copy">짧은 글 또는 적용 제외 유형은 참고용입니다.</p>' : ''}
-    ${reviewHighlights(visibleText, score.highlights)}
-    ${score.questions.length ? `<details class="action-details"><summary>근거 보강 질문</summary><ul>${score.questions.slice(0,3).map(question => `<li>${esc(question)}</li>`).join("")}</ul></details>` : ""}
-    <p class="muted-copy">점수는 진단이며 합격 예측이 아닙니다.</p>`;
+  writerReview?.update();
+  writerProposal?.update();
+}
+
+function updateVersionState() {
+  const state = stage.querySelector("#version-state");
+  const q = activeQuestion();
+  if (!state || !q) return;
+  const version = q.headRevisionId ? revisionLabel(q, q.headRevisionId) : "";
+  const localSaved = desktopMode && !desktopError && desktopVersion === savedDesktopVersion;
+  const saved = modified(q) ? (localSaved ? "자동 저장됨" : "저장 전") : version ? `${version} 저장됨` : "첫 편집";
+  state.textContent = q.approvedRevisionId ? `${saved} · 확정본 ${revisionLabel(q, q.approvedRevisionId)}` : saved;
 }
 
 function setEditorLocks(q) {
   const lock = locked(q);
   stage.querySelector("#answer").readOnly = lock;
   stage.querySelectorAll("[data-fact]").forEach(input => { input.disabled = lock; });
+  const selected = new Set(draftOf(q).factIds);
+  for (const recommendation of stage.querySelectorAll("[data-recommended-fact]")) {
+    recommendation.disabled = lock;
+    recommendation.setAttribute("aria-pressed", String(selected.has(recommendation.dataset.recommendedFact)));
+  }
   const controller = loops.get(q.id)?.controller;
   const stale = controller?.conflict || controller?.missing;
-  stage.querySelector('[data-action="approve"]').disabled = lock || stale || modified(q) || !q.headRevisionId;
-  stage.querySelector('[data-action="save"]').disabled = lock || stale || !modified(q);
+  const dirty = modified(q);
+  topbarActions.querySelector('[data-action="approve"]').disabled = lock || stale || dirty || !q.headRevisionId;
+  const save = topbarActions.querySelector('[data-action="save"]');
+  save.disabled = lock || stale || !dirty;
+  save.textContent = !dirty && q.headRevisionId ? "저장됨" : "편집본 저장";
 }
 
 function exportPage() {
@@ -441,21 +855,10 @@ function exportPage() {
       ${approved.length ? button("확정본 인쇄 · PDF 저장", "print") : ""}
       </section>
       <aside class="rail"><section class="panel"><h2>전체 작업 JSON</h2>
-      <p class="description">이 탭을 닫으면 작업 내용이 사라집니다. 사실 원장, 문항, 저장한 편집 이력과 확정본이 파일에 포함됩니다.</p>
+      <p class="description">${desktopMode ? "프로젝트는 이 기기에 자동 저장됩니다. " : "이 탭을 닫으면 작업 내용이 사라집니다. "}사실 원장, 문항, 저장한 편집 이력과 확정본이 파일에 포함됩니다.</p>
       ${dirty ? `<p class="note">저장 전인 문항 ${dirty}개가 있습니다. 편집본을 저장하면 작업 파일을 받을 수 있습니다.</p>` : ""}
       <div class="cta-row">${button("작업 JSON 다운로드","backup","primary",Boolean(dirty))}${button("작업 JSON 복원","restore")}</div>
     </section></aside></div>`;
-}
-
-function download(file, text, type) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = file;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function showError(error) {
@@ -479,7 +882,13 @@ function selectedFacts(q) {
 
 function evidenceList(facts) {
   if (!facts.length) return '<p class="muted">연결된 사실이 없습니다.</p>';
-  return `<dl class="evidence-preview">${facts.map(f => `<dt>${esc(f.id)}</dt><dd>${esc(f.text)}</dd>`).join("")}</dl>`;
+  return `<dl class="evidence-preview">${facts.map(f => `<dt>${esc(f.id)}</dt><dd>${esc(f.text)}${f.source ?
+    `<p class="metadata">출처 · ${esc(f.source)}</p>` : ""}</dd>`).join("")}</dl>`;
+}
+
+function generationCharLimit(question) {
+  const inferred = question.inferredCharLimit ?? (question.limit === 50000);
+  return inferred ? undefined : question.limit;
 }
 
 function previewRevision(q, revision) {
@@ -504,8 +913,8 @@ function previewRevision(q, revision) {
         trackChanges(true);
         dialog.close();
         render();
-        tell(`${revisionLabel(q, revision.id)}을 제출할 버전으로 확정했습니다.`);
-        stage.querySelector('[data-action="approve"]')?.focus();
+        if (!desktopMode || await flushDesktopSession()) tell(`${revisionLabel(q, revision.id)}을 제출할 버전으로 확정했습니다.`);
+        topbarActions.querySelector('[data-action="approve"]')?.focus();
       } catch (error) { showError(error); }
     }));
 }
@@ -527,8 +936,8 @@ async function modelSettings(q, mode = "single") {
   const draft = draftOf(q);
   openDialog(title, `<form id="model-form" class="form-flow" data-mode="${mode}" autocomplete="off">
     ${repeat ? `<label class="field"><span>실행 위치</span><select name="execution" ${run ? "disabled" : ""}>
-      <option value="server" ${server ? "selected" : "disabled"}>로컬 서버 · 탭을 닫아도 계속</option>
-      <option value="tab" ${server ? "" : "selected"}>이 탭에서 실행</option></select></label>
+      <option value="server" ${server ? "selected" : "disabled"}>${desktopMode ? "로컬 서버 · 백그라운드에서 실행" : "로컬 서버 · 탭을 닫아도 계속"}</option>
+      <option value="tab" ${server ? "" : "selected"}>${desktopMode ? "앱에서 실행" : "이 탭에서 실행"}</option></select></label>
       <p class="metadata" data-execution-info></p>` : ""}
     <label class="field"><span>모델 제공자</span><select name="provider"><option value="ollama">Ollama · 로컬</option><option value="anthropic">Anthropic · 개인 키</option><option value="openai">OpenAI · 개인 키</option><option value="gemini">Gemini · 개인 키</option></select></label>
     <div data-local>${field("설치한 Ollama 모델","model",`required maxlength="100" ${run ? "readonly" : ""} value="${esc(run?.model || modelName || "qwen3:8b")}"`)}</div>
@@ -537,12 +946,12 @@ async function modelSettings(q, mode = "single") {
       ${field("API 키","key",'required type="password" autocomplete="off" spellcheck="false"')}
       ${field(repeat ? "전체 반복 예산 (USD)" : "요청 한 번의 예산 (USD)","budget",`required type="number" min="0.000001" max="1" step="any" ${run ? "readonly" : ""} value="${esc(run?.budgetUsd ?? 0.03)}"`)}
       <label class="field"><span>추가로 가릴 이름·주소 (한 줄에 하나씩)</span><textarea name="redact" rows="2">${esc(run?.redactTerms?.join("\n") ?? "")}</textarea></label>
-      <p class="muted-copy">서버가 이메일, 전화번호, 주민번호 형태와 입력한 이름·주소를 가린 후 선택한 제공자에 전송합니다. 원문에 남은 식별 정보를 확인하세요. 최대 출력은 1,200토큰입니다. 표시 비용은 표준 요율을 마이크로달러 단위로 올림한 상한 추정치입니다. Gemini 무료 등급은 입력이 제품 개선에 사용될 수 있으므로 계정 정책을 확인하세요.</p>
+      <p class="muted-copy">서버가 이메일, 전화번호, 주민번호 형태와 입력한 이름·주소를 가린 후 선택한 제공자에 전송합니다. 원문에 남은 식별 정보를 확인하세요. 출력 상한은 ${generationCharLimit(q) == null ? "1,200토큰" : "문항 길이와 근거 수에 따라 1,200~3,000토큰"}입니다. 서버는 이 상한으로 예산을 먼저 확인합니다. Gemini 무료 등급은 입력이 제품 개선에 사용될 수 있으므로 계정 정책을 확인하세요.</p>
     </fieldset>
     ${repeat ? `<fieldset class="form-flow"><legend>반복 조건</legend><div class="field-grid">
       ${field("최대 작성 횟수","iterations",`type="number" min="1" max="10" step="1" required ${run ? "readonly" : ""} value="${run?.maxIterations ?? 3}"`)}
       ${field("목표 문체 지수 (선택)","target",`type="number" min="0" max="100" step="1" ${run ? "readonly" : ""} value="${run?.target ?? ""}"`)}
-      </div><p class="metadata">모델은 각 회차에 문항, 연결한 사실, 글자 한도(${q.limit}자), 작성 기준 본문과 직전 점검 의견을 받습니다. 300자 미만은 목표 판정을 보류합니다.</p>
+      </div><p class="metadata">모델은 각 회차에 문항, 연결한 사실, 작성 기준 본문과 직전 점검 의견${generationCharLimit(q) == null ? "" : `, 글자 한도(${q.limit}자)`}를 받습니다. 300자 미만은 목표 판정을 보류합니다.</p>
       </fieldset>` : ""}
     <section><h3>보낼 문항과 근거 · 로컬 원문</h3><p class="plain-output">${esc(q.title)}</p>${evidenceList(facts)}</section>
     ${repeat ? `<section><h3>현재 편집본</h3><p class="review-body">${esc(draft.text || "빈 답변")}</p>
@@ -555,9 +964,17 @@ async function modelSettings(q, mode = "single") {
     const form = modal.querySelector("form");
     if (repeat) {
       const explain = () => {
-        form.querySelector("[data-execution-info]").textContent = form.elements.execution.value === "server"
-          ? "전체 작업 JSON과 현재 문항의 편집본을 이 기기의 서버 메모리에 보관합니다. 탭을 닫아도 반복은 계속되고 같은 브라우저에서 다시 열 수 있습니다. 서버를 종료하면 원본이 사라집니다. 모델에는 아래 문항과 선택한 근거, 기준 본문, 점검 의견을 보냅니다."
-          : (server || run ? "" : "서버 워커에 연결할 수 없습니다. ") + "이 탭에서 반복합니다. 탭을 닫으면 실행과 미반영 추천본이 사라집니다.";
+        const info = form.querySelector("[data-execution-info]");
+        if (form.elements.execution.value === "server") {
+          info.textContent = desktopMode
+            ? "프로젝트를 전환해도 반복 작성이 계속됩니다. 앱을 종료하면 실행과 미반영 추천본이 사라집니다. 모델에는 아래 문항, 선택한 근거, 기준 본문, 점검 의견을 보냅니다."
+            : "전체 작업 JSON과 현재 문항의 편집본을 이 기기의 서버 메모리에 보관합니다. 탭을 닫아도 반복은 계속되고 같은 브라우저에서 다시 열 수 있습니다. 서버를 종료하면 원본이 사라집니다. 모델에는 아래 문항과 선택한 근거, 기준 본문, 점검 의견을 보냅니다.";
+        } else {
+          const availability = server || run ? "" : "서버 워커에 연결할 수 없습니다. ";
+          info.textContent = desktopMode
+            ? `${availability}앱에서 반복합니다. 앱을 종료하면 실행과 미반영 추천본이 사라집니다.`
+            : `${availability}이 탭에서 반복합니다. 탭을 닫으면 실행과 미반영 추천본이 사라집니다.`;
+        }
       };
       explain();
       form.elements.execution.onchange = explain;
@@ -595,6 +1012,7 @@ function refreshModelPanel() {
       (replacement || stage.querySelector('.loop-result [role="status"]'))?.focus({preventScroll: true});
     }
     setEditorLocks(q);
+    writerProposal?.update();
   }
 }
 
@@ -656,7 +1074,7 @@ function attachRemote(q, snapshot) {
   run.controller = new RemoteRun(snapshot, () => {
     if (loops.get(q.id) !== run) return;
     refreshModelPanel();
-    trackChanges();
+    trackChanges(needsBackup, false);
   });
   loops.set(q.id, run);
   run.controller.watch();
@@ -738,10 +1156,13 @@ async function reviewRemote(id) {
   const compare = local ? `<div class="diff-grid"><div class="diff before"><strong>이 탭의 편집본</strong><p>${esc(draftOf(local).text || "빈 답변")}</p></div>
     <div class="diff after"><strong>서버 편집본</strong><p>${esc(snapshot.initial.text || "빈 답변")}</p></div></div>` : "";
   openDialog("서버 작업 열기", `<h3>${esc(next.company)} · ${esc(q.title)}</h3>${compare}
-    <p class="note">이 탭의 전체 작업을 서버에 있는 버전으로 교체합니다. 현재 편집을 보관하려면 먼저 편집본을 저장하고 작업 JSON을 내려받으세요.</p>
+    <p class="note">서버 버전을 별도 프로젝트로 엽니다. 사이드바에서 현재 작업으로 돌아올 수 있습니다.</p>
     <div class="cta-row"><button type="button" class="btn primary" id="worker-confirm-open">서버 버전 열기</button>
     <button type="button" class="btn secondary" id="worker-keep">이 탭의 작업 유지</button></div>`, modal => {
-    modal.querySelector("#worker-confirm-open").onclick = () => { dialog.close(); open(); };
+    modal.querySelector("#worker-confirm-open").onclick = () => {
+      dialog.close();
+      try { open(); } catch (error) { showError(error); }
+    };
     modal.querySelector("#worker-keep").onclick = () => dialog.close();
   });
 }
@@ -764,7 +1185,7 @@ async function submitLoop(form, q, settings) {
     run.controller = createLoop({
       workspace, question: q, initial: snapshot, maxIterations, target, provider: run.provider, budgetUsd: run.budgetUsd,
       generate: ({previous, facts, question, remainingUsd, signal, feedback}) => {
-        const payload = {facts, question, charLimit: q.limit, documentKind: q.kind, feedback};
+        const payload = {facts, question, charLimit: generationCharLimit(q), documentKind: q.kind, feedback};
         if (previous) payload.previousText = previous.text;
         return requestDraft(run, payload, signal, remainingUsd);
       },
@@ -774,7 +1195,7 @@ async function submitLoop(form, q, settings) {
         if (["completed", "cancelled"].includes(state.phase)) run.redactTerms = [];
         if (loops.get(q.id) === run) {
           refreshModelPanel();
-          trackChanges();
+          trackChanges(needsBackup, false);
         }
       },
     });
@@ -818,7 +1239,7 @@ async function fetchDraft(form) {
   refreshModelPanel();
   tell(`${model}에 초안을 요청했습니다.`);
   try {
-    const result = await requestDraft(settings, {question:q.title, facts, charLimit:q.limit, documentKind:q.kind}, pending.controller.signal, settings.budgetUsd);
+    const result = await requestDraft(settings, {question:q.title, facts, charLimit:generationCharLimit(q), documentKind:q.kind}, pending.controller.signal, settings.budgetUsd);
     if (pending !== request) return;
     const cost = result.usage?.costUsd;
     const usage = isCloud(provider) && cost != null && Number.isFinite(Number(cost)) ? ` · 사용액 $${cost}` : "";
@@ -840,21 +1261,15 @@ function handleSubmit(form) {
   switch (form.id) {
     case "create-form":
       setWorkspace(createWorkspace({company: data.get("company"), role: data.get("role")}), true);
+      if (dialog.open) dialog.close();
       tell("프로젝트를 만들었습니다. 작성에 사용할 경험을 추가하세요.");
-      break;
-    case "fact-form":
-      addFact(workspace, {text: data.get("text"), source: data.get("source")});
-      trackChanges(true);
-      render();
-      tell("원장에 추가했습니다. 내용을 검토하고 사실 확인을 눌러 주세요.");
-      stage.querySelector(".fact-item:last-child [data-confirm]")?.focus();
       break;
     case "question-form": {
       const limit = Number(data.get("limit"));
       const rule = {maxChars: limit, maxBytes: Number(data.get("maxBytes")) || null, maxLines: Number(data.get("maxLines")) || null,
         byteEncoding: data.get("encoding"), charUnit: data.get("unit"), includeSpaces: data.has("spaces"),
-        newline: data.get("newline"), emojiPolicy: data.get("emoji"), normalize: "none"};
-      const question = addQuestion(workspace, {title: data.get("title"), kind: data.get("kind"), limit, rule});
+        newline: data.get("newline"), emojiPolicy: data.get("emoji"), normalize: data.get("normalization")};
+      const question = addQuestion(workspace, {title: data.get("title"), kind: data.get("kind"), limit, rule, inferredCharLimit: false});
       trackChanges(true);
       activeId = question.id;
       if (dialog.open) dialog.close();
@@ -878,11 +1293,29 @@ async function handleAction(action) {
   const q = activeQuestion();
   const run = q && loops.get(q.id);
   switch (action) {
-      case "demo": setWorkspace(exampleWorkspace()); tell("가상 자료를 열었습니다. 공고·포트폴리오에서 직무 요건과 연결된 근거를 확인할 수 있습니다."); break;
-      case "print": window.print(); break;
+    case "demo": {
+      setWorkspace(exampleWorkspace());
+      const draft = draftOf(activeQuestion());
+      draft.proposal = {
+        text: draft.text.replace(
+          "로그에 명령 식별자를 남기고 재접속 시 이미 처리한 명령을 건너뛰도록 수정했습니다.",
+          "먼저 로그에 명령 식별자를 남겼습니다. 재접속할 때는 이미 처리한 명령을 건너뛰도록 코드를 수정했습니다.",
+        ),
+        factIds: [...draft.factIds],
+        context: "가상 예시 · 문장 표현 비교",
+      };
+      refreshModelPanel();
+      break;
+    }
+    case "print": window.print(); break;
     case "restore": restoreFile.click(); break;
+    case "new-project":
+      if (workspace) openDialog("새 지원 프로젝트", createProjectForm());
+      else stage.querySelector('#create-form [name="company"]').focus();
+      break;
     case "to-facts": goto("facts"); break;
     case "to-writer": goto("writer"); break;
+    case "to-export": goto("export"); break;
     case "add-question": openDialog("새 문항", questionForm()); break;
     case "save": {
       const draft = draftOf(q);
@@ -892,13 +1325,13 @@ async function handleAction(action) {
         if (!acceptCheckpoint(q, run, snap)) return;
         revision = revisionOf(q);
       } else revision = saveRevision(workspace, q.id, {text: draft.text, factIds: draft.factIds, baseRevisionId: draft.baseRevisionId});
-      trackChanges(true);
       draft.baseRevisionId = revision.id;
       draft.text = revision.text;
       draft.factIds = [...revision.factIds];
+      trackChanges(true);
       render();
-      tell(`${revisionLabel(q, revision.id)} 편집본을 저장했습니다.`);
-      stage.querySelector('[data-action="approve"]').focus();
+      if (!desktopMode || await flushDesktopSession()) tell(`${revisionLabel(q, revision.id)} 편집본을 저장했습니다.`);
+      topbarActions.querySelector('[data-action="approve"]')?.focus();
       break;
     }
     case "approve": previewRevision(q, revisionOf(q)); break;
@@ -957,6 +1390,7 @@ async function handleAction(action) {
       break;
     case "apply-offer": {
       const draft = draftOf(q);
+      if (!draft.proposal || locked(q)) return;
       draft.text = draft.proposal.text;
       draft.factIds = [...draft.proposal.factIds];
       draft.proposal = null;
@@ -969,11 +1403,11 @@ async function handleAction(action) {
     case "dismiss-offer":
       draftOf(q).proposal = null;
       refreshModelPanel();
-      stage.querySelector('[data-action="model"]').focus();
+      stage.querySelector("#answer")?.focus();
       break;
     case "backup":
       download(`${workspace.company}-CareerProof.json`, backupWorkspace(workspace), "application/json;charset=utf-8");
-      trackChanges(false);
+      trackChanges(false, false);
       tell("작업 JSON 다운로드를 요청했습니다.");
       break;
   }
@@ -984,26 +1418,125 @@ document.querySelector("#navigation").addEventListener("click", e => {
   if (nav && workspace) goto(nav.dataset.nav);
 });
 
+topbarActions.addEventListener("click", event => {
+  const target = event.target.closest("button[data-action]:enabled");
+  if (target) handleAction(target.dataset.action).catch(showError);
+});
+questionSelect.addEventListener("change", () => {
+  activeId = questionSelect.value;
+  goto("writer", false);
+  questionSelect.focus();
+});
+
+projectSwitcher.querySelector(".project-menu").addEventListener("click", event => {
+  const target = event.target.closest("button");
+  if (!target) return;
+  projectSwitcher.open = false;
+  projectSwitcher.querySelector("summary").focus();
+  if (target.hasAttribute("data-project")) {
+    try { activateProject(projects[Number(target.dataset.project)]); }
+    catch (error) { showError(error); }
+  } else if (target.dataset.action) handleAction(target.dataset.action).catch(showError);
+});
+
+for (const menu of [projectSwitcher, document.querySelector(".workspace-utilities")]) {
+  menu.addEventListener("keydown", event => {
+    if (event.key === "Escape" && menu.open) {
+      event.preventDefault();
+      menu.open = false;
+      menu.querySelector("summary").focus();
+    }
+  });
+  document.addEventListener("pointerdown", event => {
+    if (menu.open && !menu.contains(event.target)) menu.open = false;
+  });
+}
+
+function mountCommands() {
+  const trigger = document.querySelector("#command-open");
+  const query = commandPalette.querySelector("#command-query");
+  const results = commandPalette.querySelector("#command-results");
+  const mac = /Mac/u.test(navigator.platform);
+  document.querySelector("#command-shortcut").textContent = mac ? "⌘ K" : "Ctrl K";
+  let matches = [];
+
+  function fill() {
+    const commands = [
+      { title: "새 프로젝트", execute: () => handleAction("new-project") },
+      { title: "작업 JSON 열기", execute: () => handleAction("restore") },
+      ...Object.entries(titles).filter(() => workspace).map(([key, title]) => ({ title, execute: () => goto(key) })),
+      ...projects.flatMap((project, index) => project.workspace.questions.map(question => ({
+        title: question.title, detail: project.workspace.company,
+        execute: () => openProjectDocument(index, question.id),
+      }))),
+    ];
+    const needle = query.value.trim().toLocaleLowerCase("ko-KR");
+    matches = commands.filter(item => (item.title + " " + (item.detail ?? "")).toLocaleLowerCase("ko-KR").includes(needle)).slice(0, 20);
+    results.innerHTML = matches.length ? matches.map((item, i) =>
+      `<li><button type="button" data-command="${i}">${esc(item.title)}${item.detail ? `<small>${esc(item.detail)}</small>` : ""}</button></li>`
+    ).join("") : '<li class="command-empty">일치하는 결과가 없습니다.</li>';
+  }
+
+  function open() {
+    if (document.querySelector("dialog[open]")) return;
+    query.value = "";
+    fill();
+    commandPalette.showModal();
+    query.focus();
+  }
+
+  function run(index) {
+    const command = matches[index];
+    if (!command) return;
+    commandPalette.close();
+    Promise.resolve().then(command.execute).catch(showError);
+  }
+
+  trigger.onclick = open;
+  commandPalette.querySelector("#command-close").onclick = () => commandPalette.close();
+  query.addEventListener("input", fill);
+  results.addEventListener("click", event => {
+    const selection = event.target.closest("[data-command]");
+    if (selection) run(Number(selection.dataset.command));
+  });
+  commandPalette.addEventListener("keydown", event => {
+    if (event.isComposing) return;
+    if (event.key === "Enter" && event.target === query) {
+      event.preventDefault();
+      run(0);
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const buttons = [...results.querySelectorAll("button")];
+    const index = buttons.indexOf(document.activeElement);
+    const next = event.key === "ArrowDown" ? (index + 1) % buttons.length : index - 1;
+    if (!buttons.length) return;
+    event.preventDefault();
+    (buttons[next] ?? query).focus();
+  });
+  document.addEventListener("keydown", event => {
+    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" || event.isComposing) return;
+    event.preventDefault();
+    open();
+  });
+}
+
 stage.addEventListener("click", event => {
   const target = event.target.closest("button");
   if (!target || target.disabled) return;
   try {
     if (target.dataset.action) handleAction(target.dataset.action).catch(showError);
-    else if (target.hasAttribute("data-start")) {
-      const editor = stage.querySelector("#answer");
-      editor.focus();
-      editor.setSelectionRange(Number(target.dataset.start), Number(target.dataset.end));
+    else if (target.dataset.recommendedFact) {
+      const fact = [...stage.querySelectorAll("[data-fact]")].find(input => input.dataset.fact === target.dataset.recommendedFact);
+      if (fact && !fact.disabled) {
+        fact.checked = !fact.checked;
+        syncDraftFacts();
+        tell(fact.checked ? "문항에 근거를 연결했습니다. 편집본을 저장하면 함께 보관됩니다." : "이 문항에서 근거 연결을 해제했습니다.");
+      }
     }
-    else if (target.dataset.confirm) {
-      confirmFact(workspace, target.dataset.confirm);
-      trackChanges(true);
-      render();
-      tell("확인한 사실을 문항에 연결할 수 있습니다.");
-      (stage.querySelector("[data-confirm]") || stage.querySelector('[data-action="to-writer"]')).focus();
-    } else if (target.dataset.question) {
+    else if (target.dataset.question) {
       activeId = target.dataset.question;
       goto("writer", false);
-      stage.querySelector('.tab[aria-pressed="true"]').focus();
+      questionSelect.focus();
     } else if (target.dataset.history) previewRevision(activeQuestion(), revisionOf(activeQuestion(), target.dataset.history));
     else if (target.dataset.txt) {
       const q = workspace.questions.find(item => item.id === target.dataset.txt);
@@ -1021,12 +1554,15 @@ stage.addEventListener("input", event => {
   stage.querySelectorAll(".diff.before p").forEach(item => { item.textContent = event.target.value || "빈 답변"; });
   updateEditor();
 });
-stage.addEventListener("change", event => {
-  if (!event.target.dataset.fact) return;
+function syncDraftFacts() {
   const draft = draftOf(activeQuestion());
   draft.factIds = [...stage.querySelectorAll("[data-fact]:checked")].map(input => input.dataset.fact);
   trackChanges();
   updateEditor();
+}
+
+stage.addEventListener("change", event => {
+  if (event.target.dataset.fact) syncDraftFacts();
 });
 
 async function readFile(input) {
@@ -1041,12 +1577,16 @@ async function readFile(input) {
   if (workspace !== original || dialog.open) return;
   if (input === restoreFile) {
     const next = restoreWorkspace(inputJson);
-    const replace = workspace ? "<p class='note'>복원하면 이 탭의 기존 작업이 선택한 파일의 내용으로 교체됩니다.</p>" : "";
+    const replace = workspace ? "<p class='note'>파일을 별도 프로젝트로 엽니다. 사이드바에서 현재 작업으로 돌아올 수 있습니다.</p>" : "";
     openDialog("작업 JSON 복원", `<h3>${esc(next.company)} · ${esc(next.role)}</h3>
       <p>문항 ${next.questions.length}개 · 사실 ${next.facts.length}건</p>${replace}
       <button type="button" class="btn primary" id="restore-confirm">이 작업 복원</button>`,
       modal => modal.querySelector("#restore-confirm").onclick = () => {
-        dialog.close(); setWorkspace(next); tell("작업을 복원했습니다.");
+        try {
+          setWorkspace(next);
+          dialog.close();
+          tell("작업을 복원했습니다.");
+        } catch (error) { showError(error); }
       });
   } else {
     const preview = restoreWorkspace(backupWorkspace(workspace));
@@ -1128,9 +1668,11 @@ function mountRecovery() {
   };
 }
 document.querySelector("#privacy-erase").onclick = () => {
-  openDialog("이 브라우저의 작업과 기록 삭제", `
-    <p>이 탭에 열린 프로젝트·편집 내용과 이 브라우저 소유자의 서버 작업 원본·추천본·전체 실행 기록(목록에 보이지 않는 기록 포함)을 삭제합니다. 복구할 수 없습니다.</p>
-    <p>다른 탭의 편집 내용과 내려받은 JSON·TXT 파일은 삭제되지 않습니다. 다른 탭을 닫아야 그 탭의 메모리가 비워지며, 열어 둔 탭은 기록을 다시 만들 수 있습니다. 브라우저 소유자 쿠키는 유지합니다.</p>
+  if (desktopStarting) return;
+  openDialog(desktopMode ? "이 앱의 작업과 기록 삭제" : "이 브라우저의 작업과 기록 삭제", `
+    ${desktopMode ? `<p>이 앱에 열린 모든 프로젝트와 편집 내용, 로컬 프로젝트 파일, 서버 작업 원본·추천본·전체 실행 기록을 삭제합니다. 내려받은 JSON·TXT 파일은 별도로 정리하세요. 삭제한 작업은 복구할 수 없습니다.</p>` : `
+    <p>이 탭에 열린 모든 프로젝트와 편집 내용, 이 브라우저 소유자의 서버 작업 원본·추천본·전체 실행 기록(목록에 보이지 않는 기록 포함)을 삭제합니다. 복구할 수 없습니다.</p>
+    <p>다른 탭의 편집 내용과 내려받은 JSON·TXT 파일은 삭제되지 않습니다. 다른 탭을 닫아야 그 탭의 메모리가 비워지며, 열어 둔 탭은 기록을 다시 만들 수 있습니다. 브라우저 소유자 쿠키는 유지합니다.</p>`}
     <p>초안·위원회 재시도 응답은 소유자별 삭제가 불가능하여 서버 RAM에서 완료 후 최대 10분간 남습니다. 삭제는 제공자 과금·요청을 취소하지 않습니다. 미확인 비용 기록도 삭제되므로 제공자 사용 내역을 별도로 확인하세요.</p>
     <label class="field"><span><input type="checkbox" id="privacy-consent"> 삭제 범위와 미확인 비용 기록의 삭제를 이해했으며 전체 삭제에 동의합니다.</span></label>
     <p id="privacy-error" role="status"></p>
@@ -1146,16 +1688,26 @@ document.querySelector("#privacy-erase").onclick = () => {
       close.disabled = true;
       const preventClose = event => event.preventDefault();
       dialog.addEventListener("cancel", preventClose);
+      let eraseSent = false;
+      let eraseRejected = false;
+      const alreadyPaused = desktopPaused;
       try {
         if (request || openingWorker || committeeView?.isBusy() || [...loops.values()].some(run =>
           !run.remote && ["running", "pausing", "paused"].includes(run.controller.state.phase))) {
           throw new Error("진행 중인 요청과 반복 작성을 종료하거나 취소하고 응답 및 사용량 정산이 끝난 뒤 삭제하세요.");
         }
+        if (desktopMode) {
+          desktopEraseRunning = desktopPaused = true;
+          window.clearTimeout(desktopTimer);
+          await desktopWrite;
+        }
         await ensureSession();
         await flushRunJournals();
+        eraseSent = true;
         const response = await fetch("/api/history/erase", {method:"POST", cache:"no-store",
           headers:{"Content-Type":"application/json", "X-CareerProof-Request":"1"},
           body:JSON.stringify({confirm:"erase-browser-workspace"})});
+        eraseRejected = !response.ok;
         const result = await response.json();
         if (!response.ok || result.deleted !== true) throw new Error(result.error || "삭제를 완료하지 못했습니다.");
         window.removeEventListener("beforeunload", warnBeforeUnload);
@@ -1163,13 +1715,56 @@ document.querySelector("#privacy-erase").onclick = () => {
         window.location.replace(window.location.pathname);
       } catch (failure) {
         error.textContent = failure.message;
+        if (desktopMode && !alreadyPaused && (!eraseSent || eraseRejected)) {
+          desktopPaused = false;
+          if (desktopReady && desktopVersion !== savedDesktopVersion) {
+            desktopTimer = window.setTimeout(() => void flushDesktopSession(), 400);
+          }
+        } else if (desktopMode && eraseSent && !eraseRejected) {
+          desktopError = "삭제 결과를 확인하지 못해 자동 저장을 중지했습니다. 삭제를 다시 요청하거나 앱을 다시 열어 확인하세요.";
+          error.textContent = desktopError;
+        }
         confirm.disabled = !consent.checked;
         consent.disabled = false;
         close.disabled = false;
         dialog.removeEventListener("cancel", preventClose);
+      } finally {
+        desktopEraseRunning = false;
       }
     };
   });
 };
 mountRecovery();
-render();
+mountCommands();
+if (desktopMode) {
+  document.querySelector("#workspace-privacy .metadata").textContent =
+    "이 기기의 프로젝트와 앱의 서버 작업·실행 기록을 삭제합니다. 내려받은 파일은 별도로 정리하세요.";
+  document.body.inert = true;
+  stage.textContent = "로컬 프로젝트를 불러오는 중…";
+  const desktopLoad = loadDesktopSession().then(() => {
+    if (!workspace) render();
+    document.body.inert = false;
+    if (window.chrome?.webview) {
+      // The native startup view can obscure the WebView and throttle animation frames.
+      const announceReady = () => publishDesktopTitle(true);
+      if (document.visibilityState === "visible") {
+        window.requestAnimationFrame(() => window.requestAnimationFrame(announceReady));
+        window.setTimeout(announceReady, 100);
+      } else {
+        window.setTimeout(announceReady, 0);
+      }
+    }
+  });
+  const flush = async () => {
+    await desktopLoad;
+    return flushDesktopSession();
+  };
+  window.careerProofFlush = flush;
+  window.careerProofRequestClose = async () => {
+    const saved = await flush();
+    const busy = desktopEraseRunning || request || openingWorker || committeeView?.isBusy() ||
+      [...loops.values()].some(run => run.controller.busy || ["running", "pausing"].includes(run.controller.state.phase));
+    const reason = !saved ? "save-failed" : busy ? "work-in-progress" : undefined;
+    window.chrome?.webview?.postMessage({ type: "careerproof-close-ready", ok: !reason, reason });
+  };
+} else render();

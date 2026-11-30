@@ -81,3 +81,101 @@ test('300 normalized graphemes marks the reference threshold for supported prose
   assert.equal(scoreText('가'.normalize('NFD').repeat(300)).abstain, false);
   assert.equal(scoreText('가'.repeat(300), { kind: 'resume_form' }).abstain, true);
 });
+
+test('a paraphrase preserves the quantified result on the same measurement', () => {
+  const fact = { id: 'F-1', text: '주문 조회 p95를 120ms에서 85ms로 낮췄습니다.', verified: true };
+  const quoted = scoreText(fact.text, { facts: [fact] });
+  const paraphrased = scoreText('주문 조회의 p95 응답 시간을 120 ms에서 85 ms로 줄였습니다.', { facts: [fact] });
+  assert.equal(quoted.axes.specificity_deficit, 30);
+  assert.equal(paraphrased.axes.specificity_deficit, 30);
+  assert.deepEqual(paraphrased.factIds, ['F-1']);
+  assert.notEqual(paraphrased.version, 'ko-rules-1');
+});
+
+test('reversed values, shifted targets, and misattributed results receive no credit', () => {
+  const facts = [{ id: 'F-1', text: '동료가 주문 조회 p95를 120ms에서 85ms로 낮췄습니다.', verified: true }];
+  for (const text of [
+    '동료가 주문 조회 p95를 85ms에서 120ms로 낮췄습니다.',
+    '동료가 주문 조회 p95를 120ms에서 85ms로 높였습니다.',
+    '동료가 결제 승인 p95를 120ms에서 85ms로 줄였습니다.',
+    '제가 주문 조회 p95를 120ms에서 85ms로 낮췄습니다.',
+    '동료가 테스트를 작성했고 제가 주문 조회 p95를 120ms에서 85ms로 낮췄습니다.',
+    '동료가 주문 조회 p99를 120ms에서 85ms로 낮췄습니다.',
+  ]) {
+    const result = scoreText(text, { facts });
+    assert.equal(result.axes.specificity_deficit, 40, text);
+    assert.deepEqual(result.factIds, [], text);
+  }
+});
+
+test('a generic shared action or tool and a supplied fact ID do not support a specificity axis', () => {
+  const facts = [{ id: 'F-1', text: 'Redis로 주문 상세 캐시를 개발했습니다.', verified: true }];
+  for (const text of ['F-1', '개발했습니다.', 'Redis로 개발했습니다.', 'Redis로 로그인 인증을 개발했습니다.']) {
+    assert.equal(scoreText(text, { facts }).axes.specificity_deficit, 40, text);
+  }
+});
+
+test('specificity only credits the dimensions expressed in the supported draft sentence', () => {
+  const facts = [{ id: 'F-1', text: '제가 오류 재현을 담당하고 테스트를 작성했습니다.', verified: true }];
+  const result = scoreText('오류를 다시 재현했습니다.', { facts });
+  assert.deepEqual(result.factIds, ['F-1']);
+  assert.equal(result.axes.specificity_deficit, 20);
+});
+
+test('number order is checked without units or spaces around Korean particles', () => {
+  const facts = [{ id: 'F-1', text: '주문 조회 p95를 120에서85로 낮췄습니다.', verified: true }];
+  assert.equal(scoreText('주문 조회의 p95를 120에서 85로 줄였습니다.', { facts }).axes.specificity_deficit, 30);
+  assert.equal(scoreText('주문 조회 p95를 85에서120으로 낮췄습니다.', { facts }).axes.specificity_deficit, 40);
+});
+
+test('an explicit personal action performed on a team stays distinct from colleagues’ actions', () => {
+  const text = '팀에서 제가 주문 조회 p95를 120ms에서 85ms로 줄였습니다.';
+  const source = '제가 주문 조회 p95를 120ms에서 85ms로 낮췄습니다.';
+  const fact = { id: 'F-1', text: source, verified: true };
+  assert.ok(scoreText(text, { facts: [fact] }).factIds.includes(fact.id));
+  const teamFact = { ...fact, text: source.replace('제가', '동료들이') };
+  assert.equal(scoreText(text, { facts: [teamFact] }).axes.specificity_deficit, 40);
+});
+
+test('a specific identifier can support an action after rephrasing', () => {
+  const facts = [{ id: 'F-1', text: 'orderLookup을 구현했습니다.', verified: true }];
+  assert.equal(scoreText('orderLookup 모듈을 개발했습니다.', { facts }).axes.specificity_deficit, 30);
+});
+
+const filler = '수정 내용을 설명하는 문장과 앞서 보관한 작업 노트를 읽고 관련된 맥락을 문단에 보충합니다'.repeat(7);
+
+test('repeated paragraph openers highlight the exact Korean phrase and count each sentence once', () => {
+  const repeated = '또한, 먼저 로그를 작성했습니다. 또한 기록을 다시 작성했습니다. 또한 대조표를 작성했습니다.';
+  const text = `😀 앞선 과정을 정리합니다.\r\n\r\n${repeated} ${filler}.`;
+  const { highlights, axes } = scoreText(text);
+  assert.deepEqual(highlights.filter(h => h.rule === 'repeated_connector').map(h => [...text].slice(h.start, h.end).join('')), ['또한', '또한', '또한']);
+  assert.equal(axes.pattern, 18);
+  const split = repeated.replaceAll('. ', '.\r\n\r\n');
+  assert.ok(!scoreText(`${split} ${filler}.`).highlights.some(h => h.rule === 'repeated_connector'));
+  assert.ok(!scoreText(repeated).highlights.some(h => h.rule === 'repeated_connector'));
+});
+
+test('abstract phrases are reported without duplicating a sentence penalty and concrete behavior can contextualize them', () => {
+  const first = '이를 통해 인사이트를 도출하고 역량을 함양했습니다.';
+  const unsupported = `${first} ${filler}.`;
+  const { highlights, axes } = scoreText(unsupported);
+  assert.deepEqual(highlights.filter(h => h.rule === 'abstract_phrase').map(h => [...unsupported].slice(h.start, h.end).join('')), ['인사이트를 도출', '역량을 함양']);
+  assert.equal(axes.cliche, 15);
+  const supported = `${first} 주문 조회 인덱스를 수정해 지연을 120ms에서 85ms로 줄였습니다. ${filler}.`;
+  assert.ok(!scoreText(supported).highlights.some(h => h.rule === 'abstract_phrase'));
+  assert.ok(scoreText(`${first}\r\n\r\n${filler}.`).highlights.some(h => h.rule === 'abstract_phrase'));
+  assert.ok(!scoreText(first).highlights.some(h => h.rule === 'abstract_phrase'));
+});
+
+test('uniform sentence lengths are flagged in long paragraphs and skipped for uneven prose, lists, and quotations', () => {
+  const sentence = '개별 기록을 대조하며 공개된 자료에 적힌 순서가 실무 기록과 일치하는지 동료와 함께 차분하게 확인했습니다.';
+  const prose = Array(6).fill(sentence).join(' ');
+  assert.equal(scoreText(prose).abstain, false);
+  assert.ok(scoreText(prose).highlights.some(h => h.rule === 'uniform_sentence_lengths'));
+  const uneven = Array.from({ length: 6 }, (_, i) => i % 2 === 0 ? sentence + ' 다시 읽습니다.' : sentence).join(' ');
+  assert.ok(!scoreText(uneven).highlights.some(h => h.rule === 'uniform_sentence_lengths'));
+  for (const prefix of ['- ', '> ']) {
+    const marked = Array(6).fill(prefix + sentence).join('\n');
+    assert.ok(!scoreText(marked).highlights.some(h => h.rule === 'uniform_sentence_lengths'));
+  }
+});

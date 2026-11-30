@@ -1,6 +1,11 @@
 import { researchContext } from "./research.js";
+import { download } from "./export-file.js";
 
 const cache = new WeakMap();
+export function getCachedReviewReport(workspace) {
+  return cache.get(workspace);
+}
+
 const cloudModels = {anthropic:"claude-haiku-4-5-20251001",openai:"gpt-4.1-mini-2025-04-14",gemini:"gemini-2.5-flash-lite"};
 const isCloud = provider => Object.hasOwn(cloudModels, provider);
 import rubric from "./rubric.json" with { type: "json" };
@@ -132,31 +137,92 @@ export function serializeReviewReport(report) {
   return json;
 }
 
+function markedAnswer(answer, deductions) {
+  const chars = Array.from(answer.text);
+  const spans = deductions.filter(d => d.answerId === answer.id && quoteParts(answer.text, d));
+  const offsets = [...new Set([0, chars.length, ...spans.flatMap(span => [span.start, span.end])])].sort((a,b) => a-b);
+  return offsets.slice(0,-1).map((start,i) => {
+    const end = offsets[i+1];
+    const text = esc(chars.slice(start,end).join(""));
+    const hits = spans.filter(span => span.start <= start && span.end >= end);
+    if (!hits.length) return text;
+    return `<mark data-level="${hits.some(span => span.level === "L1") ? "risk" : "warn"}">${text}</mark>`;
+  }).join("");
+}
+
+const reviewTabs = [
+  { id: "all", label: "전체" },
+  { id: "hr", label: "인사팀", roles: ["hr", "editor"], hint: "인사 팀장과 인사 담당자" },
+  { id: "tech", label: "실무 팀장", roles: ["tech"] },
+  { id: "exec", label: "CTO", roles: ["exec"], hint: "보고서의 임원 관점" },
+  { id: "peer", label: "실무 팀원", roles: ["peer"] },
+];
+
+function personaVerdict(persona) {
+  if (!persona.valid || !persona.max) return "평가 불가";
+  if (persona.deductions.length) return "수정 의견";
+  return persona.complete ? "감점 없음" : "부분 평가";
+}
+
+function reviewPane(report, active, stale, editable) {
+  const personas = report.result.personas;
+  const activeTab = reviewTabs.find(tab => tab.id === active);
+  const selected = activeTab.roles ? personas.filter(persona => activeTab.roles.includes(persona.id)) : personas;
+  const deductions = selected.flatMap(p => p.deductions.map(d => ({
+    ...d, level: p.criteria.find(c => c.id === d.criterionId)?.level,
+  })));
+  const incomplete = selected.some(persona => !persona.valid || !persona.complete || !persona.max);
+  const summary = deductions.length
+    ? `의견 ${deductions.length}개 · ${deductions[0].reason}`
+    : incomplete ? "평가 범위 일부 미확인" : "감점 의견 없음";
+  const t = report.result.total;
+  const score = t.value === null ? "유효 점수 없음" : `${t.value} / ${t.max}점`;
+  return `<div class="committee-toolbar">
+    <div class="committee-tabs" role="tablist" aria-label="평가 관점">${reviewTabs.map(tab => `<button type="button" role="tab" id="review-tab-${tab.id}" aria-controls="committee-review-pane" aria-selected="${tab.id===active}" tabindex="${tab.id===active?0:-1}" data-review-role="${tab.id}"${tab.hint ? ` title="${esc(tab.hint)}"` : ""}>${tab.label}</button>`).join("")}</div>
+    <p class="review-summary" role="status" title="${esc(summary)}">${esc(summary)}</p>
+    <div class="committee-report-controls">
+      ${stale ? '<span class="badge warning" role="status">이전 자료</span>' : ""}
+      <button type="button" class="btn ghost" data-report-open aria-label="보고서 상세 · ${esc(score)}" title="${t.complete ? "평가 범위와 계산 근거" : "부분 평가 결과"}">${esc(score)}</button>
+      <button type="button" class="btn secondary" data-download>JSON 받기</button>
+      <button type="button" class="btn secondary" data-settings-open>평가 설정</button>
+    </div>
+    </div>
+    <section id="committee-review-pane" class="review-columns" role="tabpanel" aria-labelledby="review-tab-${active}">
+    <div class="review-original" role="region" aria-label="평가 당시 원문" tabindex="0"><h3>평가 당시 원문</h3>${report.answers.map(a => `<article><h4>${esc(a.title)}</h4><p class="plain-output">${markedAnswer(a, deductions)}</p></article>`).join("")}</div>
+    <div class="review-comments" role="region" aria-label="리뷰 의견" tabindex="0"><h3>리뷰 의견</h3>${selected.map(p => `<article><h4>${esc(p.label)}</h4><p class="metadata">${p.valid && p.max ?`${p.score} / ${p.max}점`:'유효 평가 없음'} · ${p.samples}개 표본${p.range?` · 범위 ${p.range[0]}–${p.range[1]}`:''}</p>
+      ${p.deductions.map((d,i) => {
+        const c=p.criteria.find(c=>c.id===d.criterionId), a=report.answers.find(a=>a.id===d.answerId);
+        return `<section class="committee-deduction"><span class="review-level" data-level="${esc(c.level)}">${esc(c.level)} · ${({L1:'큰 수정',L2:'보완 필요',L3:'부분 보완'})[c.level]}</span><strong>${esc(c.label)}</strong><p class="metadata">${esc(a.title)}</p><blockquote>${esc(d.quote)}</blockquote><p>${esc(d.reason)}</p><p><strong>수정 제안</strong> ${esc(d.fix)}</p>${editable?`<button type="button" class="btn secondary" data-persona="${esc(p.id)}" data-deduction="${i}">문항 작성에서 바로 고치기</button>`:''}</section>`;
+      }).join("")}
+      ${p.deductions.length ? "" : `<p class="metadata">${personaVerdict(p)}</p>`}
+      ${p.criteria.length ? `<details><summary>기준별 평가</summary>${p.criteria.map(c=>`<p>${esc(c.label)} · ${c.level==='not_assessable'?`평가 불가 · ${esc(c.reason)}`:`${esc(c.level)} · ${c.points} / ${c.weight}점`}</p>`).join("")}</details>` : ""}</article>`).join("")}</div></section>`;
+}
+
 function resultHTML(report, stale) {
   const r=report.result, t=r.total;
-  return `<section class="panel committee-results" aria-label="위원회 평가 결과">
-    <div class="section-line"><h2>검토 결과</h2><button type="button" class="btn secondary" data-download>보고서 JSON 받기</button></div>
+  return `<section class="committee-results" aria-label="위원회 평가 결과">
+    <div data-review-pane></div>
+    <dialog class="committee-dialog" aria-labelledby="committee-report-title" data-report-dialog>
+    <div class="dialog-head"><h2 id="committee-report-title">평가 범위와 계산 근거</h2><button type="button" class="btn secondary" data-report-close>닫기</button></div>
     ${stale?'<p class="committee-warning" role="status">원문 또는 채용·포트폴리오 자료가 변경되었습니다. 이전 자료의 결과이며 현재 답변의 점수가 아닙니다.</p>':''}
-    <p>${r.scope==='question'?'문항 평가':`지원서 중 ${report.answers.length} / ${report.questionCount}문항 평가`} · ${esc(report.model)} · ${r.mode==='fast'?'빠른':'심층'} 검토</p>
-    <p class="committee-score">${t.value===null?'유효 점수 없음':`${t.value} / ${t.max}점`} ${t.complete?'':'<span class="badge warning">부분 결과</span>'}</p>
+    <p class="metadata">${r.scope==='question'?'문항 평가':`지원서 중 ${report.answers.length} / ${report.questionCount}문항 평가`} · ${esc(report.model)} · ${r.mode==='fast'?'빠른':'심층'} 검토</p>
+    ${t.complete ? "" : '<p class="committee-warning">평가 가능한 자료에 대한 부분 결과입니다.</p>'}
     <p class="metadata">${t.range?`관측 회차 범위 ${t.range[0]}–${t.range[1]}점 · `:''}동일 기준의 유효 회차 ${t.samples}개. 분모는 해당 회차의 평가 가능한 기준만 합산합니다. 부분 결과를 100점으로 환산하지 않습니다.</p>
     <p>이 점수는 작성 근거의 진단이며 합격 확률이 아닙니다. 동일 모델의 5개 관점은 독립적인 사람 5명의 의견이 아닙니다. 같은 모델로 작성·평가하면 자기 선호가 생길 수 있습니다. 블라인드 처리도 편향을 완전히 없애지는 못합니다.</p>
     <details class="action-details"><summary>15개 기준별 L1–L4 앵커와 자료 범위</summary><p>L1=0%, L2=40%, L3=70%, L4=100%. 적용 가능하나 근거 없음은 L1, 필수 자료 자체가 없으면 사유와 함께 평가 불가로 표시하고 분모에서 제외합니다.</p>${roles.map(role=>`<h3>${esc(role.label)} · ${role.criteria.reduce((n,c)=>n+c.weight,0)}점</h3>${role.criteria.map(c=>`<p><strong>${esc(c.label)} (${c.weight})</strong><br>${Object.entries(c.anchors).map(([l,a])=>`${l}: ${esc(a)}`).join('<br>')}</p>`).join('')}`).join('')}<p>실무 팀장: 답변·채용 요구사항·포트폴리오 / 실무 팀원: 답변·요구사항·포트폴리오 / 인사 팀장: 답변·회사 브리프 / 인사 담당자: 답변·분량 규칙 / 임원: 답변 앞 1,500자 원문 연결 발췌·브리프 요약 (별도 요약·핵심 주장 3개 미제공). Fast는 공유 입력 1회로 접근 격리가 없습니다. Deep은 역할별 독립 호출 3회이며 같은 기준의 실제 회차만 비교합니다. 회차가 2개 이상일 때만 관측 범위를 표시합니다. 아래 근거는 해당 역할의 상위 중앙 표본이므로 총점 중앙 회차와 다를 수 있습니다.</p></details>
     ${r.warnings.map(w=>`<p class="committee-warning">${esc(w)}</p>`).join('')}
-    <div class="committee-personas">${r.personas.map(p=>`<article class="committee-persona"><h3>${esc(p.label)}</h3><p class="committee-persona-score">${p.valid?`${p.score} / ${p.max}점`:'유효 평가 없음'}</p><p class="metadata">${p.samples} / ${r.mode==='fast'?1:3}표본${p.range?` · 범위 ${p.range[0]}–${p.range[1]}`:''}</p>
-      ${p.criteria.map(c=>`<p><strong>${esc(c.label)}</strong> · ${esc(c.level)} · ${c.level==='not_assessable'?`평가 불가 · ${esc(c.reason)}`:`${c.points} / ${c.weight}`}</p>`).join('')}
-      ${p.deductions.map((d,i)=>`<div class="committee-deduction"><button type="button" class="quote-button" data-persona="${esc(p.id)}" data-deduction="${i}" aria-label="감점 원문 보기: ${esc(d.quote)}">“${esc(d.quote)}”</button><p>${esc(d.reason)}</p><p><strong>수정 행동:</strong> ${esc(d.fix)}</p></div>`).join('')}
-    </article>`).join('')}</div>
-    <div data-original tabindex="-1" class="committee-original" aria-live="polite"><p>감점 인용을 선택하면 평가 당시 원문에서 해당 문장을 표시합니다.</p></div>
     <p class="metadata">보고 비용: ${r.usage?.costUsd===null?'불명확 · 제공자 사용 내역 확인':`$${esc(r.usage?.costUsd ?? '미보고')}`} · 전송 기록 ${Array.isArray(r.calls)?r.calls.length:0}건 (모델 확인·토큰 계산 포함)</p>
     <p class="metadata">결과는 이 프로젝트의 탭 메모리에 보관됩니다. 페이지 이동 후에도 남지만 새로고침 전 보고서를 내려받으세요. 가져온 파일은 사용자 제공 자료이며 서버 서명으로 인증되지 않습니다.</p>
+    </dialog>
   </section>`;
 }
 
-export function mountCommittee(stage, {workspace, writerModel = "", onChanged = () => {}}) {
+export function mountCommittee(stage, {workspace, writerModel = "", onChanged = () => {}, onEdit}) {
   let busy=false, report=cache.get(workspace), disposed=false;
-  stage.innerHTML=`<div class="committee form-flow"><section class="panel"><h2>다섯 관점으로 답변 검토</h2><p>확정 답변을 기준으로 근거와 수정 행동을 확인합니다. 점수는 합격 예측이 아닙니다.</p>
-    <form class="form-flow" data-committee-form><fieldset class="committee-fields"><legend>평가 자료와 실행 설정</legend>
+  stage.innerHTML=`<div class="committee">
+    <div data-results></div>
+    <section class="committee-settings"><div class="dialog-head"><h2 id="committee-settings-title">평가 자료와 실행 설정</h2><button type="button" class="btn secondary" data-settings-close hidden>닫기</button></div>
+    <form class="form-flow" data-committee-form><fieldset class="committee-fields" aria-labelledby="committee-settings-title">
     <label class="check-row"><input type="checkbox" name="drafts">확정본이 없는 문항은 저장된 최신 초안 사용 (저장 전 편집은 제외)</label>
     <div class="field-grid"><label class="field"><span>범위</span><select name="scope"><option value="question">선택 문항</option><option value="application">사용 가능한 지원서 문항</option></select></label><label class="field"><span>평가 문항</span><select name="answer"></select></label></div>
     <p data-coverage class="metadata"></p><div class="field-grid"><label class="field"><span>제공자</span><select name="provider"><option value="ollama">Ollama · 설치된 로컬 모델</option><option value="anthropic">Anthropic · 내 API 키</option><option value="openai">OpenAI · 내 API 키</option><option value="gemini">Gemini · 내 API 키</option></select></label><label class="field"><span>모델</span><input name="model" required maxlength="120" placeholder="예: qwen3:8b" autocomplete="off"></label></div>
@@ -170,7 +236,14 @@ export function mountCommittee(stage, {workspace, writerModel = "", onChanged = 
     <label class="check-row"><input name="consent" type="checkbox" required>위 자료와 제공자·모드·예산을 확인했으며 모델 전송에 동의합니다.</label>
     <div><button class="btn primary" type="submit">동의한 자료로 평가 시작</button></div>
     </fieldset></form><p data-review-status role="status" aria-live="polite"></p>
-    <label class="field"><span>이 프로젝트에서 내려받은 보고서 가져오기 (최대 4MiB)</span><input data-import type="file" accept=".json,application/json"></label></section><div data-results></div></div>`;
+    <label class="field"><span>이 프로젝트에서 내려받은 보고서 가져오기 (최대 4MiB)</span><input data-import type="file" accept=".json,application/json"></label></section>
+    <dialog class="committee-dialog" aria-labelledby="committee-settings-title" data-settings-dialog></dialog>
+    </div>`;
+  const committee = stage.querySelector(".committee");
+  const settings = committee.querySelector(".committee-settings");
+  const settingsDialog = committee.querySelector("[data-settings-dialog]");
+  const settingsClose = settings.querySelector("[data-settings-close]");
+  settingsClose.onclick = () => settingsDialog.close();
   const form=stage.querySelector('[data-committee-form]'), fields=form.querySelector('fieldset'), output=stage.querySelector('[data-results]'), status=stage.querySelector('[data-review-status]');
   const el=name=>form.elements.namedItem(name);
   const selected=()=> { const all=reviewAnswers(workspace,el('drafts').checked); return el('scope').value==='question'?all.filter(a=>a.id===el('answer').value):all; };
@@ -191,23 +264,57 @@ export function mountCommittee(stage, {workspace, writerModel = "", onChanged = 
     stage.querySelector('[data-materials]').textContent=JSON.stringify(materials(),null,2);
   }
   let showVersion=0;
-  async function show() {
+  async function show(focusReview=false) {
     const version=++showVersion, current=report;
     const stale=current?await reviewIsStale(workspace,current):false;
     if(disposed || version!==showVersion || current!==report) return;
-    output.innerHTML=report?resultHTML(report,stale):'<section class="panel"><p class="empty-message">아직 평가하지 않았습니다. 모델 연결 없이 점수를 만들지 않습니다.</p></section>';
-    if(!report) return;
-    output.querySelector('[data-download]').onclick=()=> {
-      let json;try {json=serializeReviewReport(report);} catch(error) {status.textContent=error.message;return;}
-      const url=URL.createObjectURL(new Blob([json],{type:'application/json'}));
-      const a=document.createElement('a'); a.href=url; a.download='careerproof-committee-report.json'; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+    if(!current) return;
+    if(settingsDialog.open) settingsDialog.close();
+    if(settings.parentElement !== settingsDialog) settingsDialog.append(settings);
+    settingsClose.hidden = false;
+    committee.classList.add("has-report");
+    output.innerHTML = resultHTML(current, stale);
+    const reportDialog = output.querySelector("[data-report-dialog]");
+    reportDialog.querySelector("[data-report-close]").onclick = () => reportDialog.close();
+    const downloadReport=()=> {
+      let json;try {json=serializeReviewReport(current);} catch(error) {
+        status.textContent=error.message;
+        settingsDialog.showModal();
+        return;
+      }
+      download("careerproof-committee-report.json", json, "application/json;charset=utf-8");
     };
-    output.querySelectorAll('[data-deduction]').forEach(button=>button.onclick=()=> {
-      const d=report.result.personas.find(p=>p.id===button.dataset.persona).deductions[Number(button.dataset.deduction)], a=report.answers.find(a=>a.id===d.answerId), parts=quoteParts(a.text,d), view=output.querySelector('[data-original]');
-      if(!parts) return;
-      view.innerHTML=`<h3>${esc(a.title)} · 평가 당시 원문</h3><p class="plain-output">${esc(parts[0])}<mark>${esc(parts[1])}</mark>${esc(parts[2])}</p>`;
-      view.focus(); view.scrollIntoView({block:'nearest',behavior:'smooth'});
-    });
+    const pane=output.querySelector('[data-review-pane]');
+    function selectRole(id, focus=false) {
+      const scrollTop = pane.querySelector(".review-original")?.scrollTop ?? 0;
+      pane.innerHTML=reviewPane(current,id,stale,!stale && typeof onEdit==='function');
+      pane.querySelector(".review-original").scrollTop = scrollTop;
+      if(focus) pane.querySelector('[aria-selected="true"]').focus();
+    }
+    pane.onkeydown=event=>{
+      const tabs=[...pane.querySelectorAll('[role="tab"]')], index=tabs.indexOf(event.target);
+      if(index<0) return;
+      const next={ArrowRight:(index+1)%tabs.length,ArrowLeft:(index+tabs.length-1)%tabs.length,Home:0,End:tabs.length-1}[event.key];
+      if(next===undefined) return;
+      event.preventDefault(); selectRole(tabs[next].dataset.reviewRole,true);
+    };
+    pane.onclick=async event=>{
+      const tab=event.target.closest('[data-review-role]');
+      if(tab) { selectRole(tab.dataset.reviewRole,true); return; }
+      if(event.target.closest("[data-settings-open]")) { settingsDialog.showModal(); return; }
+      if(event.target.closest("[data-report-open]")) { reportDialog.showModal(); return; }
+      if(event.target.closest("[data-download]")) { downloadReport(); return; }
+      const button=event.target.closest('[data-deduction]');
+      if(!button || !onEdit) return;
+      const d=current.result.personas.find(p=>p.id===button.dataset.persona).deductions[Number(button.dataset.deduction)];
+      const changed=await reviewIsStale(workspace,current);
+      if(disposed || current!==report) return;
+      if(changed) { show(); return; }
+      const answer=reviewAnswers(workspace,current.source.drafts).find(a=>a.id===d.answerId);
+      if(answer && answer.text===current.answers.find(a=>a.id===d.answerId)?.text && quoteParts(answer.text,d))
+        onEdit({questionId:answer.id,revisionId:answer.revisionId,start:d.start,end:d.end,quote:d.quote});
+    };
+    selectRole('all',focusReview);
   }
   form.addEventListener('change',event=> {
     if(event.target.name!=='consent') el('consent').checked=false;
@@ -240,7 +347,7 @@ export function mountCommittee(stage, {workspace, writerModel = "", onChanged = 
       if(!response.ok) throw new Error(result.error?.message || (typeof result.error==='string'?result.error:result.message) || '평가 요청을 처리하지 못했습니다.');
       const next={format:'careerproof-committee-report',version:1,createdAt:new Date().toISOString(),sourceKey,source,questionCount,provider,model,answers:clone(data.answers),result};
       validateReviewReport(next); report=next; cache.set(workspace,report);
-      if(!disposed && stage.contains(form)) {show(); status.textContent='검토가 끝났습니다. 실제 유효 점수와 원문 근거를 확인하세요.';}
+      if(!disposed && stage.contains(form)) {show(true); status.textContent='검토가 끝났습니다. 실제 유효 점수와 원문 근거를 확인하세요.';}
       onChanged();
     } catch(error) {if(!disposed && stage.contains(form)) status.textContent=`${error.message} 자동 재시도하지 않았습니다. 클라우드 요청이었다면 사용 내역을 확인한 뒤 직접 다시 실행하세요.`;}
     finally {delete headers['X-LLM-API-Key']; busy=false; if(!disposed && stage.contains(form)) {fields.disabled=false; stage.querySelector('[data-import]').disabled=false; update();}}
@@ -251,7 +358,7 @@ export function mountCommittee(stage, {workspace, writerModel = "", onChanged = 
       if(file.size>4*1024*1024) throw new Error('보고서는 4MiB 이하여야 합니다.');
       const next=validateReviewReport(JSON.parse(await file.text()));
       if(await reviewIsStale(workspace,next)) throw new Error('현재 프로젝트 자료와 일치하지 않는 보고서입니다. 원래 작업 JSON을 먼저 복원하세요.');
-      report=next; cache.set(workspace,report); show(); status.textContent='원문 근거와 점수 계산을 확인한 사용자 보고서입니다. 서버 인증은 제공하지 않습니다.';
+      report=next; cache.set(workspace,report); show(true); status.textContent='원문 근거와 점수 계산을 확인한 사용자 보고서입니다. 서버 인증은 제공하지 않습니다.';
     } catch(error) {status.textContent=error.message;} finally {event.target.value='';}
   };
   update(); show();

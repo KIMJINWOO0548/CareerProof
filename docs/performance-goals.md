@@ -24,6 +24,39 @@
 
 프로젝트의 오픈소스별 역할과 공식 문서·라이선스 출처는 기존 조사에 정리했다. JSON Resume는 교환 형식, OpenDART는 공시 원자료 제공처이며 해당 연동은 호환성과 출처 보존으로 평가한다. [오픈소스 조사](careerproof-design-v0.2.2.md) · [이전 비교 기록](release-comparison.md)
 
+## 2026년 11월 30일 독립 자료 재평가
+
+기존 평가 파일과 구현을 보지 않은 작성자가 한국어 가상 사례의 정답을 먼저 고정했다. 신규 자료는 충족·부분·누락 각 20건이다. 작업 시작 시 매처(`acaa185a943b0aa9fa1c2332ac4b729f4748b1e086697610eb48c63e81eede97`)로 먼저 실행하고, 실패 원인을 확인한 뒤 같은 파일로 회귀를 검사했다.
+
+| 자료 | 충족 탐지 이전 → 이후 | 잘못된 충족 이전 → 이후 | macro-F1 이전 → 이후 |
+|---|---:|---:|---:|
+| 신규 독립 자료 60건 | 6/20 → 12/20 | 4/40 → 0/40 | 0.637 → 0.859 |
+| 별도 확인 자료 60건 | 10/20 → 10/20 | 7/40 → 1/40 | 0.650 → 0.786 |
+| 기존 독립 자료 60건 | 16/20 → 16/20 | 0/40 → 0/40 | 0.916 → 0.916 |
+| 기존 공개 챌린지 24건 | 4/8 → 4/8 | 0/16 → 0/16 | 0.822 → 0.822 |
+
+신규 자료에서는 기술·행동·대상이 함께 맞는지 확인하고, 기술별 개발 요건과 결합 요건을 구분하도록 보완했다. 조회만 한 SQL은 집계 근거로, 수동 배포는 배포 자동화 근거로, 타인의 작업이나 계획 문구는 본인 수행 근거로 세지 않는다. 별도 확인 자료의 첫 수정본은 충족 탐지 9/20, 잘못된 충족 5/40이었다. 이때 발견한 오류를 보완하고 같은 자료에서 10/20과 1/40을 확인했다. 두 자료 모두 정답을 채점 전에 고정했으며, 표의 마지막 수치는 실패 분석과 수정에 사용한 자료의 회귀 결과다. [신규 60건과 정답](../tests/fixtures/matching-independent-precision-2026-11-30.json) · [별도 확인 60건과 정답](../tests/fixtures/matching-independent-confirmation-2026-11-30.json)
+
+```sh
+node scripts/benchmark-matching.mjs --fixture tests/fixtures/matching-independent-precision-2026-11-30.json
+node scripts/benchmark-matching.mjs --fixture tests/fixtures/matching-independent-confirmation-2026-11-30.json
+```
+
+## 2026년 11월 30일 공개 자료 회귀 결과
+
+기준 커밋 `1b52314`에서 확장한 매처는 PostgreSQL·Redis 등의 기술어, 수행 여부와 같은 작업에 속하는 조건을 확인한다. 표는 동일한 공개 가상 사례에서 이전과 새 구현을 비교한 값이다.
+
+| 자료 | macro-F1 | 근거 부족을 충족으로 오인 | 실제 충족 요건을 찾은 수 |
+|---|---:|---:|---:|
+| 규칙 개발용 30건 | 1.000 → 1.000 | 0/21 → 0/21 | 9/9 → 9/9 |
+| 공개 챌린지 24건 | 0.385 → 0.822 | 1/16 → 0/16 | 1/8 → 4/8 |
+
+기술어 언급 평가에서는 기존 긍정 20건을 모두 찾았고 오탐이 4/12에서 0/12로 줄었다. PostgreSQL 튜닝과 OAuth 2.0·JWT 로그인 구현, S3·Lambda 처리 흐름에서 근거를 찾았다. Kubernetes 운영 기간이나 공통 작업이 명시되지 않은 Redis 무효화·Airflow 재실행·Spring Batch 재시작 사례는 사용자 확인으로 남았다. [가상 요건 자료](../tests/fixtures/matching-challenge.json) · [기술어 32건](../tests/fixtures/keyword-reference.json)
+
+별도 작성자가 매처와 기존 평가 파일을 읽기 전에 가상 사례 60건의 정답을 고정했다. SHA-256은 `302b037eff1a6266bebac228850d6f2b53adc59819d638aa037e769a5a7d5b69`다. 기준 커밋 `1b52314`와 첫 평가에서 충족 탐지는 6/20→16/20, macro-F1은 0.324→0.883, 잘못된 충족은 4/40→2/40이었다. 첫 평가는 잘못된 충족 1/40 이하 목표에 미달했다. 실패 두 건을 확인하고 검색·인증 API를 다른 용도의 API와 구분하도록 수정한 뒤 같은 파일을 회귀 검사로 실행하자 충족 탐지 16/20, macro-F1 0.916, 잘못된 충족 0/40이었다. 수정 이후 새 자료의 오탐률은 다시 측정해야 한다. [독립 평가에서 회귀 검사가 된 60건](../tests/fixtures/matching-independent-2026-11-30.json)
+
+25요건 × 120사실 가상 부하로 공고 파싱과 매칭의 합산 시간을 측정했다. Windows 10, Intel i7-6700, Node 26.13.1에서 워밍업 8쌍 후 40쌍을 교대로 실행한 결과 p50은 1.274→1.799ms, p95는 2.207→3.419ms였다. 각 구현의 반복 결과가 동일한지 확인했다.
+
 ## 2026년 11월 28일 측정 결과
 
 ### 공고 요건과 수행 근거
@@ -74,11 +107,13 @@ CareerProof가 지원하는 어휘를 중심으로 고른 소표본이다. Caree
 
 ### 재현
 
-저장소 루트에서 실행한다. 기존 버전과의 시간 비교에는 `17e4c8c`를 포함한 Git 이력이 필요하다. PDF는 `pdftotext`가 설치된 환경에서 생성·추출한다. 경로 `../careerproof-pdf-eval`은 생성물 전용 디렉터리로 사용한다.
+저장소 루트에서 실행한다. 현재 시간 비교는 `1b52314`를 기준으로 사용한다. 11월 28일의 인덱싱 전후 측정은 당시 `87e1696`의 벤치마크로 재현할 수 있다. `--fixture`로 별도 평가 파일을 지정하면 출력에 SHA-256을 기록한다. PDF는 `pdftotext`가 설치된 환경에서 생성·추출한다. 경로 `../careerproof-pdf-eval`은 생성물 전용 디렉터리로 사용한다.
 
 ```sh
 node scripts/benchmark-matching.mjs --dataset development
 node scripts/benchmark-matching.mjs --dataset challenge
+node scripts/benchmark-matching.mjs --fixture tests/fixtures/matching-independent-2026-11-30.json
+node --test tests/research.test.mjs
 git worktree add --detach ../careerproof-before-matching 339cf58
 node scripts/benchmark-matching.mjs --dataset challenge --module ../careerproof-before-matching/frontend/research.js
 node scripts/benchmark-matching.mjs --dataset development --module ../careerproof-before-matching/frontend/research.js

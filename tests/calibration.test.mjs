@@ -51,6 +51,16 @@ test('textarea.value.length를 사용하는 사이트의 이모지 복합문자�
   });
 });
 
+test('NFC 계산을 선택한 문항은 같은 정규화로 사이트 예문을 대조한다', () => {
+  const readings = { spacing: 9, emoji: 6, unit: 3 };
+  assert.equal(matchCalibration(readings).status, 'none');
+  const normalized = matchCalibration(readings, { normalize: 'NFC' });
+  assert.equal(normalized.status, 'matched');
+  assert.equal(normalized.candidates[0].charUnit, 'utf16');
+  assert.equal(normalized.candidates[0].normalize, 'NFC');
+  assert.equal(countText(calibrationProbes.unit, normalized.candidates[0]).chars, readings.unit);
+});
+
 test('소수, 음수, 부울, 지수 표기 및 안전 범위 밖의 숫자를 거절한다', () => {
   for (const value of ['2.5', -1, true, '1e1', 'Infinity', '9007199254740992']) {
     assert.deepEqual(matchCalibration({ spacing: value, emoji: '3' }), { status: 'invalid', candidates: [] });

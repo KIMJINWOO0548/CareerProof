@@ -5,8 +5,8 @@ import { cpus, platform, release } from "node:os";
 import { fileURLToPath } from "node:url";
 import { matchRequirements, parseJobDescription } from "../frontend/research.js";
 
-// Compare the same evidence semantics immediately before and after indexing.
-const baselineCommit = "17e4c8c3a2c604704cf62fddf28bcb4ef21ea5bd";
+// Compare both versions' full local analysis after the matching contract changed.
+const baselineCommit = "1b52314";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const baselineSource = execFileSync("git", ["show", baselineCommit + ":frontend/research.js"], { cwd: root });
 const baseline = await import("data:text/javascript;base64," + baselineSource.toString("base64"));
@@ -20,7 +20,7 @@ function workload(requirementCount, factCount) {
     const example = rows[i % rows.length];
     return { id: "f" + i, text: example.facts.join(" "), source: "가상 기록 " + i, verified: example.verified !== false };
   });
-  return { workspace: { facts, questions: [], research: { jdText } }, requirements: parseJobDescription(jdText).requirements };
+  return { facts, questions: [], research: { jdText } };
 }
 
 function percentiles(times) {
@@ -30,12 +30,14 @@ function percentiles(times) {
 }
 
 function measure(requirementCount, factCount) {
-  const { workspace, requirements } = workload(requirementCount, factCount);
+  const workspace = workload(requirementCount, factCount);
+  const { jdText } = workspace.research;
   const runs = {
-    baseline: () => baseline.matchRequirements(workspace, requirements),
-    current: () => matchRequirements(workspace, requirements),
+    baseline: () => baseline.matchRequirements(workspace, baseline.parseJobDescription(jdText).requirements),
+    current: () => matchRequirements(workspace, parseJobDescription(jdText).requirements),
   };
-  deepStrictEqual(runs.current(), runs.baseline());
+  const outputs = Object.fromEntries(Object.entries(runs).map(([name, run]) => [name, run()]));
+  for (const [name, run] of Object.entries(runs)) deepStrictEqual(run(), outputs[name]);
   const times = { baseline: [], current: [] };
   for (let i = 0; i < samples + 8; i++) {
     for (const name of (i % 2 ? ["current", "baseline"] : ["baseline", "current"])) {
@@ -45,7 +47,11 @@ function measure(requirementCount, factCount) {
       if (i >= 8) times[name].push(elapsed);
     }
   }
-  return { requirements: requirements.length, facts: factCount, outputsEqual: true, baseline: percentiles(times.baseline), current: percentiles(times.current) };
+  return {
+    requirements: requirementCount, facts: factCount, deterministic: true,
+    baseline: { requirements: outputs.baseline.length, ...percentiles(times.baseline) },
+    current: { requirements: outputs.current.length, ...percentiles(times.current) },
+  };
 }
 
 console.log(JSON.stringify({

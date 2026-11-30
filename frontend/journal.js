@@ -5,6 +5,7 @@ const eventNames = {run_state:"실행 상태", iteration_start:"생성 요청", 
 const reasonNames = {none:"", user:"사용자 요청", target_reached:"목표 도달", max_iter:"횟수 한도",
   stagnated:"개선 정체", needs_user_input:"근거 보강 필요", user_stop:"사용자가 종료", cancelled:"사용자가 취소",
   key_required:"키 확인 필요", budget_limit:"예산 한도", invalid_request:"입력 확인 필요", provider_error:"제공자 오류",
+  output_limit:"출력 토큰 한도",
   cost_unknown:"과금 미확인", length:"분량 제한", evidence:"근거 불일치", preservation:"필수 근거 누락",
   no_improvement:"개선 없음", invalid_candidate:"후보 형식 오류", settled:"사용량 정산", input_required:"서버 재시작 · 작업 JSON 복원 필요"};
 const root = "/api/history";

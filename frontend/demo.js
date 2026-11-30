@@ -9,13 +9,18 @@ export function exampleWorkspace() {
     "로그에 명령 식별자를 남기고 재접속 시 이미 처리한 명령을 건너뛰도록 수정했습니다.",
     "수정 후 동일한 조건에서 회귀 테스트 12건을 수행해 중복 전송 여부를 확인했습니다.",
   ];
+  const details = [
+    { category: "문제 재현", technologies: ["C++", "장비 제어"] },
+    { category: "구현", technologies: ["C++", "재접속 처리"] },
+    { category: "검증", technologies: ["회귀 테스트"], quantity: "12건" },
+  ];
   const factIds = notes.map((text, i) => {
-    const fact = addFact(project, { text, source: `${source} · 기록 ${i + 1}` });
+    const fact = addFact(project, { text, source: `${source} · 기록 ${i + 1}`, project: "장비 제어 모듈", ...details[i] });
     return confirmFact(project, fact.id).id;
   });
   const title = "장비 제어 과정에서 해결한 문제와 검증 방법을 기술하세요.";
   const question = addQuestion(project, { title, limit: 800 });
-  saveRevision(project, question.id, { text: notes.join(" "), factIds, baseRevisionId: null });
+  saveRevision(project, question.id, { text: notes.join("\n\n"), factIds, baseRevisionId: null });
   setResearch(project, {
     ...emptyResearch(),
     jdText: `자격요건\n- C++ 장비 제어 개발\n- 회귀 테스트 경험\n우대사항\n- Linux 개발 경험\n지원 문항\n${title} (800자 이내, 공백 포함)`,
