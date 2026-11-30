@@ -56,6 +56,7 @@ ASSETS = {
     "/export-file.js": ("frontend/export-file.js", "text/javascript"),
     "/app.js": ("frontend/app.js", "text/javascript"),
     "/workspace.js": ("frontend/workspace.js", "text/javascript"),
+    "/base-profile.js": ("frontend/base-profile.js", "text/javascript"),
     "/analysis.js": ("frontend/analysis.js", "text/javascript"),
     "/calibration.js": ("frontend/calibration.js", "text/javascript"),
     "/counting-presets.js": ("frontend/counting-presets.js", "text/javascript"),

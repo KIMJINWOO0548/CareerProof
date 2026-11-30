@@ -28,6 +28,12 @@ SESSION = {
         },
     ],
 }
+BASE_PROFILE = {
+    "format": "careerproof-base-profile",
+    "version": 1,
+    "resume": {"name": "가상 지원자"},
+    "facts": [],
+}
 
 
 class DesktopHttpTests(unittest.TestCase):
@@ -112,6 +118,28 @@ class DesktopHttpTests(unittest.TestCase):
             json.loads(self.request("GET", DESKTOP_WORKSPACES)[1]), session
         )
 
+    def test_keeps_base_profile_independently_of_projects(self):
+        session = {
+            **SESSION,
+            "projects": [],
+            "selected": None,
+            "baseProfile": BASE_PROFILE,
+        }
+        self.assertEqual(self.request("POST", DESKTOP_WORKSPACES, session)[0], 200)
+        self.assertEqual(
+            json.loads(self.request("GET", DESKTOP_WORKSPACES)[1]), session
+        )
+        invalid = {**BASE_PROFILE, "facts": [{"verified": False}]}
+        self.assertEqual(
+            self.request(
+                "POST", DESKTOP_WORKSPACES, {**session, "baseProfile": invalid}
+            )[0],
+            422,
+        )
+        self.assertEqual(
+            json.loads(self.request("GET", DESKTOP_WORKSPACES)[1]), session
+        )
+
     def test_restores_a_pipeline_with_more_than_sixteen_projects(self):
         session = json.loads(json.dumps(SESSION))
         original = session["projects"][0]
@@ -134,7 +162,8 @@ class DesktopHttpTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertTrue(cookie.startswith("cp_history_desktop="))
         cookie = cookie.split(";", 1)[0]
-        self.assertEqual(self.request("POST", DESKTOP_WORKSPACES, SESSION)[0], 200)
+        session = {**SESSION, "baseProfile": BASE_PROFILE}
+        self.assertEqual(self.request("POST", DESKTOP_WORKSPACES, session)[0], 200)
         interrupted_write = self.path.with_name(".workspaces-test.tmp")
         interrupted_write.write_bytes(b"partial write")
         self.assertEqual(

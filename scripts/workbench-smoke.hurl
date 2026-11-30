@@ -9,6 +9,12 @@ HTTP 200
 [Asserts]
 header "Content-Type" contains "text/javascript"
 
+GET {{base_url}}/base-profile.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+body contains "applyBaseProfile"
+
 GET {{base_url}}/counting-presets.js
 HTTP 200
 [Asserts]

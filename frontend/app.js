@@ -19,6 +19,7 @@ import { mountStyleTools } from "./style-tools.js";
 import { openAgentDraft } from "./agent-ui.js";
 import { download } from "./export-file.js";
 import { RemoteRun, listRemoteRuns, openRemoteRun, startRemoteRun, deleteRemoteRun } from "./remote-runs.js";
+import { applyBaseProfile, baseProfileFromWorkspace, normalizeBaseProfile } from "./base-profile.js";
 import {
   createWorkspace, copyFacts, importResume, addQuestion, setResearch, setResumeProfile, setApplicationState,
   saveRevision, approveRevision, backupWorkspace, restoreWorkspace,
@@ -57,6 +58,7 @@ let modelName = "";
 let needsBackup = false;
 let openingWorker = false;
 const desktopMode = window.careerProofDesktop === true;
+const browserBaseProfileKey = "careerproof-base-profile-v1";
 const desktopEndpoint = "/api/desktop/workspaces";
 const desktopFormat = "careerproof-desktop-session";
 const desktopProjectLimit = 128;
@@ -70,6 +72,8 @@ let desktopTimer;
 let desktopWrite;
 let desktopError = "";
 let lastDesktopTitle = null;
+let baseProfile = desktopMode ? null : readBrowserBaseProfile();
+let unreadableDesktopProfile = null;
 
 function publishDesktopTitle(workspaceReady = false) {
   const host = desktopMode && window.chrome?.webview;
@@ -107,7 +111,7 @@ function trackChanges(workspaceChanged = needsBackup, sessionChanged = true) {
 }
 
 function scheduleDesktopSave() {
-  if (!desktopMode || desktopStarting || !workspace) return;
+  if (!desktopMode || desktopStarting) return;
   desktopVersion += 1;
   if (!desktopReady || desktopPaused) return;
   window.clearTimeout(desktopTimer);
@@ -115,6 +119,7 @@ function scheduleDesktopSave() {
 }
 
 function captureDesktopSession() {
+  const profile = baseProfile ?? unreadableDesktopProfile;
   return {
     format: desktopFormat,
     version: 1,
@@ -139,6 +144,7 @@ function captureDesktopSession() {
       };
     }),
     selected: projects.length ? projects.findIndex(project => project.workspace === workspace) : null,
+    ...(profile ? { baseProfile: profile } : {}),
   };
 }
 
@@ -146,6 +152,8 @@ function restoreDesktopSession(session) {
   const invalidSession = () => { throw new Error("Invalid desktop session"); };
   if (!session || session.format !== desktopFormat || session.version !== 1 ||
       !Array.isArray(session.projects) || session.projects.length > desktopProjectLimit) invalidSession();
+  try { baseProfile = normalizeBaseProfile(session.baseProfile); }
+  catch { unreadableDesktopProfile = session.baseProfile; }
   if (!session.projects.length) {
     if (session.selected !== null) invalidSession();
     return;
@@ -401,6 +409,7 @@ function renderChrome() {
     writing && button("문항 추가", "add-question", "ghost"),
     question && button("편집본 저장", "save", "secondary", true),
     question && button("확정 검토", "approve", "primary", true),
+    ["resume", "facts"].includes(currentPage) && button("내 기본 프로필", "base-profile", "ghost"),
     currentPage !== "export" && button("내보내기", "to-export", "ghost"),
   ].filter(Boolean).join("") : "";
   mountProjectTree(tree, { projects, workspace, activeId, page: currentPage,
@@ -542,11 +551,111 @@ function createProjectForm(includeDemo = false) {
   return `<form id="create-form" class="form-flow">
     ${field("회사명", "company", 'required maxlength="120" placeholder="지원할 회사 이름" autocomplete="off"')}
     ${field("지원 직무", "role", 'required maxlength="120" placeholder="예: 장비 제어 소프트웨어 개발" autocomplete="off"')}
+    <div data-base-profile-choice ${baseProfile ? "" : "hidden"}>${baseProfileChoice()}</div>
     ${sources.length ? `<label class="field"><span>다른 프로젝트의 확인된 사실 복사</span><select name="factSource">
-      <option value="">빈 원장으로 시작</option>${factSourceOptions(sources, true)}</select></label>` : ""}
+      <option value="">복사할 프로젝트 없음</option>${factSourceOptions(sources, true)}</select></label>` : ""}
     <div class="cta-row"><button class="btn primary" type="submit">프로젝트 만들기</button>
       ${includeDemo ? button("가상 지원서로 체험", "demo") : ""}</div>
   </form>`;
+}
+
+function baseProfileSummary(profile) {
+  return [profile.resume && "이력서", profile.facts.length && `확인한 사실 ${profile.facts.length}건`]
+    .filter(Boolean).join(" · ");
+}
+
+function baseProfileChoice() {
+  if (!baseProfile) return "";
+  return `<label class="check-row"><input type="checkbox" name="useBaseProfile" aria-describedby="base-profile-summary">
+      내 기본 프로필 불러오기</label>
+    <p class="metadata" id="base-profile-summary">${baseProfileSummary(baseProfile)}</p>`;
+}
+
+function refreshBaseProfileChoice() {
+  const choice = (dialog.open ? dialog : stage).querySelector("[data-base-profile-choice]") ??
+    stage.querySelector("[data-base-profile-choice]");
+  if (!choice) return;
+  const wasChecked = choice.querySelector("input")?.checked;
+  choice.hidden = !baseProfile;
+  choice.innerHTML = baseProfileChoice();
+  if (baseProfile && wasChecked) choice.querySelector("input").checked = true;
+}
+
+function readBrowserBaseProfile() {
+  try { return normalizeBaseProfile(JSON.parse(localStorage.getItem(browserBaseProfileKey))); }
+  catch { return null; }
+}
+
+if (!desktopMode) window.addEventListener("storage", event => {
+  if (event.storageArea !== localStorage || (event.key !== null && event.key !== browserBaseProfileKey)) return;
+  baseProfile = readBrowserBaseProfile();
+  refreshBaseProfileChoice();
+});
+
+async function storeBaseProfile(profile) {
+  if (desktopMode) {
+    if (!desktopReady || desktopPaused) throw new Error("앱의 로컬 프로필 저장을 사용할 수 없습니다.");
+    const previous = baseProfile;
+    const unreadable = unreadableDesktopProfile;
+    baseProfile = profile;
+    unreadableDesktopProfile = null;
+    scheduleDesktopSave();
+    refreshUnloadGuard();
+    if (!await flushDesktopSession()) {
+      baseProfile = previous;
+      unreadableDesktopProfile = unreadable;
+      scheduleDesktopSave();
+      throw new Error(desktopError || "내 기본 프로필을 저장하지 못했습니다.");
+    }
+  } else {
+    try {
+      if (profile) localStorage.setItem(browserBaseProfileKey, JSON.stringify(profile));
+      else localStorage.removeItem(browserBaseProfileKey);
+    } catch {
+      throw new Error("브라우저의 사이트 저장소를 사용할 수 없습니다.");
+    }
+    baseProfile = profile;
+  }
+  refreshBaseProfileChoice();
+}
+
+function openBaseProfile() {
+  const profile = workspace && baseProfileFromWorkspace(workspace);
+  const location = desktopMode ? "이 기기" : "이 브라우저";
+  const isSaved = baseProfile || unreadableDesktopProfile;
+  openDialog("내 기본 프로필", `<div class="form-flow">
+    <p>저장된 이력서와 확인한 사실을 ${location}의 기본 프로필에 담아 새 프로젝트로 복사할 수 있습니다.</p>
+    <p class="metadata">${baseProfile ? `저장됨 · ${baseProfileSummary(baseProfile)}` :
+      isSaved ? "저장한 기본 프로필을 읽을 수 없습니다. 교체하거나 삭제하세요." : "저장된 기본 프로필이 없습니다."}</p>
+    <p class="metadata">${profile ? `현재 프로젝트 · ${baseProfileSummary(profile)}` : "이력서나 확인한 사실이 있는 프로젝트를 먼저 여세요."}</p>
+    <div class="cta-row">
+      ${button(isSaved ? "현재 프로젝트로 교체" : "현재 프로젝트에서 저장", "save-base-profile", "primary", !profile)}
+      ${isSaved ? button("기본 프로필 삭제", "remove-base-profile", "ghost") : ""}
+    </div>
+  </div>`, modal => {
+    const controls = [...modal.querySelectorAll("button")].filter(control => !control.disabled);
+    const closeDuringSave = event => event.preventDefault();
+    const update = async (next, message) => {
+      for (const control of controls) control.disabled = true;
+      modal.addEventListener("cancel", closeDuringSave);
+      try {
+        await storeBaseProfile(next);
+        dialog.close();
+        tell(message);
+      } catch (error) {
+        showError(error);
+      } finally {
+        modal.removeEventListener("cancel", closeDuringSave);
+        for (const control of controls) control.disabled = false;
+      }
+    };
+    modal.querySelector('[data-action="save-base-profile"]').onclick = () =>
+      update(profile, "내 기본 프로필을 저장했습니다.");
+    const remove = modal.querySelector('[data-action="remove-base-profile"]');
+    if (remove) remove.onclick = () => {
+      if (window.confirm("저장한 기본 프로필을 삭제할까요?")) void update(null, "내 기본 프로필을 삭제했습니다.");
+    };
+  });
 }
 
 function factSourceProjects(verifiedOnly = false) {
@@ -1402,12 +1511,15 @@ function handleSubmit(form) {
   switch (form.id) {
     case "create-form": {
       const next = createWorkspace({company: data.get("company"), role: data.get("role")});
+      const profile = data.has("useBaseProfile") ? baseProfile : null;
+      if (profile) applyBaseProfile(next, profile);
       const selection = data.get("factSource");
       const source = selection ? projects[Number(selection)]?.workspace : undefined;
       const copied = source ? copyFacts(next, source, source.facts.filter(fact => fact.verified).map(fact => fact.id)) : [];
       setWorkspace(next, true);
       if (dialog.open) dialog.close();
-      tell(copied.length ? `프로젝트를 만들고 확인된 사실 ${copied.length}건을 복사했습니다.` :
+      tell(profile ? `내 기본 프로필을 불러왔습니다. ${baseProfileSummary(profile)}${copied.length ? ` · 다른 프로젝트의 사실 ${copied.length}건 추가` : ""}` :
+        copied.length ? `프로젝트를 만들고 확인된 사실 ${copied.length}건을 복사했습니다.` :
         "프로젝트를 만들었습니다. 작성에 사용할 경험을 추가하세요.");
       break;
     }
@@ -1456,6 +1568,7 @@ async function handleAction(action) {
     }
     case "print": window.print(); break;
     case "restore": restoreFile.click(); break;
+    case "base-profile": openBaseProfile(); break;
     case "new-project":
       if (workspace) openDialog("새 지원 프로젝트", createProjectForm());
       else stage.querySelector('#create-form [name="company"]').focus();
@@ -1611,6 +1724,7 @@ function mountCommands() {
   function fill() {
     const commands = [
       { title: "새 프로젝트", execute: () => handleAction("new-project") },
+      { title: "내 기본 프로필", execute: openBaseProfile },
       { title: "작업 JSON 열기", execute: () => handleAction("restore") },
       ...Object.entries(titles).filter(() => workspace).map(([key, title]) => ({ title, execute: () => goto(key) })),
       ...projects.flatMap((project, index) => project.workspace.questions.map(question => ({
@@ -1816,11 +1930,15 @@ function mountRecovery() {
     }
   };
 }
+document.querySelector("#base-profile-manage").onclick = () => {
+  try { openBaseProfile(); }
+  catch (error) { showError(error); }
+};
 document.querySelector("#privacy-erase").onclick = () => {
   if (desktopStarting) return;
   openDialog(desktopMode ? "이 앱의 작업과 기록 삭제" : "이 브라우저의 작업과 기록 삭제", `
-    ${desktopMode ? `<p>이 앱에 열린 모든 프로젝트와 편집 내용, 로컬 프로젝트 파일, 서버 작업 원본·추천본·전체 실행 기록을 삭제합니다. 내려받은 JSON·TXT 파일은 별도로 정리하세요. 삭제한 작업은 복구할 수 없습니다.</p>` : `
-    <p>이 탭에 열린 모든 프로젝트와 편집 내용, 이 브라우저 소유자의 서버 작업 원본·추천본·전체 실행 기록(목록에 보이지 않는 기록 포함)을 삭제합니다. 복구할 수 없습니다.</p>
+    ${desktopMode ? `<p>이 앱에 열린 모든 프로젝트와 편집 내용, 내 기본 프로필, 로컬 프로젝트 파일, 서버 작업 원본·추천본·전체 실행 기록을 삭제합니다. 내려받은 JSON·TXT 파일은 별도로 정리하세요. 삭제한 작업은 복구할 수 없습니다.</p>` : `
+    <p>이 탭에 열린 모든 프로젝트와 편집 내용, 내 기본 프로필, 이 브라우저 소유자의 서버 작업 원본·추천본·전체 실행 기록(목록에 보이지 않는 기록 포함)을 삭제합니다. 복구할 수 없습니다.</p>
     <p>다른 탭의 편집 내용과 내려받은 JSON·TXT 파일은 삭제되지 않습니다. 다른 탭을 닫아야 그 탭의 메모리가 비워지며, 열어 둔 탭은 기록을 다시 만들 수 있습니다. 브라우저 소유자 쿠키는 유지합니다.</p>`}
     <p>초안·위원회 재시도 응답은 소유자별 삭제가 불가능하여 서버 RAM에서 완료 후 최대 10분간 남습니다. 삭제는 제공자 과금·요청을 취소하지 않습니다. 미확인 비용 기록도 삭제되므로 제공자 사용 내역을 별도로 확인하세요.</p>
     <label class="field"><span><input type="checkbox" id="privacy-consent"> 삭제 범위와 미확인 비용 기록의 삭제를 이해했으며 전체 삭제에 동의합니다.</span></label>
@@ -1859,6 +1977,10 @@ document.querySelector("#privacy-erase").onclick = () => {
         eraseRejected = !response.ok;
         const result = await response.json();
         if (!response.ok || result.deleted !== true) throw new Error(result.error || "삭제를 완료하지 못했습니다.");
+        if (!desktopMode) {
+          try { await storeBaseProfile(null); }
+          catch (failure) { if (baseProfile) throw failure; }
+        }
         window.removeEventListener("beforeunload", warnBeforeUnload);
         // A fresh document clears every module's editor, report and retry cache.
         window.location.replace(window.location.pathname);
@@ -1887,7 +2009,7 @@ mountRecovery();
 mountCommands();
 if (desktopMode) {
   document.querySelector("#workspace-privacy .metadata").textContent =
-    "이 기기의 프로젝트와 앱의 서버 작업·실행 기록을 삭제합니다. 내려받은 파일은 별도로 정리하세요.";
+    "이 기기의 프로젝트와 내 기본 프로필, 앱의 서버 작업·실행 기록을 삭제합니다. 내려받은 파일은 별도로 정리하세요.";
   document.body.inert = true;
   stage.textContent = "로컬 프로젝트를 불러오는 중…";
   const desktopLoad = loadDesktopSession().then(() => {

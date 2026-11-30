@@ -8,6 +8,7 @@ from threading import Lock
 
 SESSION_LIMIT = 32 * 1024 * 1024
 PROJECT_LIMIT = 128
+BASE_PROFILE_FACT_LIMIT = 500
 SESSION_FORMAT = "careerproof-desktop-session"
 SESSION_PAGES = {
     "writer",
@@ -31,9 +32,10 @@ class DesktopStateError(Exception):
 def validate_session(session):
     """Check the desktop envelope. The editor validates workspace internals."""
     error = DesktopStateError(422, "저장할 데스크톱 프로젝트 형식을 확인하세요.")
+    required = {"format", "version", "projects", "selected"}
     if (
         not isinstance(session, dict)
-        or set(session) != {"format", "version", "projects", "selected"}
+        or not required <= session.keys() <= required | {"baseProfile"}
         or session["format"] != SESSION_FORMAT
         or type(session["version"]) is not int
         or session["version"] != 1
@@ -46,6 +48,26 @@ def validate_session(session):
         raise error
     if not projects and selected is not None:
         raise error
+    if "baseProfile" in session:
+        profile = session["baseProfile"]
+        if (
+            not isinstance(profile, dict)
+            or set(profile) != {"format", "version", "resume", "facts"}
+            or profile["format"] != "careerproof-base-profile"
+            or type(profile["version"]) is not int
+            or profile["version"] != 1
+            or (
+                profile["resume"] is not None
+                and not isinstance(profile["resume"], dict)
+            )
+            or not isinstance(profile["facts"], list)
+            or len(profile["facts"]) > BASE_PROFILE_FACT_LIMIT
+            or any(
+                not isinstance(fact, dict) or fact.get("verified") is not True
+                for fact in profile["facts"]
+            )
+        ):
+            raise error
     for item in projects:
         if (
             not isinstance(item, dict)
