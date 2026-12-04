@@ -46,11 +46,16 @@ jobs:
           node-version: '22'
       - name: Install Hurl and Poppler for Linux checks
         run: |
-          package=hurl_8.1.0_amd64.deb
+          sudo apt-get update
+          sudo apt-get install --yes poppler-utils
+          distribution=hurl-8.1.0-x86_64-unknown-linux-gnu
           release=https://github.com/Orange-OpenSource/hurl/releases/download/8.1.0
-          curl --fail --silent --show-error --location --remote-name "$release/$package"
-          printf '%s  %s\n' 'c56222c8923d3940533ac3d7085f66cb6fa6c05639f33aaeef8d857ab70622f9' "$package" | sha256sum --check
-          sudo apt-get install --yes "./$package" poppler-utils
+          archive="$RUNNER_TEMP/$distribution.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 --output "$archive" "$release/$distribution.tar.gz"
+          printf '%s  %s\n' 'b497e7ab328100c507f1f3323ebe7cc5990d831ae4f9473b74d40b02971da4ca' "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/$distribution/bin/hurl" --version
+          printf '%s\n' "$RUNNER_TEMP/$distribution/bin" >> "$GITHUB_PATH"
       - name: Check Linux workers and attachment parsing
         run: python -m unittest tests.test_mcp_http tests.test_builder_mcp_inputs -v
       - name: Replay builder prompt fixtures
