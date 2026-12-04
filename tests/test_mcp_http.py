@@ -158,6 +158,15 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(
             match["requirements"][0]["evidence"][0]["factId"], candidate["id"]
         )
+        (card,) = match["cards"]
+        self.assertEqual(card["requirementId"], requirements[0]["id"])
+        self.assertEqual(card["postingQuote"], requirements[0]["text"])
+        (citation,) = card["evidence"]
+        self.assertEqual(citation["factId"], candidate["id"])
+        self.assertTrue(citation["verified"])
+        self.assertEqual(
+            candidate["text"][citation["start"] : citation["end"]], citation["quote"]
+        )
         prefix = "직접 수행한 작업입니다. "
         before = prefix + original.replace("12건", "13건")
         review = {
@@ -183,9 +192,37 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(after, prefix + original)
         review["answers"][0]["text"] = after
         self.success("committee_review", review)
-        checked = self.success("style_check", {"text": after, "facts": facts})
+        checked = self.success(
+            "style_check",
+            {
+                "text": after,
+                "facts": facts,
+                "revision": {
+                    "answerId": "a1",
+                    "baseText": before,
+                    "baseDigest": flagged["draftDigest"],
+                    "requirements": requirements,
+                    "edits": [
+                        {
+                            "start": finding["start"],
+                            "end": finding["end"],
+                            "before": finding["claim"],
+                            "after": finding["replacement"],
+                            "factIds": [citation["factId"]],
+                            "requirementIds": [card["requirementId"]],
+                        }
+                    ],
+                },
+            },
+        )
         self.assertEqual(checked["numericEvidence"]["status"], "matched")
         self.assertIsNone(checked["numericEvidence"]["checks"][0]["code"])
+        self.assertEqual(checked["revisionCheck"]["answerId"], "a1")
+        self.assertEqual(checked["revisionCheck"]["status"], "checked")
+        (verified_edit,) = checked["revisionCheck"]["edits"]
+        self.assertEqual(verified_edit["status"], "numeric_verified")
+        self.assertEqual(verified_edit["factIds"], [candidate["id"]])
+        self.assertEqual(verified_edit["requirementIds"], [card["requirementId"]])
         return posting
 
     @unittest.skipUnless(
@@ -204,13 +241,15 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(posting["requirements"][0]["role"], "Backend")
         self.assertEqual(posting["requirements"][0]["category"], "qualifications")
 
+    @patch.dict(server.DEADLINES, style_check=10)
     def test_oversized_evidence_can_be_rechecked_as_one_paragraph(self):
         from tests.test_builder_mcp_analysis import fact
 
-        details = "안전 인터록 장비 상태와 보호 시스템 내부 설비 구조 점검 " * 9
-        sentence = f"제가 {details}시험 12건을 수행했습니다."
+        # Isolate the response size limit from cold worker startup time.
+        details = "장비" * 1200
+        sentence = f"제가 {details} 인터록 시험 12건을 수행했습니다."
         facts = [fact(sentence, f"f{i}") for i in range(40)]
-        full_text = "\n\n".join([sentence] * 32)
+        full_text = f"{sentence}\n\n{sentence}"
         result = self.call("style_check", {"text": full_text, "facts": facts}).json()[
             "result"
         ]

@@ -496,7 +496,7 @@
   },
   {
     "name": "match_requirements",
-    "description": "선택한 직무의 요건과 이력서 근거를 비교해 요건별 상태, 인용, 부족한 용어와 보완 질문을 반환합니다.",
+    "description": "선택한 직무의 요건과 이력서 근거를 대조하고, 공고와 이력서 인용이 연결된 요건 카드와 보완 질문을 반환합니다.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -513,6 +513,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 100000
+        },
+        "selectedRole": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
         },
         "requirements": {
           "type": "array",
@@ -665,11 +670,22 @@
       "properties": {
         "requirements": {
           "type": "array",
-          "minItems": 1,
+          "minItems": 0,
           "maxItems": 60,
           "items": {
             "$ref": "#/$defs/Match"
           }
+        },
+        "cards": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 12,
+          "items": {
+            "$ref": "#/$defs/RequirementCard"
+          }
+        },
+        "coverage": {
+          "$ref": "#/$defs/MatchCoverage"
         },
         "gaps": {
           "type": "array",
@@ -714,7 +730,9 @@
         "requirements",
         "gaps",
         "recommendations",
-        "warnings"
+        "warnings",
+        "cards",
+        "coverage"
       ],
       "additionalProperties": false,
       "$defs": {
@@ -759,6 +777,165 @@
             "status",
             "evidence",
             "missingTerms"
+          ],
+          "additionalProperties": false
+        },
+        "RequirementCard": {
+          "type": "object",
+          "properties": {
+            "requirementId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "responsibilities",
+                "qualifications",
+                "preferred"
+              ]
+            },
+            "role": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 120
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "met",
+                "partial",
+                "missing",
+                "unknown"
+              ]
+            },
+            "postingQuote": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "evidence": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 3,
+              "items": {
+                "$ref": "#/$defs/CardEvidence"
+              }
+            },
+            "question": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 500
+            }
+          },
+          "required": [
+            "requirementId",
+            "category",
+            "role",
+            "status",
+            "postingQuote",
+            "evidence",
+            "question"
+          ],
+          "additionalProperties": false
+        },
+        "CardEvidence": {
+          "type": "object",
+          "properties": {
+            "factId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "quote": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "start": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3999
+            },
+            "end": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4000
+            },
+            "verified": {
+              "type": "boolean"
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 30
+            }
+          },
+          "required": [
+            "factId",
+            "quote",
+            "start",
+            "end",
+            "verified"
+          ],
+          "additionalProperties": false
+        },
+        "MatchCoverage": {
+          "type": "object",
+          "properties": {
+            "scope": {
+              "type": "string",
+              "enum": [
+                "ready",
+                "selection_required",
+                "role_not_found"
+              ]
+            },
+            "selectedRole": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 120
+            },
+            "availableRoles": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 60,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              }
+            },
+            "inputCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 60
+            },
+            "eligibleCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 60
+            },
+            "evaluatedCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 60
+            },
+            "cardCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 12
+            }
+          },
+          "required": [
+            "scope",
+            "selectedRole",
+            "availableRoles",
+            "inputCount",
+            "eligibleCount",
+            "evaluatedCount",
+            "cardCount"
           ],
           "additionalProperties": false
         },
@@ -1111,7 +1288,7 @@
   },
   {
     "name": "style_check",
-    "description": "한국어 초안의 문체와 분량을 점검하고, 확인된 사실과 시험 횟수를 대조합니다. 문체 점수를 보류한 경우에도 수치 대조 결과를 반환합니다.",
+    "description": "한국어 초안의 문체와 분량, 확인된 시험 횟수를 대조합니다. 수정본과 이전 초안이 들어오면 변경 위치와 근거를 검증합니다.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1138,6 +1315,9 @@
         },
         "limits": {
           "$ref": "#/$defs/Limits"
+        },
+        "revision": {
+          "$ref": "#/$defs/Revision"
         }
       },
       "required": [
@@ -1250,6 +1430,150 @@
             "skills",
             "other"
           ]
+        },
+        "Revision": {
+          "type": "object",
+          "properties": {
+            "answerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "baseText": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16000
+            },
+            "baseDigest": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "minLength": 64,
+              "maxLength": 64
+            },
+            "requirements": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 60,
+              "items": {
+                "$ref": "#/$defs/Requirement"
+              }
+            },
+            "edits": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 3,
+              "items": {
+                "$ref": "#/$defs/RevisionEdit"
+              }
+            }
+          },
+          "required": [
+            "answerId",
+            "baseText",
+            "baseDigest",
+            "requirements",
+            "edits"
+          ],
+          "additionalProperties": false
+        },
+        "RevisionEdit": {
+          "type": "object",
+          "properties": {
+            "start": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 16000
+            },
+            "end": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 16000
+            },
+            "before": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 16000
+            },
+            "after": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 16000
+            },
+            "factIds": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "uniqueItems": true
+            },
+            "requirementIds": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 60,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "start",
+            "end",
+            "before",
+            "after",
+            "factIds",
+            "requirementIds"
+          ],
+          "additionalProperties": false
+        },
+        "Requirement": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "responsibilities",
+                "qualifications",
+                "preferred",
+                "questions",
+                "context"
+              ]
+            },
+            "role": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 120
+            },
+            "section": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            }
+          },
+          "required": [
+            "id",
+            "text",
+            "category",
+            "role",
+            "section"
+          ],
+          "additionalProperties": false
         }
       }
     },
@@ -1259,6 +1583,15 @@
       "properties": {
         "version": {
           "const": "ko-rules-3-py"
+        },
+        "draftDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "revisionCheck": {
+          "$ref": "#/$defs/RevisionCheck"
         },
         "abstain": {
           "type": "boolean"
@@ -1459,7 +1792,8 @@
         "questions",
         "counts",
         "warnings",
-        "numericEvidence"
+        "numericEvidence",
+        "draftDigest"
       ],
       "additionalProperties": false,
       "if": {
@@ -1493,6 +1827,109 @@
         }
       },
       "$defs": {
+        "RevisionCheck": {
+          "type": "object",
+          "properties": {
+            "answerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "checked",
+                "review_required",
+                "stale"
+              ]
+            },
+            "edits": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 3,
+              "items": {
+                "$ref": "#/$defs/RevisionFinding"
+              }
+            }
+          },
+          "required": [
+            "answerId",
+            "status",
+            "edits"
+          ],
+          "additionalProperties": false
+        },
+        "RevisionFinding": {
+          "type": "object",
+          "properties": {
+            "start": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 16000
+            },
+            "end": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 16000
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "numeric_verified",
+                "source_quote",
+                "review_required"
+              ]
+            },
+            "code": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "BASE_DIGEST_MISMATCH",
+                    "BEFORE_MISMATCH",
+                    "CANDIDATE_MISMATCH",
+                    "UNCONFIRMED_EVIDENCE",
+                    "CLAIM_REVIEW_REQUIRED"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "factIds": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 40,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "uniqueItems": true
+            },
+            "requirementIds": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 60,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "start",
+            "end",
+            "status",
+            "code",
+            "factIds",
+            "requirementIds"
+          ],
+          "additionalProperties": false
+        },
         "Highlight": {
           "type": "object",
           "properties": {

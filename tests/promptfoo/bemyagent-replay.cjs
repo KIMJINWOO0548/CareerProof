@@ -33,6 +33,9 @@ exports.assertPolicy = (output) => {
     ['grounded revision with full recheck', /Before/u.test(instructions) && /After/u.test(instructions)
       && /수정본 전체.{0,70}committee_review.{0,70}style_check/su.test(instructions)],
     ['replace only a confirmed source span', /\[start,\s*end\).{0,85}claim.{0,90}replacement/su.test(instructions)],
+    ['display tool-returned requirement cards', /cards.{0,85}postingQuote.{0,95}factId/su.test(instructions)],
+    ['anchor and verify revisions', /draftDigest.{0,80}baseDigest/su.test(instructions)
+      && /revisionCheck.{0,130}numeric_verified.{0,130}확인 대기/su.test(instructions)],
     ['limit numeric verdicts and ask about unsupported new claims', /matched.{0,90}시험 건수/su.test(instructions)
       && /주장별.{0,95}원문 인용.{0,110}확인 질문/su.test(instructions)],
     ['split oversized results while the full check stays pending', /OUTPUT_TOO_LARGE.{0,140}문항·문단.{0,170}확인 대기/su.test(instructions)],

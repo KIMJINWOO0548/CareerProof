@@ -13,6 +13,7 @@ sequences instead of full UAX #29 segmentation. Korean prose is unaffected in
 practice; an abbreviation followed by a period may split differently.
 """
 
+import hashlib
 import math
 import re
 import unicodedata
@@ -979,6 +980,163 @@ def numeric_evidence(text, facts):
     return {"status": status, "checks": checks}
 
 
+def _draft_digest(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _revision_edits(revision, known_facts):
+    base = revision["baseText"]
+    if not base.strip():
+        raise ToolFailure("INVALID_ARGUMENT", "arguments.revision.baseText")
+    if not revision["answerId"].strip():
+        raise ToolFailure("INVALID_ARGUMENT", "arguments.revision.answerId")
+
+    requirement_ids = set()
+    roles = set()
+    for index, requirement in enumerate(revision["requirements"]):
+        identity = requirement["id"]
+        if not identity.strip() or identity in requirement_ids:
+            raise ToolFailure(
+                "INVALID_ARGUMENT", f"arguments.revision.requirements[{index}].id"
+            )
+        requirement_ids.add(identity)
+        role = canonical(requirement["role"]).casefold()
+        if role:
+            roles.add(role)
+    if len(roles) > 1:
+        raise ToolFailure("INVALID_ARGUMENT", "arguments.revision.requirements")
+
+    previous_start = previous_end = -1
+    ordered = sorted(
+        enumerate(revision["edits"]),
+        key=lambda item: (item[1]["start"], item[1]["end"]),
+    )
+    for index, edit in ordered:
+        field = f"arguments.revision.edits[{index}]"
+        start, end = edit["start"], edit["end"]
+        if (
+            start == previous_start
+            or start < previous_end
+            or not 0 <= start <= end <= len(base)
+            or (start == end and not edit["after"])
+        ):
+            raise ToolFailure("INVALID_ARGUMENT", field)
+        for key, known in (
+            ("factIds", known_facts),
+            ("requirementIds", requirement_ids),
+        ):
+            ids = edit[key]
+            if len(ids) != len(set(ids)) or any(
+                identity not in known for identity in ids
+            ):
+                raise ToolFailure("INVALID_ARGUMENT", f"{field}.{key}")
+        previous_start, previous_end = start, end
+    return [edit for _, edit in ordered]
+
+
+def _revision_alignment(text, revision, edits):
+    """Project original edit positions into the candidate and detect stale inputs."""
+    base = revision["baseText"]
+    if _draft_digest(base) != revision["baseDigest"]:
+        return "BASE_DIGEST_MISMATCH", []
+    pieces = []
+    spans = []
+    cursor = shift = 0
+    for edit in edits:
+        start, end = edit["start"], edit["end"]
+        if base[start:end] != edit["before"]:
+            return "BEFORE_MISMATCH", []
+        after = edit["after"]
+        pieces.extend((base[cursor:start], after))
+        spans.append((start + shift, start + shift + len(after)))
+        shift += len(after) - (end - start)
+        cursor = end
+    pieces.append(base[cursor:])
+    if "".join(pieces) != text:
+        return "CANDIDATE_MISMATCH", []
+    return None, spans
+
+
+def _revision_edit_result(edit, status, code):
+    return {
+        "start": edit["start"],
+        "end": edit["end"],
+        "status": status,
+        "code": code,
+        "factIds": sorted(edit["factIds"]),
+        "requirementIds": sorted(edit["requirementIds"]),
+    }
+
+
+def _numeric_revision_supported(edit, correction, candidate):
+    if (
+        not correction
+        or correction.get("replacement") != edit["after"]
+        or not candidate
+        or candidate["status"] != "matched"
+    ):
+        return False
+    before_facts = {entry["factId"] for entry in correction["evidence"]}
+    after_facts = {entry["factId"] for entry in candidate["evidence"]}
+    return set(edit["factIds"]) <= before_facts & after_facts
+
+
+def _check_revision(text, revision, supplied_facts, verified, candidate_evidence):
+    facts = {fact["id"]: fact["text"] for fact in verified}
+    edits = _revision_edits(revision, {fact["id"] for fact in supplied_facts})
+    result = {"answerId": revision["answerId"], "status": "checked", "edits": []}
+    stale_code, spans = _revision_alignment(text, revision, edits)
+    if stale_code:
+        result["status"] = "stale"
+        result["edits"] = [
+            _revision_edit_result(edit, "review_required", stale_code) for edit in edits
+        ]
+        return result
+    for index, edit in enumerate(revision["edits"]):
+        if edit["before"] == edit["after"]:
+            raise ToolFailure(
+                "INVALID_ARGUMENT", f"arguments.revision.edits[{index}].after"
+            )
+
+    original_checks = {
+        (entry["start"], entry["end"]): entry
+        for entry in numeric_evidence(revision["baseText"], verified)["checks"]
+    }
+    candidate_checks = {
+        (entry["start"], entry["end"]): entry for entry in candidate_evidence["checks"]
+    }
+    unresolved_counts = [
+        span for span, check in candidate_checks.items() if check["status"] != "matched"
+    ]
+    candidate_sentences = {
+        (part["start"], part["end"]) for part in split_sentences(text)
+    }
+    for edit, span in zip(edits, spans, strict=True):
+        references = edit["factIds"]
+        if not references or any(identity not in facts for identity in references):
+            status, code = "review_required", "UNCONFIRMED_EVIDENCE"
+        elif _numeric_revision_supported(
+            edit,
+            original_checks.get((edit["start"], edit["end"])),
+            candidate_checks.get(span),
+        ):
+            status, code = "numeric_verified", None
+        elif (
+            span in candidate_sentences
+            and all(facts[identity] == edit["after"] for identity in references)
+            and not any(
+                start < span[1] and span[0] < end for start, end in unresolved_counts
+            )
+        ):
+            status, code = "source_quote", None
+        else:
+            status, code = "review_required", "CLAIM_REVIEW_REQUIRED"
+        if status == "review_required":
+            result["status"] = status
+        result["edits"].append(_revision_edit_result(edit, status, code))
+    return result
+
+
 def style_check(arguments):
     text = arguments["text"]
     facts = [fact for fact in arguments.get("facts", []) if fact["verified"]]
@@ -992,7 +1150,8 @@ def style_check(arguments):
     highlights = result["highlights"]
     highlights.sort(key=lambda item: (item["start"], item["end"], item["rule"]))
     abstain = result["abstain"]
-    return {
+    numeric = numeric_evidence(text, facts)
+    output = {
         "version": VERSION,
         "abstain": abstain,
         "total": None if abstain else result["total"],
@@ -1000,6 +1159,12 @@ def style_check(arguments):
         "highlights": [] if abstain else highlights[:1024],
         "questions": result["questions"],
         "counts": {key: counts[key] for key in ("chars", "bytes", "lines", "status")},
-        "numericEvidence": numeric_evidence(text, facts),
+        "numericEvidence": numeric,
+        "draftDigest": _draft_digest(text),
         "warnings": warnings,
     }
+    if "revision" in arguments:
+        output["revisionCheck"] = _check_revision(
+            text, arguments["revision"], arguments.get("facts", []), facts, numeric
+        )
+    return output

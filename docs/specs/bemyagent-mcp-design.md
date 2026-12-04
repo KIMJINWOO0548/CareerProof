@@ -227,18 +227,21 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
 
 ### 4.3 `match_requirements`
 
-선택 직무와 공통 요건의 객체를 보낸다. 후보끼리 비교할 수 있지만, 검증 전·타인 행동·계획·부정문만으로 met가 될 수 없다. 브랜치의 고정 동의어·OR 대안 처리와 용어 일치 비율을 쓴다. 자격·연차처럼 어휘만으로 확인할 수 없는 조건은 unknown, 그 외에는 본인 수행이 확인된 근거의 일치 비율 0.6 이상이면 met, 하나라도 겹치면 partial, 겹치지 않으면 missing이다. OR은 가장 높은 점수의 대안 하나, 동률이면 먼저 나온 대안을 쓴다. evidence는 겹친 용어 수 내림차순·사실 ID 오름차순 상위 세 건이며 met의 판정 근거를 첫 항목에 둔다. quote는 사실 본문의 부분 문자열이다. gaps와 recommendations는 partial/missing 요건별로 원문 순서에 맞춘다. 확인할 경험이 없으면 해당 요건을 주장하지 말도록 안내한다.
+선택한 직무명은 `selectedRole`로 전달한다. 여러 직무 중 선택이 대기 중이거나 일치하는 직무가 없으면 `coverage.scope`에 이유와 선택 가능한 직무를 반환한다. 선택 후에는 해당 직무와 명시적 공통 요건을 대조한다. 업무·자격·우대를 대상으로 하며, 검증 전·타인 행동·계획·부정문만으로 met가 될 수 없다. 본인 수행 근거의 용어 일치와 명시적 AND·OR 조건을 대조한다. 학력·연차는 어휘만으로 판단하기 어려울 수 있다. 대조 결과의 순서는 요청과 같다.
+
+`cards`는 확인할 항목을 보완 우선순위로 최대 12건 반환한다. `postingQuote`는 선택한 공고 요건의 텍스트다. `evidence`의 `start`·`end`는 사실 원문 내 Unicode 코드포인트 반개구간이다. `fact.text[start:end] == quote`이고 원문 쪽수가 있을 때만 `page`를 반환한다. `coverage`는 입력·대조 가능·실제 대조·표시 카드 개수를 나타낸다. [고도화 설계](bemyagent-mcp-advanced-design.md)
 
 ```json
 {
   "name": "match_requirements",
-  "description": "선택한 직무의 요건과 이력서 근거를 비교해 요건별 상태, 인용, 부족한 용어와 보완 질문을 반환합니다.",
+  "description": "선택한 직무의 요건과 이력서 근거를 대조하고, 공고와 이력서 인용이 연결된 요건 카드와 보완 질문을 반환합니다.",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
       "facts": {"type":"array","minItems":1,"maxItems":200,"items":{"$ref":"#/$defs/Fact"}},
       "resumeText": {"type":"string","minLength":1,"maxLength":100000},
+      "selectedRole": {"type":"string","minLength":1,"maxLength":120},
       "requirements": {"type":"array","minItems":1,"maxItems":60,"items":{"$ref":"#/$defs/Requirement"}}
     },
     "required": ["requirements"],
@@ -279,7 +282,9 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
-      "requirements": {"type":"array","minItems":1,"maxItems":60,"items":{"$ref":"#/$defs/Match"}},
+      "requirements": {"type":"array","minItems":0,"maxItems":60,"items":{"$ref":"#/$defs/Match"}},
+      "cards": {"type":"array","minItems":0,"maxItems":12,"items":{"$ref":"#/$defs/RequirementCard"}},
+      "coverage": {"$ref":"#/$defs/MatchCoverage"},
       "gaps": {"type":"array","minItems":0,"maxItems":60,"items":{"type":"string","minLength":1,"maxLength":100}},
       "recommendations": {
         "type": "array",
@@ -294,7 +299,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       },
       "warnings": {"$ref":"#/$defs/Warnings"}
     },
-    "required": ["requirements","gaps","recommendations","warnings"],
+    "required": ["requirements","gaps","recommendations","warnings","cards","coverage"],
     "additionalProperties": false,
     "$defs": {
       "Match": {
@@ -306,6 +311,47 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
           "missingTerms": {"type":"array","minItems":0,"maxItems":1000,"items":{"type":"string","minLength":1,"maxLength":2000}}
         },
         "required": ["requirementId","status","evidence","missingTerms"],
+        "additionalProperties": false
+      },
+      "RequirementCard": {
+        "type": "object",
+        "properties": {
+          "requirementId": {"type":"string","minLength":1,"maxLength":100},
+          "category": {"type":"string","enum":["responsibilities","qualifications","preferred"]},
+          "role": {"type":"string","minLength":0,"maxLength":120},
+          "status": {"type":"string","enum":["met","partial","missing","unknown"]},
+          "postingQuote": {"type":"string","minLength":1,"maxLength":2000},
+          "evidence": {"type":"array","minItems":0,"maxItems":3,"items":{"$ref":"#/$defs/CardEvidence"}},
+          "question": {"type":"string","minLength":0,"maxLength":500}
+        },
+        "required": ["requirementId","category","role","status","postingQuote","evidence","question"],
+        "additionalProperties": false
+      },
+      "CardEvidence": {
+        "type": "object",
+        "properties": {
+          "factId": {"type":"string","minLength":1,"maxLength":100},
+          "quote": {"type":"string","minLength":1,"maxLength":300},
+          "start": {"type":"integer","minimum":0,"maximum":3999},
+          "end": {"type":"integer","minimum":1,"maximum":4000},
+          "verified": {"type":"boolean"},
+          "page": {"type":"integer","minimum":1,"maximum":30}
+        },
+        "required": ["factId","quote","start","end","verified"],
+        "additionalProperties": false
+      },
+      "MatchCoverage": {
+        "type": "object",
+        "properties": {
+          "scope": {"type":"string","enum":["ready","selection_required","role_not_found"]},
+          "selectedRole": {"type":"string","minLength":0,"maxLength":120},
+          "availableRoles": {"type":"array","minItems":0,"maxItems":60,"items":{"type":"string","minLength":1,"maxLength":120}},
+          "inputCount": {"type":"integer","minimum":0,"maximum":60},
+          "eligibleCount": {"type":"integer","minimum":0,"maximum":60},
+          "evaluatedCount": {"type":"integer","minimum":0,"maximum":60},
+          "cardCount": {"type":"integer","minimum":0,"maximum":12}
+        },
+        "required": ["scope","selectedRole","availableRoles","inputCount","eligibleCount","evaluatedCount","cardCount"],
         "additionalProperties": false
       },
       "Warnings": {"type":"array","minItems":0,"maxItems":64,"items":{"type":"string","minLength":1,"maxLength":500}},
@@ -434,10 +480,12 @@ kind의 기본값은 self_intro다. 분석은 Python 이식본의 pattern(0~30)�
 
 highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반개구간이다. `text[start:end] == quote`여야 한다. 위치·끝·규칙명 오름차순으로 정렬한다. counts는 LF 통일·NFC 후 브랜치의 결합문자 단위 근사 계산을 따른다. 기본은 공백 포함·LF 1자·UTF-8이다. includeSpaces=false는 ASCII 공백만 제외한다. CP949로 표현할 수 없는 문자가 있으면 bytes=null, status=unencodable이며 경고를 준다. 나머지는 한도 초과 over, 100% full, 90% 이상 near, 그 밖은 ok다. 같은 분량 규칙을 위원회에도 적용한다. `numericEvidence`는 문체 점수 보류와 독립적으로 계산한다. 확인된 같은 범위의 시험 횟수가 하나로 좁혀질 때 일치 또는 `replacement`가 있는 불일치를 반환한다. 명시된 기간이 같다고 확인할 수 없거나 근거가 부족하면 추가 확인을 요청한다. 수치 근거의 `page`는 원문 쪽수가 있는 경우에만 반환한다. [Playground 후속 설계](bemyagent-playground-followup-design.md)
 
+`draftDigest`는 현재 `text`를 정규화하기 전의 UTF-8 SHA-256이다. 수정안을 검증할 때는 `text`에 전체 수정본을, `revision.baseText`와 `baseDigest`에 검사한 기준 초안을 보낸다. `revision.edits`의 근거·요건 ID는 같은 요청에서 찾을 수 있어야 한다. 해시, 문장 범위, 수정본 재구성 결과가 맞지 않으면 `revisionCheck.status=stale`이다. `numeric_verified`는 범위가 맞는 시험 건수 교체를, `source_quote`는 확인 원문과 일치하는 문장을 나타낸다. 수치나 근거에 충돌이 있으면 사용자의 확인이 필요하다. `checked`는 전달된 수정 항목의 결과를 뜻하며 최종 적용은 사용자가 결정한다. [고도화 설계](bemyagent-mcp-advanced-design.md)
+
 ```json
 {
   "name": "style_check",
-  "description": "한국어 초안의 문체와 분량을 점검하고, 확인된 사실과 시험 횟수를 대조합니다. 문체 점수를 보류한 경우에도 수치 대조 결과를 반환합니다.",
+  "description": "한국어 초안의 문체와 분량, 확인된 시험 횟수를 대조합니다. 수정본과 이전 초안이 들어오면 변경 위치와 근거를 검증합니다.",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -445,7 +493,8 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
       "text": {"type":"string","minLength":1,"maxLength":16000},
       "kind": {"type":"string","enum":["self_intro","career_desc"]},
       "facts": {"type":"array","minItems":0,"maxItems":40,"items":{"$ref":"#/$defs/Fact"}},
-      "limits": {"$ref":"#/$defs/Limits"}
+      "limits": {"$ref":"#/$defs/Limits"},
+      "revision": {"$ref":"#/$defs/Revision"}
     },
     "required": ["text"],
     "additionalProperties": false,
@@ -477,7 +526,44 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
         "required": [],
         "additionalProperties": false
       },
-      "FactSection": {"type":"string","enum":["summary","experience","education","projects","skills","other"]}
+      "FactSection": {"type":"string","enum":["summary","experience","education","projects","skills","other"]},
+      "Revision": {
+        "type": "object",
+        "properties": {
+          "answerId": {"type":"string","minLength":1,"maxLength":100},
+          "baseText": {"type":"string","minLength":1,"maxLength":16000},
+          "baseDigest": {"type":"string","pattern":"^[a-f0-9]{64}$","minLength":64,"maxLength":64},
+          "requirements": {"type":"array","minItems":0,"maxItems":60,"items":{"$ref":"#/$defs/Requirement"}},
+          "edits": {"type":"array","minItems":1,"maxItems":3,"items":{"$ref":"#/$defs/RevisionEdit"}}
+        },
+        "required": ["answerId","baseText","baseDigest","requirements","edits"],
+        "additionalProperties": false
+      },
+      "RevisionEdit": {
+        "type": "object",
+        "properties": {
+          "start": {"type":"integer","minimum":0,"maximum":16000},
+          "end": {"type":"integer","minimum":0,"maximum":16000},
+          "before": {"type":"string","minLength":0,"maxLength":16000},
+          "after": {"type":"string","minLength":0,"maxLength":16000},
+          "factIds": {"type":"array","minItems":0,"maxItems":40,"items":{"type":"string","minLength":1,"maxLength":100},"uniqueItems":true},
+          "requirementIds": {"type":"array","minItems":0,"maxItems":60,"items":{"type":"string","minLength":1,"maxLength":100},"uniqueItems":true}
+        },
+        "required": ["start","end","before","after","factIds","requirementIds"],
+        "additionalProperties": false
+      },
+      "Requirement": {
+        "type": "object",
+        "properties": {
+          "id": {"type":"string","minLength":1,"maxLength":100},
+          "text": {"type":"string","minLength":1,"maxLength":2000},
+          "category": {"type":"string","enum":["responsibilities","qualifications","preferred","questions","context"]},
+          "role": {"type":"string","minLength":0,"maxLength":120},
+          "section": {"type":"string","minLength":1,"maxLength":120}
+        },
+        "required": ["id","text","category","role","section"],
+        "additionalProperties": false
+      }
     }
   },
   "outputSchema": {
@@ -485,6 +571,8 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
     "type": "object",
     "properties": {
       "version": {"const":"ko-rules-3-py"},
+      "draftDigest": {"type":"string","pattern":"^[a-f0-9]{64}$","minLength":64,"maxLength":64},
+      "revisionCheck": {"$ref":"#/$defs/RevisionCheck"},
       "abstain": {"type":"boolean"},
       "total": {"anyOf":[{"type":"integer","minimum":0,"maximum":100},{"type":"null"}]},
       "axes": {
@@ -549,12 +637,35 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
         "additionalProperties": false
       }
     },
-    "required": ["version","abstain","total","axes","highlights","questions","counts","warnings","numericEvidence"],
+    "required": ["version","abstain","total","axes","highlights","questions","counts","warnings","numericEvidence","draftDigest"],
     "additionalProperties": false,
     "if": {"properties":{"abstain":{"const":true}}},
     "then": {"properties":{"total":{"type":"null"},"axes":{"type":"null"},"highlights":{"maxItems":0}}},
     "else": {"properties":{"total":{"type":"integer"},"axes":{"type":"object"}}},
     "$defs": {
+      "RevisionCheck": {
+        "type": "object",
+        "properties": {
+          "answerId": {"type":"string","minLength":1,"maxLength":100},
+          "status": {"type":"string","enum":["checked","review_required","stale"]},
+          "edits": {"type":"array","minItems":1,"maxItems":3,"items":{"$ref":"#/$defs/RevisionFinding"}}
+        },
+        "required": ["answerId","status","edits"],
+        "additionalProperties": false
+      },
+      "RevisionFinding": {
+        "type": "object",
+        "properties": {
+          "start": {"type":"integer","minimum":0,"maximum":16000},
+          "end": {"type":"integer","minimum":0,"maximum":16000},
+          "status": {"type":"string","enum":["numeric_verified","source_quote","review_required"]},
+          "code": {"anyOf":[{"type":"string","enum":["BASE_DIGEST_MISMATCH","BEFORE_MISMATCH","CANDIDATE_MISMATCH","UNCONFIRMED_EVIDENCE","CLAIM_REVIEW_REQUIRED"]},{"type":"null"}]},
+          "factIds": {"type":"array","minItems":0,"maxItems":40,"items":{"type":"string","minLength":1,"maxLength":100},"uniqueItems":true},
+          "requirementIds": {"type":"array","minItems":0,"maxItems":60,"items":{"type":"string","minLength":1,"maxLength":100},"uniqueItems":true}
+        },
+        "required": ["start","end","status","code","factIds","requirementIds"],
+        "additionalProperties": false
+      },
       "Highlight": {
         "type": "object",
         "properties": {

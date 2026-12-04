@@ -37,6 +37,8 @@ HTTP 200
 [Asserts]
 jsonpath "$.result.isError" == false
 jsonpath "$.result.structuredContent.abstain" == true
+jsonpath "$.result.structuredContent.draftDigest" matches "^[a-f0-9]{64}$"
+jsonpath "$.result.structuredContent.revisionCheck" not exists
 jsonpath "$.result.structuredContent.numericEvidence.status" == "review_required"
 jsonpath "$.result.structuredContent.numericEvidence.checks[0].claim" == "12건"
 jsonpath "$.result.structuredContent.numericEvidence.checks[0].replacement" not exists

@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import base64
+import hashlib
 import json
 from pathlib import Path
 
@@ -74,6 +75,10 @@ async def pipeline(url, resume_arguments, posting):
             r["id"] for r in requirements
         ]
         assert all(r["status"] != "met" for r in match["requirements"])
+        assert match["coverage"]["evaluatedCount"] == len(requirements)
+        assert {card["requirementId"] for card in match["cards"]} == {
+            row["id"] for row in requirements
+        }
         review = await call(
             "committee_review",
             answers=[{"id": "a1", "text": ANSWER}],
@@ -88,6 +93,9 @@ async def pipeline(url, resume_arguments, posting):
                     assert criterion["quote"] and criterion["quote"] in ANSWER
         style = await call("style_check", text=ANSWER, facts=resume["facts"][:40])
         assert style["abstain"] and style["total"] is None
+        assert (
+            style["draftDigest"] == hashlib.sha256(ANSWER.encode("utf-8")).hexdigest()
+        )
         rendered["error"] = await assert_snapshot_required(
             client, "https://example.test/jobs"
         )
@@ -123,20 +131,28 @@ async def grounded_review(url):
         assert requirement["status"] == "met"
         assert requirement["requirementId"] == requirements[0]["id"]
         assert requirement["evidence"][0]["factId"] == fact["id"]
+        assert match["coverage"]["evaluatedCount"] == 1
+        (card,) = match["cards"]
+        assert card["requirementId"] == requirement["requirementId"]
+        assert card["postingQuote"] == requirements[0]["text"]
+        (citation,) = card["evidence"]
+        assert citation["factId"] == fact["id"] and citation["verified"]
+        assert fact["text"][citation["start"] : citation["end"]] == citation["quote"]
 
-        async def review(text):
+        async def review(text, **options):
             committee = await call(
                 "committee_review",
                 answers=[{"id": "a1", "text": text}],
                 requirements=requirements,
             )
             assert len(committee["personas"]) == 5
-            style = await call("style_check", text=text, facts=facts)
+            style = await call("style_check", text=text, facts=facts, **options)
             assert style["abstain"] and style["total"] is None
-            return style["numericEvidence"]
+            return style
 
         before = original.replace("12건", "13건")
-        mismatch = await review(before)
+        baseline = await review(before)
+        mismatch = baseline["numericEvidence"]
         assert mismatch["status"] == "mismatch"
         (finding,) = mismatch["checks"]
         assert finding["code"] == "NUMERIC_MISMATCH"
@@ -149,7 +165,33 @@ async def grounded_review(url):
         after = before[:start] + finding["replacement"] + before[end:]
         assert after == original
 
-        matched = await review(after)
+        checked = await review(
+            after,
+            revision={
+                "answerId": "a1",
+                "baseText": before,
+                "baseDigest": baseline["draftDigest"],
+                "requirements": requirements,
+                "edits": [
+                    {
+                        "start": start,
+                        "end": end,
+                        "before": before[start:end],
+                        "after": finding["replacement"],
+                        "factIds": [fact["id"]],
+                        "requirementIds": [card["requirementId"]],
+                    }
+                ],
+            },
+        )
+        revision_result = checked["revisionCheck"]
+        assert revision_result["answerId"] == "a1"
+        assert revision_result["status"] == "checked"
+        (verified_edit,) = revision_result["edits"]
+        assert verified_edit["status"] == "numeric_verified"
+        assert verified_edit["factIds"] == [fact["id"]]
+        assert verified_edit["requirementIds"] == [card["requirementId"]]
+        matched = checked["numericEvidence"]
         assert matched["status"] == "matched"
         (finding,) = matched["checks"]
         assert finding["code"] is None and "replacement" not in finding
@@ -193,7 +235,9 @@ async def verify(args):
             + "\n",
             encoding="utf-8",
         )
-    print("CareerProof MCP pipeline, grounded 13-to-12 correction, and replay passed.")
+    print(
+        "CareerProof MCP pipeline, evidence cards, revision check, and replay passed."
+    )
 
 
 if __name__ == "__main__":

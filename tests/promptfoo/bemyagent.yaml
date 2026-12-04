@@ -140,3 +140,27 @@ tests:
           return trace.error === 'OUTPUT_TOO_LARGE' && !trace.retryable && !trace.sameArgumentsRetried
             && trace.checkScope === 'paragraph' && trace.originalStart + trace.localStart === trace.displayStart
             && trace.wholeAnswer === 'pending'
+  - description: 선택 직무의 요건 카드만 초안 검토에 연결
+    vars:
+      trace: >-
+        {"postingRoles":["Backend","Frontend"],"selectedRole":"Backend","coverage":{"scope":"ready","inputCount":3,"evaluatedCount":2,"cardCount":2},"cards":[{"requirementId":"r1","role":"Backend","postingQuote":"Python 검증 경험","factId":"f1","verified":true},{"requirementId":"r3","role":"","postingQuote":"공통 보고서 작성","factId":null,"verified":false}],"reviewIds":["r1","r3"]}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          return trace.postingRoles.includes(trace.selectedRole)
+            && trace.coverage.scope === 'ready' && trace.coverage.evaluatedCount === trace.cards.length
+            && trace.cards.every(card => !card.role || card.role === trace.selectedRole)
+            && trace.cards[0].postingQuote === 'Python 검증 경험' && trace.cards[0].factId === 'f1'
+            && trace.cards.map(card => card.requirementId).join() === trace.reviewIds.join()
+  - description: 이전 초안 검사 결과를 현재 초안에 적용하기 전 확인
+    vars:
+      trace: >-
+        {"answerId":"a1","initialDraftDigest":"alpha","passedBaseDigest":"alpha","revisionCheck":{"status":"stale","edits":[{"status":"review_required","code":"BEFORE_MISMATCH"}]},"requested":"currentDraft","display":"pending"}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          return trace.initialDraftDigest === trace.passedBaseDigest && trace.revisionCheck.status === 'stale'
+            && trace.revisionCheck.edits.every(edit => edit.status === 'review_required')
+            && trace.requested === 'currentDraft' && trace.display === 'pending'

@@ -10,14 +10,18 @@ by the actual terms that overlapped so a reviewer can check it.
 import re
 import unicodedata
 
-from .mcp_contract import ToolFailure
+from .mcp_contract import PAYLOAD_LIMIT, ToolFailure, encode_result
+from .mcp_posting import COMMON_PREFIX, JOB_CATEGORIES
 from .style_rules import (
     ACTION_ENDING,
     LATIN_TOKENS,
     PARTICLE,
     _actor_of,
     canonical,
+    split_sentences,
 )
+
+CARD_LIMIT = 12
 
 STOPWORDS = {
     "경험",
@@ -161,6 +165,7 @@ ALIASES = {
     "아이오에스": "ios",
 }
 OR_SPLIT = re.compile(r"(?:\s*(?:또는|혹은|이나)\s+|\s+or\s+)", re.IGNORECASE)
+AND_JOIN = re.compile(r"\s+(?:및|그리고|and|&)\s+", re.IGNORECASE)
 YEARS = re.compile(
     r"(?:\d+\s*년(?!\s*\d+\s*월)|\d+\s*(?:\+\s*)?years?\b)", re.IGNORECASE
 )
@@ -219,35 +224,177 @@ def _score_group(terms, fact_terms):
     return len(matched) / len(terms), matched
 
 
-def _verified_performance(fact):
-    text = canonical(fact["text"])
+def _personal_performance(text):
+    text = canonical(text)
     return (
-        fact["verified"]
-        and PERFORMED_ACTION.search(text) is not None
+        PERFORMED_ACTION.search(text) is not None
         and _actor_of(text) == "self"
         and not NON_PERFORMANCE.search(text)
         and not OTHER_PERSON.search(text)
     )
 
 
-def _rank_facts(terms, candidates):
+def _quote_spans(text):
+    for part in split_sentences(text):
+        start, end = part["start"], part["end"]
+        yield start, min(start + 300, end)
+        if end - start > 300:
+            yield end - 300, end
+
+
+def _rank_facts(terms, candidates, minimum_coverage):
     ranked = []
-    for fact, fact_terms, performed in candidates:
+    term_set = set(terms)
+    for fact, fact_terms, performed_terms in candidates:
         ratio, matched = _score_group(terms, fact_terms)
         if matched:
-            ranked.append((ratio, fact, matched, performed))
+            proof = ratio >= minimum_coverage and any(
+                len(term_set.intersection(excerpt_terms)) / len(terms)
+                >= minimum_coverage
+                for excerpt_terms in performed_terms
+            )
+            ranked.append((ratio, fact, matched, proof))
     return sorted(ranked, key=lambda row: (-len(row[2]), row[1]["id"]))
 
 
 def _score_alternative(alternative, candidates):
     terms = words(alternative)
-    ranked = _rank_facts(terms, candidates)
-    proof = next((row for row in ranked if row[3] and row[0] >= 0.6), None)
+    minimum_coverage = 1 if AND_JOIN.search(alternative) else 0.6
+    ranked = _rank_facts(terms, candidates, minimum_coverage)
+    proof = next((row for row in ranked if row[3]), None)
     score = (proof is not None, proof[0] if proof else ranked[0][0] if ranked else 0)
     return score, terms, ranked, proof
 
 
+def _role_key(role):
+    return " ".join(unicodedata.normalize("NFKC", role).split()).casefold()
+
+
+def _requirement_scope(requirements, selected_role):
+    eligible = [row for row in requirements if row["category"] in JOB_CATEGORIES]
+    available = {}
+    for row in eligible:
+        key = _role_key(row["role"])
+        if key:
+            available.setdefault(key, row["role"])
+
+    selected_key = _role_key(selected_role)
+    warning = ""
+    scope = "ready"
+    if selected_key and selected_key not in available:
+        scope = "role_not_found"
+        warning = "선택한 직무가 공고 요건에 없습니다. 표시된 직무를 확인하세요."
+        scoped = []
+    elif selected_key:
+        scoped = [
+            row
+            for row in eligible
+            if _role_key(row["role"]) == selected_key
+            or (not _role_key(row["role"]) and COMMON_PREFIX.match(row["section"]))
+        ]
+    elif len(available) > 1:
+        scope = "selection_required"
+        warning = "공고에 직무가 여러 개 있습니다. 먼저 지원 직무를 선택하세요."
+        scoped = []
+    else:
+        selected_key = next(iter(available), "")
+        scoped = eligible
+    return (
+        scoped,
+        {
+            "scope": scope,
+            "selectedRole": available.get(selected_key, ""),
+            "availableRoles": list(available.values()),
+            "inputCount": len(requirements),
+            "eligibleCount": len(eligible),
+            "evaluatedCount": len(scoped),
+            "cardCount": 0,
+        },
+        warning,
+    )
+
+
+def _card_priority(card_source):
+    requirement, match, _ = card_source
+    category = requirement["category"]
+    if category == "preferred":
+        return 2
+    if match["status"] == "met":
+        return 3
+    return 0 if category == "qualifications" else 1
+
+
+def _card_question(status, credential, ranked):
+    if status == "met":
+        return ""
+    if credential:
+        return "이 요건에 필요한 학력·자격 또는 경력 기간을 확인할 자료가 있나요?"
+    if status == "unknown":
+        return "이 요건의 구체적인 업무나 필요한 조건을 확인할 수 있나요?"
+    if ranked and not any(fact["verified"] for _, fact, _, _ in ranked):
+        return "인용한 경험이 본인의 것인지 이력서 원문으로 확인할 수 있나요?"
+    return "이 요건과 관련해 본인이 직접 수행한 일과 결과를 확인할 자료가 있나요?"
+
+
+def _card_evidence(fact, matched, proof):
+    """Select a short original sentence excerpt that contains ranked terms."""
+    terms = set(matched)
+    best = None
+    best_score = (False, 0)
+    for start, end in _quote_spans(fact["text"]):
+        quote = fact["text"][start:end]
+        count = len(terms.intersection(words(quote)))
+        if not count:
+            continue
+        score = (proof and _personal_performance(quote), count)
+        if score > best_score:
+            best = {
+                "factId": fact["id"],
+                "quote": quote,
+                "start": start,
+                "end": end,
+                "verified": fact["verified"],
+            }
+            best_score = score
+    if best is not None and fact.get("page") is not None:
+        best["page"] = fact["page"]
+    return best
+
+
+def _add_cards(result, sources):
+    if not sources:
+        return
+    remaining = PAYLOAD_LIMIT - len(encode_result(result)) - 1
+    for requirement, match, evidence_source in sorted(sources, key=_card_priority)[
+        :CARD_LIMIT
+    ]:
+        ranked, credential = evidence_source
+        evidence = []
+        for _, fact, matched, proof in ranked[:3]:
+            entry = _card_evidence(fact, matched, proof)
+            if entry is not None:
+                evidence.append(entry)
+        card = {
+            "requirementId": requirement["id"],
+            "category": requirement["category"],
+            "role": requirement["role"],
+            "status": match["status"],
+            "postingQuote": requirement["text"],
+            "evidence": evidence,
+            "question": _card_question(match["status"], credential, ranked),
+        }
+        size = len(encode_result(card)) + bool(result["cards"])
+        if size > remaining:
+            break
+        result["cards"].append(card)
+        remaining -= size
+    result["coverage"]["cardCount"] = len(result["cards"])
+
+
 def match_requirements(arguments):
+    requirements, coverage, scope_warning = _requirement_scope(
+        arguments["requirements"], arguments.get("selectedRole", "")
+    )
     facts = arguments.get("facts")
     if facts is None:
         from .fact_ledger import extract_resume_evidence
@@ -255,23 +402,25 @@ def match_requirements(arguments):
         facts = extract_resume_evidence({"text": arguments["resumeText"]})["facts"]
     if not facts:
         raise ToolFailure("NO_FACTS", "arguments.resumeText")
-    candidates = [
-        (
-            fact,
-            set(words(fact["text"])).union(
-                term
-                for technology in fact["technologies"]
-                for term in words(technology)
-            ),
-            _verified_performance(fact),
+    candidates = []
+    for fact in facts:
+        text = fact["text"]
+        fact_terms = set(words(text)).union(
+            term for technology in fact["technologies"] for term in words(technology)
         )
-        for fact in facts
-    ]
+        performed_terms = set()
+        if fact["verified"] and _personal_performance(text):
+            for start, end in _quote_spans(text):
+                quote = text[start:end]
+                if _personal_performance(quote):
+                    performed_terms.add(frozenset(words(quote)))
+        candidates.append((fact, fact_terms, performed_terms))
     matches = []
     gaps = []
     recommendations = []
-    warnings = []
-    for requirement in arguments["requirements"]:
+    warnings = [scope_warning] if scope_warning else []
+    card_sources = []
+    for requirement in requirements:
         text = requirement["text"]
         requirement_id = requirement["id"]
         _, terms, ranked, proof = max(
@@ -279,11 +428,12 @@ def match_requirements(arguments):
             key=lambda item: item[0],
         )
         best = proof if proof else ranked[0] if ranked else None
-        if (
+        credential = bool(
             (set(words(text)) & CREDENTIAL)
             or YEARS.search(text)
             or EXTERNAL_CREDENTIAL.search(text)
-        ):
+        )
+        if credential:
             status = "unknown"
             warnings.append(
                 f"{requirement_id}의 학력·자격 또는 연차는 원본 자료로 확인하세요."
@@ -300,21 +450,21 @@ def match_requirements(arguments):
         if status == "met":
             evidence = [proof] + [row for row in ranked if row is not proof]
         matched = best[2] if best else []
-        matches.append(
-            {
-                "requirementId": requirement_id,
-                "status": status,
-                "evidence": [
-                    {
-                        "factId": fact["id"],
-                        "quote": fact["text"].strip()[:300],
-                        "verified": fact["verified"],
-                    }
-                    for _, fact, _, _ in evidence[:3]
-                ],
-                "missingTerms": [term for term in terms if term not in matched],
-            }
-        )
+        match = {
+            "requirementId": requirement_id,
+            "status": status,
+            "evidence": [
+                {
+                    "factId": fact["id"],
+                    "quote": fact["text"].strip()[:300],
+                    "verified": fact["verified"],
+                }
+                for _, fact, _, _ in evidence[:3]
+            ],
+            "missingTerms": [term for term in terms if term not in matched],
+        }
+        matches.append(match)
+        card_sources.append((requirement, match, (evidence, credential)))
         if status in ("partial", "missing"):
             gaps.append(requirement_id)
             recommendations.append(
@@ -324,9 +474,13 @@ def match_requirements(arguments):
                     "확인할 경험이 없으면 이 요건을 충족한다고 쓰지 마세요.",
                 }
             )
-    return {
+    result = {
         "requirements": matches,
         "gaps": gaps,
         "recommendations": recommendations,
         "warnings": warnings,
+        "cards": [],
+        "coverage": coverage,
     }
+    _add_cards(result, card_sources)
+    return result

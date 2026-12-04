@@ -357,6 +357,8 @@ def _read_rows(rows, title="", *, description=False):
                 role = ""
             common_section = row["common"] or common_block
             section, category = label, row["category"]
+            if common_section and not row["common"]:
+                section = f"공통 {section}"
             line = LIST_MARK.sub("", value)
         elif canonical is not None:
             section, category = "", None

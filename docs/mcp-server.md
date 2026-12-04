@@ -33,7 +33,7 @@ PDF를 검증하려면 Poppler의 `pdfinfo`와 `pdftotext`가 모두 PATH에 있
 
 한 번의 요청에 업로드 승인을 받은 이력서 사본, 공개 공고 상세 URL, 검토할 문항과 초안을 넣는다. 사용자가 직접 원문에서 대조한 사실을 명확히 지정한 경우 그 사실만 확인된 근거로 전달한다. 공고 본문을 읽지 못하면 같은 대화의 다음 메시지에 복사 본문이나 브라우저 인쇄 PDF를 보낸다. 기존 공고 URL과 확인된 사실 ID를 사용해 `import_job_posting`부터 이어 간다. 첨부 PDF에서 정확한 원문만 받을 수 있으면 `text`를 사용한다. 원본 쪽 정보가 없으면 `page`를 생략한다.
 
-빌더에서 실행 ID, 도구 호출 순서, 자료 전달 방식, Before/After와 재검증 결과를 확인한다. 수치 교체는 `claim`과 일치하는 원문 범위에만 적용한다. 근거가 부족하거나 기간이 다르면 원문과 확인 질문을 표시한다. 실자료는 내부 품질 점검에 사용하고, 공유할 재현 기록에는 합성 자료를 사용한다. [운영 인수 설계](specs/bemyagent-release-acceptance-design.md) · [Playground 후속 설계](specs/bemyagent-playground-followup-design.md)
+빌더에서 실행 ID, 도구 호출 순서, 자료 전달 방식, Before/After와 재검증 결과를 확인한다. 새 카드에서는 `match_requirements`의 `cards`와 `coverage`를 읽고, 이전 초안의 `draftDigest`를 수정안 검사의 `baseDigest`로 사용한다. `style_check.revisionCheck`에서 수치 교체와 원문 인용의 검사 결과를 각각 확인한다. 근거가 부족하거나 기준 초안이 달라지면 사용자 확인으로 이어간다. 실자료는 내부 품질 점검에 사용하고, 공유할 재현 기록에는 합성 자료를 사용한다. [운영 인수 설계](specs/bemyagent-release-acceptance-design.md) · [Playground 후속 설계](specs/bemyagent-playground-followup-design.md) · [고도화 설계](specs/bemyagent-mcp-advanced-design.md)
 
 ## 이미지와 인수
 

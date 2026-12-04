@@ -329,6 +329,46 @@
     ]
   },
   "match_requirements": {
+    "cards": [
+      {
+        "category": "qualifications",
+        "evidence": [
+          {
+            "end": 24,
+            "factId": "f-e29576b443e59c4040a96e3c5832793b91e2507db66a227fb7e10343a35ed9a6-1",
+            "page": 1,
+            "quote": "I developed with Python.",
+            "start": 0,
+            "verified": false
+          }
+        ],
+        "postingQuote": "Python",
+        "question": "인용한 경험이 본인의 것인지 이력서 원문으로 확인할 수 있나요?",
+        "requirementId": "r7",
+        "role": "소프트웨어 엔지니어",
+        "status": "partial"
+      },
+      {
+        "category": "qualifications",
+        "evidence": [],
+        "postingQuote": "지원서 제출",
+        "question": "이 요건과 관련해 본인이 직접 수행한 일과 결과를 확인할 자료가 있나요?",
+        "requirementId": "r8",
+        "role": "",
+        "status": "missing"
+      }
+    ],
+    "coverage": {
+      "availableRoles": [
+        "소프트웨어 엔지니어"
+      ],
+      "cardCount": 2,
+      "eligibleCount": 2,
+      "evaluatedCount": 2,
+      "inputCount": 2,
+      "scope": "ready",
+      "selectedRole": "소프트웨어 엔지니어"
+    },
     "gaps": [
       "r7",
       "r8"
@@ -377,6 +417,7 @@
       "lines": 1,
       "status": "ok"
     },
+    "draftDigest": "026dee4fa1033f239a0caae71e639f3eaac90a8ff3ce5e3ccbfae669a3b0f899",
     "highlights": [],
     "numericEvidence": {
       "checks": [
