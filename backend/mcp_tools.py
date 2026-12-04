@@ -449,6 +449,8 @@ def _match(arguments):
             for fact in arguments["facts"]
         ]
     else:
+        if not arguments.get("resumeText"):
+            raise ToolError("facts 또는 resumeText 중 하나를 입력하세요.")
         parsed = parse_resume_text(arguments["resumeText"])
         facts = parsed["facts"]
         warnings.extend(parsed["warnings"])
@@ -499,12 +501,16 @@ def _style(arguments):
     counts = count_text(arguments["text"], limits or {"normalize": "NFC"})
     result["counts"] = counts
     result["limits"] = limits
-    result["specificityAssessed"] = bool(facts)
+    result["specificityAssessed"] = bool(facts) and any(fact["verified"] for fact in facts)
     result["warnings"] = list(STYLE_LIMITS)
     if not facts:
         result["warnings"].append(
             "facts를 주지 않으면 확인된 사실과 대조하지 못해 구체성 축 40점이 그대로 남습니다. "
             "추출한 사실을 verified=true로 넘기면 이 축을 실제로 계산합니다."
+        )
+    elif not result["specificityAssessed"]:
+        result["warnings"].append(
+            "verified=true인 사실이 없어 구체성 축을 대조하지 못했습니다. 확인한 사실만 verified=true로 넘기세요."
         )
     result["nextSteps"] = [
         "highlights의 quote를 원문에서 확인하고, 상투 표현은 확인된 행동·수치로 바꾸세요.",

@@ -289,10 +289,25 @@ class StyleTests(unittest.TestCase):
         self.assertIn("f1", result["factIds"])
 
 
+    def test_unverified_facts_are_reported_as_unassessed(self):
+        fact = {"id": "f1", "text": "주문 조회 p95를 120ms에서 85ms로 낮췄습니다"}
+        result = call_tool(
+            "style_check",
+            {"text": "제가 주문 조회 API의 p95 지연을 120ms에서 85ms로 낮췄습니다. " * 12, "facts": [fact]},
+        )
+        self.assertFalse(result["specificityAssessed"])
+        self.assertTrue(any("verified=true인 사실이 없어" in warning for warning in result["warnings"]))
+
+
 class ValidationTests(unittest.TestCase):
     def test_unknown_arguments_are_rejected(self):
         with self.assertRaises(ToolError):
             call_tool("style_check", {"text": "문장입니다.", "unknown": 1})
+
+    def test_match_requires_facts_or_resume_text(self):
+        with self.assertRaises(ToolError) as caught:
+            call_tool("match_requirements", {"requirements": ["C++ 경험"], "facts": []})
+        self.assertIn("facts 또는 resumeText", caught.exception.message)
 
     def test_wrong_types_are_rejected(self):
         with self.assertRaises(ToolError):
