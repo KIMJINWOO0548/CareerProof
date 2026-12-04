@@ -146,6 +146,20 @@ node scripts/evaluate.mjs
 
 가상 경계 사례 24개를 모두 재현했습니다. 이 자료에는 저자 분류용 정답 레이블이 없습니다. 별도로 동의받은 평가셋으로 길이 구간별 보류 수와 AUROC·저오탐 기준 결과를 측정하는 방법을 제공합니다. [스모크 사례](tests/fixtures/style-smoke.json) · [평가 방법](docs/release-comparison.md)
 
+## MCP 서버 (Be My Agent 빌더용)
+
+`2026 비 마이 에이전트` 빌더에서는 이 저장소를 그대로 빌드해 MCP 서버로 씁니다.
+`Dockerfile.mcp`가 포트 8000에서 Streamable HTTP `/mcp`를 열고, 사실 원장 추출·공고 가져오기·요건 매칭·
+5인 루브릭 사전 점검·한국어 문체 점검을 결정적 도구 5개로 노출합니다. 키가 필요 없고 상태를 저장하지 않습니다.
+
+```sh
+python -m backend.mcp_server --port 8000
+python scripts/mcp_smoke.py --url http://127.0.0.1:8000/mcp
+docker build -f Dockerfile.mcp -t careerproof-mcp .
+```
+
+빌더 입력값(Git URL, 브랜치, Dockerfile 경로, 포트)과 도구별 입력·출력, 한계는 [MCP 서버 안내](docs/mcp-server.md)에 정리했습니다.
+
 ## 설계와 개발 단계
 
 현재 제공 범위는 로컬 BYOK 웹앱입니다. Chrome 확장, 실사이트 자동 입력, 계정·결제·크레딧 운영은 후속 제품 단계입니다. 설계 문서의 단계 표기는 작성 시점의 계획이며 현재 동작과 시험 범위는 위 실행 안내와 검증 자료를 기준으로 확인하세요. [v0.3 구현 계약](docs/engineering-contracts-v0.3.md)

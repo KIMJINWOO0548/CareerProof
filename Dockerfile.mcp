@@ -1,0 +1,33 @@
+# CareerProof MCP server for the Be My Agent builder.
+#
+# The desktop/web app image stays on Dockerfile (port 8765). This image runs only
+# the Streamable HTTP MCP endpoint at /mcp on port 8000, which is the builder's
+# default container port (8080 is reserved by the platform).
+#
+# No Python package is installed beyond the standard library: PDF text comes from
+# poppler-utils (pdftotext), and DOCX/HWPX/TXT are read with the standard library.
+# That keeps the build short and free of a network install besides apt.
+FROM python:3.12-slim-bookworm
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONHASHSEED=0 \
+    HOST=0.0.0.0 \
+    PORT=8000
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends poppler-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/careerproof
+COPY backend backend
+COPY frontend/rubric.json frontend/rubric.json
+
+RUN chmod -R a-w /opt/careerproof
+USER 65534:65534
+
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+
+CMD ["python", "-m", "backend.mcp_server"]
