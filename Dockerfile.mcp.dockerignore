@@ -1,0 +1,7 @@
+*
+!requirements-mcp.txt
+!backend/
+!backend/**
+!frontend/
+!frontend/rubric.json
+**/__pycache__/

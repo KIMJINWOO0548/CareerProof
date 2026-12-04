@@ -1,0 +1,395 @@
+{
+  "committee_review": {
+    "engine": "deterministic-rubric-1",
+    "personas": [
+      {
+        "criteria": [
+          {
+            "answerId": "a1",
+            "fix": "공고의 핵심 요건 하나를 골라 '요건 → 내가 한 일 → 확인한 결과' 순서의 한 문장으로 연결하세요.",
+            "id": "tech_1",
+            "level": "L2",
+            "points": 3.2,
+            "quote": "제가 Python으로 정산 데이터를 비교하고 테스트 12건을 검증했습니다.",
+            "reason": "공고의 핵심 요건에 대응하는 본인 업무와 검증 결과가 연결되어 있지 않습니다.",
+            "weight": 8
+          },
+          {
+            "answerId": "a1",
+            "fix": "맡은 문제, 제약, 선택한 방법, 확인한 결과를 차례로 쓰세요.",
+            "id": "tech_2",
+            "level": "L1",
+            "points": 0.0,
+            "quote": "제가 Python으로 정산 데이터를 비교하고 테스트 12건을 검증했습니다.",
+            "reason": "설계나 해결 과정을 확인할 수 없습니다.",
+            "weight": 8
+          },
+          {
+            "answerId": "a1",
+            "fix": "용어를 나열하지 말고 그 기술이 이 문제에서 어떤 역할을 했는지 쓰세요.",
+            "id": "tech_3",
+            "level": "L2",
+            "points": 1.6,
+            "quote": "제가 Python으로 정산 데이터를 비교하고 테스트 12건을 검증했습니다.",
+            "reason": "기술 용어만 나열되어 실제 관계를 확인할 수 없습니다.",
+            "weight": 4
+          }
+        ],
+        "id": "tech",
+        "score": 4.8
+      },
+      {
+        "criteria": [
+          {
+            "answerId": "a1",
+            "fix": "누가 무엇을 했고 무엇이 달라졌는지 같은 문장에 쓰세요.",
+            "id": "peer_1",
+            "level": "L2",
+            "points": 3.2,
+            "quote": "제가 Python으로 정산 데이터를 비교하고 테스트 12건을 검증했습니다.",
+            "reason": "행동 주체나 결과 중 하나만 확인됩니다.",
+            "weight": 8
+          },
+          {
+            "answerId": "a1",
+            "fix": "동료·리뷰어와 주고받은 확인 과정을 한 문장 넣으세요.",
+            "id": "peer_2",
+            "level": "L1",
+            "points": 0.0,
+            "quote": "제가 Python으로 정산 데이터를 비교하고 테스트 12건을 검증했습니다.",
+            "reason": "협업이나 검증 근거가 없습니다.",
+            "weight": 7
+          },
+          {
+            "answerId": null,
+            "fix": "",
+            "id": "peer_3",
+            "level": "L4",
+            "points": 5.0,
+            "quote": "",
+            "reason": "",
+            "weight": 5
+          }
+        ],
+        "id": "peer",
+        "score": 8.2
+      },
+      {
+        "criteria": [
+          {
+            "answerId": "a1",
+            "fix": "공고나 회사가 강조하는 가치 하나를 골라 확인된 행동과 연결하세요.",
+            "id": "hr_1",
+            "level": "L1",
+            "points": 0.0,
+            "quote": "제가 Python으로 정산 데이터를 비교하고 테스트 12건을 검증했습니다.",
+            "reason": "회사가 요구하는 가치와 연결된 행동이 없습니다.",
+            "weight": 8
+          },
+          {
+            "answerId": "a1",
+            "fix": "회사나 직무를 특정해 왜 여기여야 하는지 한 문장 쓰세요.",
+            "id": "hr_2",
+            "level": "L2",
+            "points": 2.4,
+            "quote": "제가 Python으로 정산 데이터를 비교하고 테스트 12건을 검증했습니다.",
+            "reason": "일반적인 지원 동기에 머뭅니다.",
+            "weight": 6
+          },
+          {
+            "answerId": "a1",
+            "fix": "피드백을 받고 행동을 바꾼 사례를 하나 쓰세요.",
+            "id": "hr_3",
+            "level": "L1",
+            "points": 0.0,
+            "quote": "제가 Python으로 정산 데이터를 비교하고 테스트 12건을 검증했습니다.",
+            "reason": "성장을 보여 주는 관찰 가능한 예가 없습니다.",
+            "weight": 4
+          }
+        ],
+        "id": "hr",
+        "score": 2.4
+      },
+      {
+        "criteria": [
+          {
+            "answerId": "a1",
+            "fix": "문항 원문(title)을 함께 전달하면 이 기준을 계산할 수 있습니다.",
+            "id": "editor_1",
+            "level": "L2",
+            "points": 2.8,
+            "quote": "제가 Python으로 정산 데이터를 비교하고 테스트 12건을 검증했습니다.",
+            "reason": "문항을 함께 주지 않아 의도 일치를 계산하지 못했습니다.",
+            "weight": 7
+          },
+          {
+            "answerId": "a1",
+            "fix": "핵심 주장과 근거를 각각 문단으로 나누어 쓰세요.",
+            "id": "editor_2",
+            "level": "L1",
+            "points": 0.0,
+            "quote": "제가 Python으로 정산 데이터를 비교하고 테스트 12건을 검증했습니다.",
+            "reason": "분량이 짧아 구조를 판단할 수 없습니다.",
+            "weight": 6
+          },
+          {
+            "answerId": "a1",
+            "fix": "문항의 글자·바이트 제한을 함께 주면 형식 기준을 계산합니다.",
+            "id": "editor_3",
+            "level": "L2",
+            "points": 1.6,
+            "quote": "제가 Python으로 정산 데이터를 비교하고 테스트 12건을 검증했습니다.",
+            "reason": "문항의 지정 분량을 확인하지 못했습니다.",
+            "weight": 4
+          }
+        ],
+        "id": "editor",
+        "score": 4.4
+      },
+      {
+        "criteria": [
+          {
+            "answerId": "a1",
+            "fix": "무엇이 어떻게 달라졌는지 확인된 수치로 쓰세요.",
+            "id": "exec_1",
+            "level": "L1",
+            "points": 0.0,
+            "quote": "제가 Python으로 정산 데이터를 비교하고 테스트 12건을 검증했습니다.",
+            "reason": "결과 근거가 없습니다.",
+            "weight": 10
+          },
+          {
+            "answerId": "a1",
+            "fix": "1년 후 이 직무에서 어떤 일을 맡고 싶은지 구체적으로 쓰세요.",
+            "id": "exec_2",
+            "level": "L1",
+            "points": 0.0,
+            "quote": "제가 Python으로 정산 데이터를 비교하고 테스트 12건을 검증했습니다.",
+            "reason": "입사 후 기여 시나리오가 없습니다.",
+            "weight": 8
+          },
+          {
+            "answerId": "a1",
+            "fix": "새로 익힌 것을 실제로 적용한 사례를 하나 쓰세요.",
+            "id": "exec_3",
+            "level": "L1",
+            "points": 0.0,
+            "quote": "제가 Python으로 정산 데이터를 비교하고 테스트 12건을 검증했습니다.",
+            "reason": "학습 속도를 보여 주는 근거가 없습니다.",
+            "weight": 7
+          }
+        ],
+        "id": "exec",
+        "score": 0.0
+      }
+    ],
+    "total": {
+      "max": 100,
+      "value": 19.8
+    },
+    "warnings": [
+      "이 결과는 본문의 표현을 기준으로 계산한 규칙 기반 사전 점검입니다.",
+      "분량이 300자 미만이어서 일부 기준을 확인하기 어렵습니다."
+    ]
+  },
+  "error": {
+    "code": "SNAPSHOT_REQUIRED",
+    "field": "arguments.url",
+    "message": "공고 본문을 text 또는 html로 함께 보내 주세요.",
+    "retryable": false
+  },
+  "extract_resume_evidence": {
+    "entries": [
+      {
+        "factIds": [
+          "f-e29576b443e59c4040a96e3c5832793b91e2507db66a227fb7e10343a35ed9a6-1",
+          "f-e29576b443e59c4040a96e3c5832793b91e2507db66a227fb7e10343a35ed9a6-2"
+        ],
+        "period": "",
+        "section": "projects",
+        "title": ""
+      }
+    ],
+    "facts": [
+      {
+        "id": "f-e29576b443e59c4040a96e3c5832793b91e2507db66a227fb7e10343a35ed9a6-1",
+        "page": 1,
+        "period": "",
+        "section": "projects",
+        "source": "resume.pdf · 프로젝트 · 1쪽",
+        "technologies": [
+          "developed",
+          "python"
+        ],
+        "text": "I developed with Python.",
+        "verified": false
+      },
+      {
+        "id": "f-e29576b443e59c4040a96e3c5832793b91e2507db66a227fb7e10343a35ed9a6-2",
+        "page": 2,
+        "period": "",
+        "section": "projects",
+        "source": "resume.pdf · 프로젝트 · 2쪽",
+        "technologies": [
+          "evaluated",
+          "sql",
+          "queries"
+        ],
+        "text": "I evaluated SQL queries.",
+        "verified": false
+      }
+    ],
+    "profile": {},
+    "warnings": [
+      "추출된 사실은 확인 전 후보입니다. 회사·기간·수치는 원문과 대조해 본인이 확인하세요."
+    ]
+  },
+  "import_job_posting": {
+    "deadline": null,
+    "groups": {
+      "context": [],
+      "preferred": [],
+      "qualifications": [
+        "r4",
+        "r5",
+        "r6",
+        "r7",
+        "r8"
+      ],
+      "questions": [],
+      "responsibilities": [
+        "r1",
+        "r2",
+        "r3"
+      ]
+    },
+    "organization": "",
+    "requirements": [
+      {
+        "category": "responsibilities",
+        "id": "r1",
+        "role": "데이터 엔지니어",
+        "section": "주요업무",
+        "text": "데이터 파이프라인을 구축합니다."
+      },
+      {
+        "category": "responsibilities",
+        "id": "r2",
+        "role": "데이터 엔지니어",
+        "section": "주요업무",
+        "text": "배치 작업을 운영합니다."
+      },
+      {
+        "category": "responsibilities",
+        "id": "r3",
+        "role": "데이터 엔지니어",
+        "section": "주요업무",
+        "text": "품질 지표를 관리합니다."
+      },
+      {
+        "category": "qualifications",
+        "id": "r4",
+        "role": "데이터 엔지니어",
+        "section": "자격요건",
+        "text": "SQL 활용 경험이 필요합니다."
+      },
+      {
+        "category": "qualifications",
+        "id": "r5",
+        "role": "데이터 엔지니어",
+        "section": "자격요건",
+        "text": "데이터 모델 설계 경험이 필요합니다."
+      },
+      {
+        "category": "qualifications",
+        "id": "r6",
+        "role": "데이터 엔지니어",
+        "section": "자격요건",
+        "text": "클라우드 사용 경험이 필요합니다."
+      },
+      {
+        "category": "qualifications",
+        "id": "r7",
+        "role": "소프트웨어 엔지니어",
+        "section": "자격요건",
+        "text": "Python"
+      },
+      {
+        "category": "qualifications",
+        "id": "r8",
+        "role": "",
+        "section": "공통 응시자격",
+        "text": "지원서 제출"
+      }
+    ],
+    "sourceUrl": null,
+    "title": "",
+    "warnings": [
+      "유효한 절대 마감일을 확인하지 못했습니다."
+    ]
+  },
+  "match_requirements": {
+    "gaps": [
+      "r7",
+      "r8"
+    ],
+    "recommendations": [
+      {
+        "action": "관련 프로젝트에서 직접 수행한 일과 결과를 확인해 근거로 추가하세요. 확인할 경험이 없으면 이 요건을 충족한다고 쓰지 마세요.",
+        "requirementId": "r7"
+      },
+      {
+        "action": "관련 프로젝트에서 직접 수행한 일과 결과를 확인해 근거로 추가하세요. 확인할 경험이 없으면 이 요건을 충족한다고 쓰지 마세요.",
+        "requirementId": "r8"
+      }
+    ],
+    "requirements": [
+      {
+        "evidence": [
+          {
+            "factId": "f-e29576b443e59c4040a96e3c5832793b91e2507db66a227fb7e10343a35ed9a6-1",
+            "quote": "I developed with Python.",
+            "verified": false
+          }
+        ],
+        "missingTerms": [],
+        "requirementId": "r7",
+        "status": "partial"
+      },
+      {
+        "evidence": [],
+        "missingTerms": [
+          "지원서",
+          "제출"
+        ],
+        "requirementId": "r8",
+        "status": "missing"
+      }
+    ],
+    "warnings": []
+  },
+  "style_check": {
+    "abstain": true,
+    "axes": null,
+    "counts": {
+      "bytes": 91,
+      "chars": 41,
+      "lines": 1,
+      "status": "ok"
+    },
+    "highlights": [],
+    "questions": [
+      "직접 수행한 행동은 무엇인가요?",
+      "본인이 맡은 범위를 확인할 수 있나요?",
+      "어떤 제약이나 시행착오가 있었나요?",
+      "결과나 검증 방법을 뒷받침할 근거가 있나요?"
+    ],
+    "total": null,
+    "version": "ko-rules-3-py",
+    "warnings": [
+      "문장 분할은 줄바꿈과 문장부호 기준이며 브라우저의 ICU 문장 분할과 미세하게 다를 수 있습니다.",
+      "글자 수는 결합 문자와 이모지 연결열을 합쳐 세는 근사 계산입니다.",
+      "확인된 사실이 없어 답변의 구체성을 대조하지 못했습니다."
+    ]
+  }
+}

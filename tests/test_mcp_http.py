@@ -1,0 +1,320 @@
+"""Exercise the public MCP contract over a real loopback HTTP socket."""
+
+import asyncio
+import concurrent.futures
+import io
+import json
+import logging
+import shutil
+import socket
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx2 as httpx
+import uvicorn
+
+from backend import mcp_server as server
+from backend.mcp_contract import TOOLS, encode_result
+
+HEADERS = {
+    "Accept": "application/json, text/event-stream",
+    "MCP-Protocol-Version": "2025-06-18",
+}
+MARKER = "synthetic-private-marker-402"
+
+
+def rpc(method, params, request_id=1):
+    value = {"jsonrpc": "2.0", "method": method, "params": params}
+    if request_id is not None:
+        value["id"] = request_id
+    return value
+
+
+class HTTPTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sock = socket.socket()
+        cls.sock.bind(("127.0.0.1", 0))
+        cls.sock.listen()
+        cls.base = f"http://127.0.0.1:{cls.sock.getsockname()[1]}"
+        cls.app = uvicorn.Server(
+            uvicorn.Config(server.create_app(), access_log=False, log_level="error")
+        )
+        cls.thread = threading.Thread(
+            target=lambda: asyncio.run(cls.app.serve(sockets=[cls.sock])), daemon=True
+        )
+        cls.thread.start()
+        cls.addClassCleanup(cls.stop)
+        limit = time.monotonic() + 10
+        while not cls.app.started and time.monotonic() < limit:
+            time.sleep(0.01)
+        if not cls.app.started:
+            raise RuntimeError("Loopback server failed to start")
+        cls.client = httpx.Client(
+            base_url=cls.base, headers=HEADERS, timeout=20, trust_env=False
+        )
+        cls.addClassCleanup(cls.client.close)
+
+    @classmethod
+    def stop(cls):
+        cls.app.should_exit = True
+        cls.thread.join(10)
+        cls.sock.close()
+
+    def post(self, message):
+        return self.client.post("/mcp", json=message)
+
+    def call(self, name, args):
+        return self.post(rpc("tools/call", {"name": name, "arguments": args}))
+
+    def success(self, name, args):
+        reply = self.call(name, args)
+        self.assertEqual(reply.status_code, 200)
+        result = reply.json()["result"]
+        self.assertFalse(result["isError"], result)
+        data = result["structuredContent"]
+        self.assertEqual(
+            result["content"], [{"type": "text", "text": encode_result(data).decode()}]
+        )
+        return data
+
+    def test_discovery_and_pipeline(self):
+        reply = self.post(
+            rpc(
+                "initialize",
+                {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "test", "version": "1"},
+                },
+            )
+        )
+        self.assertEqual(reply.json()["result"]["protocolVersion"], "2025-06-18")
+        self.assertNotIn("mcp-session-id", reply.headers)
+        reply = self.post(rpc("notifications/initialized", {}, None))
+        self.assertEqual((reply.status_code, reply.content), (202, b""))
+        listed = {
+            tool["name"]: tool
+            for tool in self.post(rpc("tools/list", {})).json()["result"]["tools"]
+        }
+        self.assertEqual(set(listed), {t["name"] for t in TOOLS})
+        for tool in TOOLS:
+            for key in ("description", "inputSchema", "outputSchema", "annotations"):
+                self.assertEqual(listed[tool["name"]][key], tool[key])
+        evidence = self.success(
+            "extract_resume_evidence",
+            {
+                "text": "프로젝트\nPython 분석 보고서를 작성하고 검토 시간을 20% 줄였습니다."
+            },
+        )
+        posting = self.success(
+            "import_job_posting",
+            {"text": "데이터 분석가 채용\n자격요건\n- Python 분석 경험이 있는 분"},
+        )
+        self.success(
+            "match_requirements",
+            {"facts": evidence["facts"], "requirements": posting["requirements"]},
+        )
+        self.success(
+            "committee_review",
+            {"answers": [{"id": "a1", "text": "보고서를 작성하고 검토했습니다."}]},
+        )
+        self.success("style_check", {"text": "보고서를 작성했습니다."})
+
+    def test_transport_and_rpc_errors(self):
+        self.assertEqual(self.client.get("/health").json(), {"status": "ok"})
+        for method in ("GET", "DELETE"):
+            self.assertEqual(self.client.request(method, "/mcp").status_code, 405)
+        self.assertEqual(
+            self.client.post(
+                "/mcp", headers={"Origin": "https://untrusted.example"}, json={}
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/mcp", headers={"Host": "untrusted.example"}, json={}
+            ).status_code,
+            421,
+        )
+        self.assertEqual(
+            self.client.post("/mcp", content=b"missing content type").status_code, 415
+        )
+        self.assertEqual(
+            self.client.post(
+                "/mcp", content=b"{", headers={"Content-Type": "application/json"}
+            ).json()["error"]["code"],
+            -32700,
+        )
+        for message, code in [
+            ([], -32600),
+            ({"jsonrpc": "1.0"}, -32600),
+            (rpc(MARKER, {}), -32601),
+            (rpc("tools/call", {"name": MARKER}), -32602),
+            (rpc("tools/call", {"name": "style_check", "arguments": [MARKER]}), -32602),
+        ]:
+            reply = self.post(message)
+            self.assertEqual(reply.json()["error"]["code"], code)
+            self.assertNotIn(MARKER, reply.text)
+
+    def test_private_arguments_and_logs(self):
+        captured = io.StringIO()
+        handler = logging.StreamHandler(captured)
+        logger = logging.getLogger()
+        logger.addHandler(handler)
+        self.addCleanup(logger.removeHandler, handler)
+        with redirect_stderr(captured), redirect_stdout(captured):
+            for tool in TOOLS:
+                reply = self.call(tool["name"], {"text": MARKER, "unknown": MARKER})
+                self.assertEqual(reply.status_code, 200)
+                result = reply.json()["result"]
+                self.assertTrue(result["isError"])
+                self.assertNotIn("structuredContent", result)
+                self.assertNotIn(MARKER, reply.text)
+                error = json.loads(result["content"][0]["text"])
+                self.assertEqual(set(error), {"code", "message", "field", "retryable"})
+
+        self.assertNotIn(MARKER, captured.getvalue())
+
+    def test_timeout_recovers(self):
+        cmd = (sys.executable, "-c", "import time;time.sleep(60)")
+        with (
+            patch.object(server, "WORKER", cmd),
+            patch.dict(server.DEADLINES, style_check=0.4),
+        ):
+            error = json.loads(
+                self.call("style_check", {"text": "기한 초과"}).json()["result"][
+                    "content"
+                ][0]["text"]
+            )
+            self.assertEqual((error["code"], error["retryable"]), ("TIMEOUT", True))
+        self.success("style_check", {"text": "다시 호출"})
+
+    def test_invalid_unicode_goes_to_domain_validation(self):
+        body = json.dumps(
+            rpc("tools/call", {"name": "style_check", "arguments": {"text": "\udfff"}})
+        )
+        response = self.client.post(
+            "/mcp", content=body, headers={"Content-Type": "application/json"}
+        )
+        error = json.loads(response.json()["result"]["content"][0]["text"])
+        self.assertEqual(
+            (error["code"], error["field"]), ("INVALID_ARGUMENT", "arguments.text")
+        )
+
+    def test_body_limit_streamed_and_declared(self):
+        headers = {"Content-Type": "application/json"}
+        with patch.object(server, "BODY_LIMIT", 64):
+            for body in [b" " * 65, iter([b" " * 31, b" " * 34])]:
+                self.assertEqual(
+                    self.client.post("/mcp", headers=headers, content=body).status_code,
+                    413,
+                )
+
+        def slow_body():
+            yield b"{"
+            time.sleep(0.2)
+            yield b"}"
+
+        with patch.object(server, "READ_TIMEOUT", 0.05):
+            self.assertEqual(
+                self.client.post(
+                    "/mcp", headers=headers, content=slow_body()
+                ).status_code,
+                408,
+            )
+
+    def test_rpc_response_limit(self):
+        with patch.object(server, "RESPONSE_LIMIT", 512):
+            reply = self.call("style_check", {"text": '한글"\\' * 100})
+            error = json.loads(reply.json()["result"]["content"][0]["text"])
+            self.assertEqual(error["code"], "OUTPUT_TOO_LARGE")
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux") and shutil.which("pdftotext"),
+        "Linux Poppler process groups",
+    )
+    def test_timeout_disconnect_and_slot_reuse(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = """
+import os, pathlib, subprocess, sys, time
+p = subprocess.Popen(["pdftotext", "-", "-"], stdin=subprocess.PIPE)
+pathlib.Path(sys.argv[1], str(os.getpid())).write_text(str(p.pid))
+time.sleep(60)
+"""
+            cmd = (sys.executable, "-c", script, directory)
+            with (
+                patch.object(server, "WORKER", cmd),
+                patch.dict(server.DEADLINES, style_check=2.5),
+            ):
+                with concurrent.futures.ThreadPoolExecutor(4) as pool:
+                    futures = [
+                        pool.submit(self.call, "style_check", {"text": "timeout"})
+                        for _ in range(4)
+                    ]
+                    limit = time.monotonic() + 2
+                    while (
+                        len(list(Path(directory).iterdir())) < 4
+                        and time.monotonic() < limit
+                    ):
+                        time.sleep(0.01)
+                    self.assertEqual(len(list(Path(directory).iterdir())), 4)
+                    self.assertEqual(
+                        self.call("style_check", {"text": "busy"}).status_code, 429
+                    )
+                    self.assertEqual(self.client.get("/health").status_code, 200)
+                    for future in futures:
+                        error = json.loads(
+                            future.result().json()["result"]["content"][0]["text"]
+                        )
+                        self.assertEqual(
+                            (error["code"], error["retryable"]), ("TIMEOUT", True)
+                        )
+
+                def gone():
+                    return all(
+                        not Path(f"/proc/{pid}").exists()
+                        for f in Path(directory).iterdir()
+                        for pid in (f.name, f.read_text())
+                    )
+
+                self.assertTrue(gone())
+                sock = socket.create_connection(self.sock.getsockname())
+                with sock:
+                    body = json.dumps(
+                        rpc(
+                            "tools/call",
+                            {
+                                "name": "style_check",
+                                "arguments": {"text": "disconnect"},
+                            },
+                        )
+                    ).encode()
+                    sock.sendall(
+                        f"POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-06-18\r\nContent-Length: {len(body)}\r\n\r\n".encode()
+                        + body
+                    )
+                    limit = time.monotonic() + 2
+                    while (
+                        len(list(Path(directory).iterdir())) < 5
+                        and time.monotonic() < limit
+                    ):
+                        time.sleep(0.01)
+                    self.assertEqual(len(list(Path(directory).iterdir())), 5)
+                limit = time.monotonic() + 1
+                while not gone() and time.monotonic() < limit:
+                    time.sleep(0.01)
+                self.assertTrue(gone())
+            with concurrent.futures.ThreadPoolExecutor(4) as pool:
+                list(
+                    pool.map(
+                        lambda _: self.success("style_check", {"text": "다시 호출"}),
+                        range(4),
+                    )
+                )

@@ -1,0 +1,39 @@
+description: CareerProof 빌더 호출 기록 재생
+prompts:
+  - "{{trace}}"
+providers:
+  - echo
+tests:
+  - description: PDF와 선택 직무의 파이프라인
+    vars:
+      trace: >-
+        {"calls":["extract_resume_evidence","import_job_posting","match_requirements","committee_review","style_check"],"page":2,"matchedIds":["r7"],"reviewIds":["r7"],"verified":false,"abstain":true}
+    assert:
+      - type: javascript
+        value: |
+          const trace = JSON.parse(output)
+          const order = ['extract_resume_evidence', 'import_job_posting', 'match_requirements', 'committee_review', 'style_check']
+          return trace.calls.join() === order.join() && trace.page === 2
+            && trace.matchedIds.join() === 'r7' && trace.reviewIds.join() === 'r7'
+            && trace.verified === false && trace.abstain === true
+  - description: 일시 오류 뒤 같은 입력 재시도
+    vars:
+      trace: >-
+        {"calls":["style_check","style_check"],"argumentIds":["a1","a1"],"errors":["TIMEOUT"]}
+    assert:
+      - type: javascript
+        value: |
+          const trace = JSON.parse(output)
+          return trace.errors.join() === 'TIMEOUT' && trace.calls.length === 2
+            && trace.calls.every(call => call === 'style_check')
+            && trace.argumentIds.length === 2 && trace.argumentIds[0] === trace.argumentIds[1]
+  - description: 본문 없는 URL과 읽을 수 없는 PDF
+    vars:
+      trace: >-
+        {"calls":["extract_resume_evidence"],"errors":["NO_TEXT"],"requested":["resumeText","postingText"]}
+    assert:
+      - type: javascript
+        value: |
+          const trace = JSON.parse(output)
+          return trace.calls.join() === 'extract_resume_evidence' && trace.errors.join() === 'NO_TEXT'
+            && trace.requested.includes('resumeText') && trace.requested.includes('postingText')

@@ -1,0 +1,39 @@
+# CareerProof 빌더용 MCP 서버
+
+2026 비 마이 에이전트의 Claude 5.5 Agent에서 이력서 사실 추출, 공고 구조화, 요건 매칭, 위원회 심사, 문체 점검을 연결한다. 서버에서 모델 호출이나 공고 URL 조회를 수행하지 않으며 사용자 API 키가 필요 없다. 공고의 텍스트나 HTML을 도구 입력으로 전달한다.
+
+## 로컬 실행
+
+```sh
+python -m pip install --require-hashes -r requirements-mcp.txt
+python -m backend.mcp_server
+curl -fsS http://127.0.0.1:8000/health
+python scripts/mcp_smoke.py
+```
+
+PDF를 검증하려면 Poppler의 `pdfinfo`와 `pdftotext`가 모두 PATH에 있어야 한다. 저장소의 스모크는 가상 PDF와 공고를 사용한다. Poppler가 준비되지 않은 환경의 텍스트 흐름은 `python scripts/mcp_smoke.py --text-resume`로 실행한다. [스모크 입력](../tests/fixtures/mcp)
+
+## 빌더 설정
+
+| 빌더 항목 | 값 |
+|---|---|
+| 리소스 | MCP Server 생성 → Git |
+| Git URL | `https://github.com/KIMJINWOO0548/CareerProof` |
+| 브랜치 | 구현을 포함한 승인 리비전 |
+| Dockerfile | `Dockerfile.mcp` |
+| 컨테이너 포트 | `8000` |
+| 상태 확인 | `GET /health` |
+| 도구 카드 주소 | `https://<빌더 호스트>/mcp` |
+| Agent | Claude 5.5, 파일 업로드 활성화, CareerProof MCP 카드 |
+| 시스템 지시문 | 배포 설계 §5의 프롬프트 |
+
+빌더의 공개 호스트가 정해지면 `FASTMCP_HTTP_ALLOWED_HOSTS`에 해당 호스트를 JSON 문자열 배열로 설정한다. 빌더가 Origin을 보내는 경우 `FASTMCP_HTTP_ALLOWED_ORIGINS`에 사용을 허용한 전체 Origin을 JSON 문자열 배열로 지정한다. 값은 인그레스에서 서버에 실제로 전달하는 Host·Origin과 맞춘다. 원본 바이트 바인딩을 확인하고 PDF에는 `filename`과 `documentBase64`를 넘긴다. 바인딩이 없으면 업로드에서 제공한 원문 텍스트 또는 사용자가 확인한 원문을 `text`로 전달한다. [배포 설계와 시스템 지시문](specs/bemyagent-mcp-design.md#5-빌더-설정과-시스템-프롬프트-초안)
+
+## 이미지와 인수
+
+```sh
+docker build -f Dockerfile.mcp -t careerproof-mcp:review .
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --memory 512m --cpus 2 -p 127.0.0.1:8000:8000 careerproof-mcp:review
+```
+
+기존 8765 작업대의 Docker Compose와 함께 실행할 수 있다. 인수 시 가상 PDF의 실제 쪽수, 공고 원문과 직무별 요건 ID, 300자 미만 점수 보류, 같은 인자의 정규 결과를 확인한다. 오프라인 프롬프트 회귀는 `promptfoo eval -c tests/promptfoo/bemyagent.yaml`로 고정 호출 기록과 기대 분기를 대조한다. 실제 Claude의 파일 전달과 호출 선택은 빌더 인수에서 확인한다. [구현 계획](superpowers/plans/2026-12-04-bemyagent-mcp-implementation.md)

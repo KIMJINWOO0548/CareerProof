@@ -1,0 +1,72 @@
+import json
+import re
+import unittest
+from pathlib import Path
+
+from backend.mcp_contract import TOOLS, ToolFailure, encode_result, validate_input
+
+
+class ContractTests(unittest.TestCase):
+    def test_catalog_matches_reviewed_schema(self):
+        design = (
+            Path(__file__).resolve().parents[1] / "docs/specs/bemyagent-mcp-design.md"
+        )
+        blocks = re.findall(
+            r"^```json\n(.*?)\n```",
+            design.read_text(encoding="utf-8"),
+            re.MULTILINE | re.DOTALL,
+        )
+        expected = [
+            item for raw in blocks if "inputSchema" in (item := json.loads(raw))
+        ]
+        annotations = {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        }
+        self.assertEqual(len(expected), 5)
+        self.assertEqual(
+            list(TOOLS), [dict(tool, annotations=annotations) for tool in expected]
+        )
+
+    def test_validation_errors_are_stable_and_do_not_echo_input(self):
+        cases = [
+            (
+                "import_job_posting",
+                {"url": "https://example.test/secret"},
+                "SNAPSHOT_REQUIRED",
+            ),
+            ("style_check", {"text": " \r\n"}, "INVALID_ARGUMENT"),
+            ("style_check", {"text": None}, "INVALID_ARGUMENT"),
+            ("style_check", {"text": "x" * 16001}, "LIMIT_EXCEEDED"),
+            ("style_check", {"text": "\ud800"}, "INVALID_ARGUMENT"),
+            ("style_check", {"text": "abc", "SECRET": "hidden"}, "INVALID_ARGUMENT"),
+            (
+                "extract_resume_evidence",
+                {"text": "abc", "filename": "x.pdf"},
+                "INVALID_ARGUMENT",
+            ),
+            (
+                "committee_review",
+                {"answers": [{"id": "a1", "text": "abc"}] * 2},
+                "DUPLICATE_ID",
+            ),
+        ]
+        for name, args, code in cases:
+            with self.subTest(name=name, code=code):
+                with self.assertRaises(ToolFailure) as raised:
+                    validate_input(name, args)
+                error = raised.exception.as_dict()
+                self.assertEqual(error["code"], code)
+                self.assertFalse(error["retryable"])
+                self.assertNotIn("SECRET", json.dumps(error))
+
+    def test_canonical_unicode_and_payload_bound(self):
+        self.assertEqual(
+            encode_result({"z": "한글", "a": 1}),
+            '{"a":1,"z":"한글"}'.encode(),
+        )
+        with self.assertRaises(ToolFailure) as raised:
+            encode_result({"z": "가" * (180 * 1024)})
+        self.assertEqual(raised.exception.as_dict()["code"], "OUTPUT_TOO_LARGE")

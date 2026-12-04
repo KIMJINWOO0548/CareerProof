@@ -1,0 +1,332 @@
+"""Deterministic requirement-to-evidence matching for the MCP server.
+
+Given confirmed-or-candidate facts and job requirements, this reports which
+requirement each fact can support, where evidence is thin, and which terms are
+missing from the applicant's record. It is a lexical matcher, not a semantic
+model: the same inputs always produce the same table, and every match is backed
+by the actual terms that overlapped so a reviewer can check it.
+"""
+
+import re
+import unicodedata
+
+from .mcp_contract import ToolFailure
+from .style_rules import (
+    ACTION_ENDING,
+    LATIN_TOKENS,
+    PARTICLE,
+    _actor_of,
+    canonical,
+)
+
+STOPWORDS = {
+    "경험",
+    "이상",
+    "관련",
+    "업무",
+    "가능",
+    "보유",
+    "우대",
+    "필수",
+    "자격",
+    "요건",
+    "사항",
+    "분야",
+    "이해",
+    "능력",
+    "역량",
+    "수행",
+    "담당",
+    "그리고",
+    "또는",
+    "혹은",
+    "및",
+    "등",
+    "etc",
+    "등등",
+    "있는",
+    "있는자",
+    "자",
+    "우대사항",
+    "필수사항",
+    "채용",
+    "모집",
+    "부문",
+    "직무",
+    "경력",
+    "신입",
+    "인턴",
+    "정규직",
+    "계약직",
+    "상시",
+    "채용시까지",
+    "예정자",
+    "우대합니다",
+    "환경",
+    "기반",
+    "활용",
+    "숙련",
+    "능숙",
+    "실무",
+    "지식",
+    "경험자",
+    "보유자",
+    "우대자",
+    "이해도",
+    "역량자",
+    "개발",
+    "구현",
+    "운영",
+    "설계",
+    "분석",
+    "관리",
+    "개선",
+    "참여",
+    "the",
+    "and",
+    "or",
+    "of",
+    "in",
+    "on",
+    "for",
+    "with",
+    "a",
+    "an",
+    "to",
+    "is",
+    "are",
+    "be",
+    "as",
+    "at",
+    "by",
+    "from",
+}
+# Korean and English spellings of the same technology or competence.
+CREDENTIAL = {"학사", "석사", "박사", "졸업", "학위", "bachelor", "master", "ph.d"}
+ALIASES = {
+    "파이썬": "python",
+    "자바스크립트": "javascript",
+    "타입스크립트": "typescript",
+    "자바": "java",
+    "코틀린": "kotlin",
+    "스위프트": "swift",
+    "러스트": "rust",
+    "씨샵": "c#",
+    "씨플러스플러스": "c++",
+    "리액트": "react",
+    "뷰": "vue",
+    "앵귤러": "angular",
+    "스프링": "spring",
+    "장고": "django",
+    "플라스크": "flask",
+    "노드": "node.js",
+    "노드제이에스": "node.js",
+    "도커": "docker",
+    "쿠버네티스": "kubernetes",
+    "깃": "git",
+    "깃허브": "github",
+    "리눅스": "linux",
+    "유닉스": "unix",
+    "윈도우": "windows",
+    "오라클": "oracle",
+    "포스트그레스": "postgresql",
+    "포스트그레에스큐엘": "postgresql",
+    "엠에스에스큐엘": "mssql",
+    "몽고디비": "mongodb",
+    "레디스": "redis",
+    "아마존웹서비스": "aws",
+    "에이더블유에스": "aws",
+    "애저": "azure",
+    "구글클라우드": "gcp",
+    "머신러닝": "machine learning",
+    "딥러닝": "deep learning",
+    "인공지능": "ai",
+    "데이터베이스": "database",
+    "백엔드": "backend",
+    "프론트엔드": "frontend",
+    "임베디드": "embedded",
+    "펌웨어": "firmware",
+    "자동화": "automation",
+    "테스트": "test",
+    "테스팅": "test",
+    "배포": "deploy",
+    "형상관리": "version control",
+    "코드리뷰": "code review",
+    "마이크로서비스": "microservice",
+    "그래픽": "graphics",
+    "셰이더": "shader",
+    "유니티": "unity",
+    "언리얼": "unreal",
+    "안드로이드": "android",
+    "아이오에스": "ios",
+}
+OR_SPLIT = re.compile(r"(?:\s*(?:또는|혹은|이나)\s+|\s+or\s+)", re.IGNORECASE)
+YEARS = re.compile(
+    r"(?:\d+\s*년(?!\s*\d+\s*월)|\d+\s*(?:\+\s*)?years?\b)", re.IGNORECASE
+)
+EXTERNAL_CREDENTIAL = re.compile(
+    r"자격증|면허|인증서|학사\s*학위|석사\s*학위|박사\s*학위|"
+    r"\b(?:certifications?|licen[cs]es?|degrees?)\b",
+    re.IGNORECASE,
+)
+NON_PERFORMANCE = re.compile(
+    r"하지(?:는|도)?\s*(?:않|못)|한\s*적\s*없|해\s*본\s*적\s*없|"
+    r"(?:경험|경력)(?:이|은|는)?\s*없|못했|미수행|미참여|미경험|"
+    r"할\s*(?:예정|계획)|하려|예정입|계획입|하고\s*싶|하겠|"
+    r"\b(?:not|never|plan(?:s|ned)? to|intend(?:s|ed)? to|will|would)\b",
+    re.IGNORECASE,
+)
+OTHER_PERSON = re.compile(
+    r"(?:동료|팀원|선배|후배|상사|친구|타인|다른\s*사람)(?:들)?(?:가|은|는|이|의)\s|"
+    r"\b(?:colleagues?|coworkers?|teammates?|someone else)\b",
+    re.IGNORECASE,
+)
+PERFORMED_ACTION = re.compile(
+    r"개발|구현|설계|운영|분석|자동화|관리|개선|수행|담당|참여|지원|구축|도입|"
+    r"측정|정리|작성|배포|사용|활용|테스트|검증|최적화|적용|협업|리뷰|해결|"
+    r"했|하였|맡았|만들었|줄였|단축|늘렸|연동|통합|처리|전환|제작|구성|기획|"
+    r"\b(?:built|designed|developed|implemented|managed|wrote|used|deployed|"
+    r"verified|tested|measured|reduced|maintained|integrated|led|optimized)\b",
+    re.IGNORECASE,
+)
+
+
+def words(text):
+    """Content terms of one line, canonicalized and de-duplicated."""
+    normalized = unicodedata.normalize("NFKC", text).lower()
+    terms = []
+    for word in LATIN_TOKENS.findall(normalized):
+        word = word.strip("._/-").lower()
+        if len(word) >= 1 and word not in STOPWORDS:
+            terms.append(ALIASES.get(word, word))
+    for chunk in re.findall(r"[가-힣]+", normalized):
+        stem = ACTION_ENDING.sub("", PARTICLE.sub("", chunk))
+        if len(stem) < 2 or stem in STOPWORDS:
+            continue
+        terms.append(ALIASES.get(stem, stem))
+    return list(dict.fromkeys(terms))
+
+
+def _alternatives(requirement):
+    parts = [part.strip() for part in OR_SPLIT.split(requirement) if part.strip()]
+    return parts or [requirement]
+
+
+def _score_group(terms, fact_terms):
+    if not terms:
+        return 0.0, []
+    matched = [term for term in terms if term in fact_terms]
+    return len(matched) / len(terms), matched
+
+
+def _verified_performance(fact):
+    text = canonical(fact["text"])
+    return (
+        fact["verified"]
+        and PERFORMED_ACTION.search(text) is not None
+        and _actor_of(text) == "self"
+        and not NON_PERFORMANCE.search(text)
+        and not OTHER_PERSON.search(text)
+    )
+
+
+def _rank_facts(terms, candidates):
+    ranked = []
+    for fact, fact_terms, performed in candidates:
+        ratio, matched = _score_group(terms, fact_terms)
+        if matched:
+            ranked.append((ratio, fact, matched, performed))
+    return sorted(ranked, key=lambda row: (-len(row[2]), row[1]["id"]))
+
+
+def _score_alternative(alternative, candidates):
+    terms = words(alternative)
+    ranked = _rank_facts(terms, candidates)
+    proof = next((row for row in ranked if row[3] and row[0] >= 0.6), None)
+    score = (proof is not None, proof[0] if proof else ranked[0][0] if ranked else 0)
+    return score, terms, ranked, proof
+
+
+def match_requirements(arguments):
+    facts = arguments.get("facts")
+    if facts is None:
+        from .fact_ledger import extract_resume_evidence
+
+        facts = extract_resume_evidence({"text": arguments["resumeText"]})["facts"]
+    if not facts:
+        raise ToolFailure("NO_FACTS", "arguments.resumeText")
+    candidates = [
+        (
+            fact,
+            set(words(fact["text"])).union(
+                term
+                for technology in fact["technologies"]
+                for term in words(technology)
+            ),
+            _verified_performance(fact),
+        )
+        for fact in facts
+    ]
+    matches = []
+    gaps = []
+    recommendations = []
+    warnings = []
+    for requirement in arguments["requirements"]:
+        text = requirement["text"]
+        requirement_id = requirement["id"]
+        _, terms, ranked, proof = max(
+            (_score_alternative(value, candidates) for value in _alternatives(text)),
+            key=lambda item: item[0],
+        )
+        best = proof if proof else ranked[0] if ranked else None
+        if (
+            (set(words(text)) & CREDENTIAL)
+            or YEARS.search(text)
+            or EXTERNAL_CREDENTIAL.search(text)
+        ):
+            status = "unknown"
+            warnings.append(
+                f"{requirement_id}의 학력·자격 또는 연차는 원본 자료로 확인하세요."
+            )
+        elif not terms:
+            status = "unknown"
+            warnings.append(f"{requirement_id}에서 비교할 용어를 찾지 못했습니다.")
+        elif proof:
+            status = "met"
+        else:
+            status = "partial" if ranked else "missing"
+
+        evidence = ranked
+        if status == "met":
+            evidence = [proof] + [row for row in ranked if row is not proof]
+        matched = best[2] if best else []
+        matches.append(
+            {
+                "requirementId": requirement_id,
+                "status": status,
+                "evidence": [
+                    {
+                        "factId": fact["id"],
+                        "quote": fact["text"].strip()[:300],
+                        "verified": fact["verified"],
+                    }
+                    for _, fact, _, _ in evidence[:3]
+                ],
+                "missingTerms": [term for term in terms if term not in matched],
+            }
+        )
+        if status in ("partial", "missing"):
+            gaps.append(requirement_id)
+            recommendations.append(
+                {
+                    "requirementId": requirement_id,
+                    "action": "관련 프로젝트에서 직접 수행한 일과 결과를 확인해 근거로 추가하세요. "
+                    "확인할 경험이 없으면 이 요건을 충족한다고 쓰지 마세요.",
+                }
+            )
+    return {
+        "requirements": matches,
+        "gaps": gaps,
+        "recommendations": recommendations,
+        "warnings": warnings,
+    }

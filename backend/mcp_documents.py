@@ -1,0 +1,256 @@
+"""Read bounded builder attachments entirely in memory."""
+
+import io
+import re
+import subprocess
+import threading
+import zipfile
+import zlib
+from pathlib import PurePosixPath
+from xml.etree import ElementTree
+
+from .mcp_contract import ToolFailure, normalize_text
+
+FILE_LIMIT = 5 * 1024**2
+TEXT_LIMIT = 100_000
+PDF_PAGE_LIMIT = 30
+ZIP_MEMBER_LIMIT = 1_000
+ZIP_EXPANSION_LIMIT = 20 * 1024**2
+DOCUMENT_FIELD = "arguments.documentBase64"
+XML_SECTION = re.compile(r"Contents/section(\d{1,4})\.xml")
+
+
+def _poppler(command, content, stdout_limit):
+    """Bound both pipes while the child stays in the worker's process group."""
+    try:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except OSError:
+        raise ToolFailure("UNAVAILABLE", retryable=True) from None
+
+    output = {}
+    clipped = threading.Event()
+
+    def read(name, pipe, limit):
+        output[name] = pipe.read(limit + 1)
+        if len(output[name]) > limit:
+            clipped.set()
+            process.kill()
+
+    def send():
+        try:
+            with process.stdin:
+                process.stdin.write(content)
+        except OSError:
+            pass
+
+    with process:
+        threads = [
+            threading.Thread(
+                target=read, args=("stdout", process.stdout, stdout_limit)
+            ),
+            threading.Thread(target=read, args=("stderr", process.stderr, 16_384)),
+            threading.Thread(target=send),
+        ]
+        for thread in threads:
+            thread.start()
+        try:
+            status = process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            raise ToolFailure("TIMEOUT", retryable=True) from None
+        finally:
+            for thread in threads:
+                thread.join()
+    if clipped.is_set():
+        raise ToolFailure("LIMIT_EXCEEDED", DOCUMENT_FIELD)
+    return status, output["stdout"], output["stderr"]
+
+
+def _pdf_pages(content):
+    status, metadata, errors = _poppler(["pdfinfo", "-"], content, 32_768)
+    if b"incorrect password" in errors.lower() or re.search(
+        rb"^Encrypted:[ \t]+yes\b", metadata, re.MULTILINE
+    ):
+        raise ToolFailure("ENCRYPTED_FILE", DOCUMENT_FIELD)
+    match = re.search(rb"^Pages:[ \t]+(\d+)\s*$", metadata, re.MULTILINE)
+    if status or match is None or len(match[1]) > 10:
+        raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD)
+    page_count = int(match[1])
+    if page_count > PDF_PAGE_LIMIT:
+        raise ToolFailure("LIMIT_EXCEEDED", DOCUMENT_FIELD)
+    if page_count == 0:
+        raise ToolFailure("NO_TEXT", DOCUMENT_FIELD)
+    status, raw, _ = _poppler(
+        ["pdftotext", "-enc", "UTF-8", "-eol", "unix", "-", "-"],
+        content,
+        TEXT_LIMIT * 4 + PDF_PAGE_LIMIT,
+    )
+    if status:
+        raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD)
+    try:
+        pages = raw.decode("utf-8").split("\f")
+    except UnicodeError:
+        raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD) from None
+    if pages[-1] == "":
+        pages.pop()
+    if len(pages) != page_count:
+        raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD)
+    return list(enumerate(pages, 1))
+
+
+class _Paragraphs:
+    """Extract p/t text nodes with no retained XML tree."""
+
+    def __init__(self, remaining):
+        self.remaining = remaining
+        self.depth = 0
+        self.active = []
+        self.text_depth = None
+        self.paragraphs = []
+
+    def new_paragraph(self):
+        paragraph = []
+        if self.paragraphs:
+            self.remaining -= 1
+        self.paragraphs.append(paragraph)
+        return paragraph
+
+    def start(self, tag, attributes):
+        self.depth += 1
+        local = tag.rsplit("}", 1)[-1]
+        if local == "p":
+            self.active.append((self.depth, self.new_paragraph()))
+        if local == "t" and self.active:
+            self.text_depth = self.depth
+        if self.remaining < 0:
+            raise ToolFailure("LIMIT_EXCEEDED", DOCUMENT_FIELD)
+
+    def data(self, text):
+        if self.depth == self.text_depth:
+            depth, paragraph = self.active[-1]
+            if paragraph is not self.paragraphs[-1]:
+                paragraph = self.new_paragraph()
+                self.active[-1] = (depth, paragraph)
+            self.remaining -= len(text)
+            if self.remaining < 0:
+                raise ToolFailure("LIMIT_EXCEEDED", DOCUMENT_FIELD)
+            paragraph.append(text)
+
+    def end(self, tag):
+        if self.depth == self.text_depth:
+            self.text_depth = None
+        if self.active and self.depth == self.active[-1][0]:
+            self.active.pop()
+        self.depth -= 1
+
+    def doctype(self, name, public_id, system_id):
+        raise ValueError
+
+    def close(self):
+        return "\n".join("".join(paragraph) for paragraph in self.paragraphs)
+
+
+def _xml_pages(content, kind):
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            members = archive.infolist()
+            if (
+                len(members) > ZIP_MEMBER_LIMIT
+                or sum(member.file_size for member in members) > ZIP_EXPANSION_LIMIT
+            ):
+                raise ToolFailure("LIMIT_EXCEEDED", DOCUMENT_FIELD)
+            names = (
+                ["word/document.xml"]
+                if kind == ".docx"
+                else sorted(
+                    (
+                        name
+                        for name in archive.namelist()
+                        if XML_SECTION.fullmatch(name)
+                    ),
+                    key=lambda name: int(XML_SECTION.fullmatch(name)[1]),
+                )
+            )
+            if not names or len(members) != len(set(archive.namelist())):
+                raise ValueError
+            if any(member.flag_bits & 1 for member in members):
+                raise ToolFailure("ENCRYPTED_FILE", DOCUMENT_FIELD)
+            for name in names:
+                archive.getinfo(name)
+
+            remaining = ZIP_EXPANSION_LIMIT
+            text_remaining = TEXT_LIMIT
+            text = {}
+            targets = set(names)
+            for member in members:
+                parser = None
+                if member.filename in targets:
+                    paragraphs = _Paragraphs(text_remaining)
+                    parser = ElementTree.XMLParser(target=paragraphs)
+                with archive.open(member) as stream:
+                    while chunk := stream.read(min(65536, remaining + 1)):
+                        remaining -= len(chunk)
+                        if remaining < 0:
+                            raise ToolFailure("LIMIT_EXCEEDED", DOCUMENT_FIELD)
+                        if parser is not None:
+                            parser.feed(chunk)
+                if parser is not None:
+                    text[member.filename] = parser.close()
+                    text_remaining = paragraphs.remaining
+            return [(None, text[name]) for name in names]
+    except (
+        ElementTree.ParseError,
+        EOFError,
+        KeyError,
+        OSError,
+        RuntimeError,
+        ValueError,
+        zipfile.BadZipFile,
+        zlib.error,
+    ):
+        raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD) from None
+
+
+def read_pages(filename: str, content: bytes) -> list[tuple[int | None, str]]:
+    if (
+        not filename
+        or len(filename) > 255
+        or any(character in filename for character in ":/\\\x00")
+    ):
+        raise ToolFailure("INVALID_FILE", "arguments.filename")
+    kind = PurePosixPath(filename).suffix.lower()
+    if kind not in {".pdf", ".txt", ".docx", ".hwpx"}:
+        raise ToolFailure("INVALID_FILE", "arguments.filename")
+    if len(content) > FILE_LIMIT:
+        raise ToolFailure("LIMIT_EXCEEDED", DOCUMENT_FIELD)
+    if not content:
+        raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD)
+
+    if kind == ".pdf" and content.startswith(b"%PDF-"):
+        pages = _pdf_pages(content)
+    elif kind in {".docx", ".hwpx"} and content.startswith(b"PK\x03\x04"):
+        pages = _xml_pages(content, kind)
+    elif kind == ".txt" and not content.startswith((b"%PDF-", b"PK\x03\x04")):
+        try:
+            text = content.decode("utf-8-sig")
+            if "\x00" in text:
+                raise ValueError
+        except ValueError:
+            raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD) from None
+        pages = [(None, text)]
+    else:
+        raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD)
+
+    pages = [(number, normalize_text(page).strip()) for number, page in pages]
+    total = sum(len(page) for _, page in pages)
+    if total > TEXT_LIMIT:
+        raise ToolFailure("LIMIT_EXCEEDED", DOCUMENT_FIELD)
+    if total == 0:
+        raise ToolFailure("NO_TEXT", DOCUMENT_FIELD)
+    return pages
