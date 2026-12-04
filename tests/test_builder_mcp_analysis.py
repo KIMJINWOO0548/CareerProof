@@ -251,3 +251,224 @@ class StyleTests(unittest.TestCase):
             with self.assertRaises(ToolFailure) as failure:
                 validate_input(name, arguments | update)
             self.assertEqual("LIMIT_EXCEEDED", failure.exception.code)
+
+
+class NumericEvidenceTests(unittest.TestCase):
+    SOURCE = "제가 안전 인터록 시험 12건을 수행했습니다."
+
+    def check(self, text, *facts):
+        result = style_check({"text": text, "facts": list(facts)})
+        validate_result("style_check", result)
+        return result["numericEvidence"]
+
+    def test_verified_count_correction_survives_short_draft_abstention(self):
+        source = fact(self.SOURCE, "f12") | {"page": 1}
+        draft = self.SOURCE.replace("12건", "13건")
+        result = style_check({"text": draft, "facts": [source]})
+        validate_result("style_check", result)
+        self.assertTrue(result["abstain"])
+        self.assertEqual([], result["highlights"])
+        numeric = result["numericEvidence"]
+        self.assertEqual("mismatch", numeric["status"])
+        self.assertEqual(
+            [
+                {
+                    "claim": "13건",
+                    "start": 13,
+                    "end": 16,
+                    "status": "mismatch",
+                    "code": "NUMERIC_MISMATCH",
+                    "replacement": "12건",
+                    "evidence": [
+                        {
+                            "factId": "f12",
+                            "quote": self.SOURCE,
+                            "quantity": "12건",
+                            "page": 1,
+                        }
+                    ],
+                }
+            ],
+            numeric["checks"],
+        )
+        matched = self.check(self.SOURCE, source)
+        self.assertEqual("matched", matched["status"])
+        self.assertIsNone(matched["checks"][0]["code"])
+        self.assertNotIn("replacement", matched["checks"][0])
+
+    def test_unverified_and_contextually_different_facts_cannot_ground_claim(self):
+        for changed in (
+            fact(self.SOURCE, verified=False),
+            fact(self.SOURCE.replace("안전 인터록", "화재 감지")),
+            fact(self.SOURCE.replace("제가", "동료가")),
+            fact(self.SOURCE.replace("제가", "선배가")),
+            fact(self.SOURCE.replace("수행했습니다", "검토했습니다")),
+            fact(self.SOURCE.replace("12건", "12명")),
+            fact(self.SOURCE.replace("수행했습니다", "수행하지 않았습니다")),
+        ):
+            with self.subTest(text=changed["text"]):
+                numeric = self.check(self.SOURCE, changed)
+                self.assertEqual("review_required", numeric["status"])
+                self.assertNotIn("replacement", numeric["checks"][0])
+                self.assertEqual([], numeric["checks"][0]["evidence"])
+
+    def test_conflicting_amounts_are_ambiguous_even_if_one_value_matches(self):
+        numeric = self.check(
+            self.SOURCE,
+            fact(self.SOURCE, "z"),
+            fact(self.SOURCE.replace("12건", "13건"), "a"),
+        )
+        check = numeric["checks"][0]
+        self.assertEqual("review_required", numeric["status"])
+        self.assertEqual("NUMERIC_SCOPE_AMBIGUOUS", check["code"])
+        self.assertEqual(["a", "z"], [item["factId"] for item in check["evidence"]])
+        self.assertNotIn("replacement", check)
+
+    def test_conflict_within_one_fact_returns_both_quotes_in_source_order(self):
+        other = self.SOURCE.replace("12건", "13건")
+        numeric = self.check(
+            self.SOURCE, fact(f"{other}\n{self.SOURCE}\n{other}", "f12")
+        )
+        check = numeric["checks"][0]
+        self.assertEqual("review_required", check["status"])
+        self.assertNotIn("replacement", check)
+        self.assertEqual(
+            [("f12", other), ("f12", self.SOURCE)],
+            [(entry["factId"], entry["quote"]) for entry in check["evidence"]],
+        )
+
+    def test_one_sided_and_different_periods_cannot_ground_replacement(self):
+        draft = self.SOURCE.replace("12건", "13건")
+        dated_fact = fact(self.SOURCE) | {"period": "2024"}
+        for source, text in (
+            (dated_fact, f"2025년 실적입니다. {draft}"),
+            (dated_fact, f"2025년 실적\n\n{draft}"),
+            (fact(self.SOURCE), f"[2025년 실적]\n\n{draft}"),
+            (dated_fact, draft),
+            (fact(self.SOURCE), f"2025년 실적입니다. {draft}"),
+            (dated_fact, draft.replace("제가", "제가 2024년까지")),
+        ):
+            with self.subTest(period=source["period"], draft=text):
+                check = self.check(text, source)["checks"][0]
+                self.assertEqual("review_required", check["status"])
+                self.assertEqual("NUMERIC_SCOPE_AMBIGUOUS", check["code"])
+                self.assertNotIn("replacement", check)
+
+    def test_matching_period_grounds_replacement_from_metadata_or_quote(self):
+        draft = self.SOURCE.replace("12건", "13건")
+        for source in (
+            fact(self.SOURCE) | {"period": "2024"},
+            fact(self.SOURCE.replace("제가", "제가 2024년에")),
+        ):
+            for text in (
+                f"2024년 실적입니다. {draft}",
+                draft.replace("제가", "제가 2024년에"),
+            ):
+                with self.subTest(source=source, draft=text):
+                    check = self.check(text, source)["checks"][0]
+                    self.assertEqual("NUMERIC_MISMATCH", check["code"])
+                    self.assertEqual("12건", check["replacement"])
+
+    def test_unparsed_period_headings_prevent_count_replacement(self):
+        draft = self.SOURCE.replace("12건", "13건")
+        for heading in ("2025년 2분기 실적:", "2025년 실적 요약:"):
+            with self.subTest(heading=heading):
+                numeric = self.check(
+                    f"{heading}\n{draft}\n\n{draft}", fact(self.SOURCE)
+                )
+                guarded, separate = numeric["checks"]
+                self.assertEqual("review_required", guarded["status"])
+                self.assertEqual("NUMERIC_SCOPE_AMBIGUOUS", guarded["code"])
+                self.assertNotIn("replacement", guarded)
+                self.assertEqual("12건", separate["replacement"])
+
+    def test_same_scope_approximate_source_prevents_correction(self):
+        numeric = self.check(
+            self.SOURCE.replace("12건", "13건"),
+            fact(self.SOURCE, "exact"),
+            fact(self.SOURCE.replace("12건", "약 15건"), "approximate"),
+        )
+        self.assertEqual("review_required", numeric["status"])
+        self.assertNotIn("replacement", numeric["checks"][0])
+
+    def test_four_digit_count_range_is_not_treated_as_period(self):
+        numeric = self.check(
+            self.SOURCE.replace("12건", "13건"),
+            fact(self.SOURCE, "exact"),
+            fact(self.SOURCE.replace("12건", "2024~2025건"), "range"),
+        )
+        self.assertEqual("review_required", numeric["status"])
+        self.assertNotIn("replacement", numeric["checks"][0])
+
+    def test_missing_source_page_is_omitted(self):
+        source = {
+            key: value for key, value in fact(self.SOURCE).items() if key != "page"
+        }
+        check = self.check(self.SOURCE, source)["checks"][0]
+        self.assertEqual("matched", check["status"])
+        self.assertNotIn("page", check["evidence"][0])
+
+    def test_nfkc_claim_uses_original_offsets_and_quote(self):
+        source = "제가 안전 인터록 시험 １２건을 수행했습니다."
+        draft = "🙂 ㎏ 준비 작업입니다.\r\n제가 안전 인터록 시험 ⑬　건을 수행했습니다."
+        check = self.check(draft, fact(source))["checks"][0]
+        self.assertEqual("mismatch", check["status"])
+        self.assertEqual("⑬　건", check["claim"])
+        self.assertEqual(check["claim"], draft[check["start"] : check["end"]])
+        self.assertEqual(source, check["evidence"][0]["quote"])
+        self.assertEqual("12건", check["replacement"])
+
+    def test_multiple_claims_keep_source_order_and_mismatch_priority(self):
+        draft = (
+            self.SOURCE
+            + "\r\n"
+            + self.SOURCE.replace("12건", "13건")
+            + "\n시험 12명 참여."
+        )
+        numeric = self.check(draft, fact(self.SOURCE))
+        self.assertEqual("mismatch", numeric["status"])
+        self.assertEqual(
+            ["matched", "mismatch", "review_required"],
+            [check["status"] for check in numeric["checks"]],
+        )
+        self.assertEqual(
+            ["12건", "13건", "12명"], [check["claim"] for check in numeric["checks"]]
+        )
+        self.assertEqual(
+            {"status": "no_claims", "checks": []}, self.check("검증을 수행했습니다.")
+        )
+
+    def test_alternative_and_approximate_amounts_cannot_produce_replacements(self):
+        for quantity in ("약 13건", "12~13건", "12건 또는 13건", "최소 13건", "13.0건"):
+            with self.subTest(quantity=quantity):
+                draft = self.SOURCE.replace("12건", quantity)
+                numeric = self.check(draft, fact(self.SOURCE))
+                self.assertEqual("review_required", numeric["status"])
+                self.assertTrue(numeric["checks"])
+                self.assertTrue(
+                    all("replacement" not in check for check in numeric["checks"])
+                )
+
+    def test_written_korean_count_and_limit_are_flagged_without_replacement(self):
+        for amount, claim in (
+            ("열세 건", "열세 건"),
+            ("13건까지", "13건"),
+            ("13건내외", "13건"),
+        ):
+            with self.subTest(amount=amount):
+                draft = self.SOURCE.replace("12건", amount)
+                numeric = self.check(draft, fact(self.SOURCE))
+                self.assertEqual("review_required", numeric["status"])
+                check = numeric["checks"][0]
+                self.assertEqual("review_required", check["status"])
+                self.assertEqual("NUMERIC_SCOPE_AMBIGUOUS", check["code"])
+                self.assertEqual(claim, draft[check["start"] : check["end"]])
+                self.assertNotIn("replacement", check)
+
+    def test_too_many_distinct_conflicting_quotes_returns_output_limit_error(self):
+        source = fact(
+            "\n".join(self.SOURCE.replace("12건", f"{count}건") for count in range(41))
+        )
+        with self.assertRaises(ToolFailure) as failure:
+            self.check(self.SOURCE, source)
+        self.assertEqual("OUTPUT_TOO_LARGE", failure.exception.code)

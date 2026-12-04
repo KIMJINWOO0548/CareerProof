@@ -72,7 +72,7 @@ def _poppler(command, content, stdout_limit):
     return status, output["stdout"], output["stderr"]
 
 
-def _pdf_pages(content):
+def _pdf_pages(content, *, layout=False):
     status, metadata, errors = _poppler(["pdfinfo", "-"], content, 32_768)
     if b"incorrect password" in errors.lower() or re.search(
         rb"^Encrypted:[ \t]+yes\b", metadata, re.MULTILINE
@@ -86,10 +86,11 @@ def _pdf_pages(content):
         raise ToolFailure("LIMIT_EXCEEDED", DOCUMENT_FIELD)
     if page_count == 0:
         raise ToolFailure("NO_TEXT", DOCUMENT_FIELD)
+    command = ["pdftotext", "-enc", "UTF-8", "-eol", "unix"]
+    if layout:
+        command.append("-layout")
     status, raw, _ = _poppler(
-        ["pdftotext", "-enc", "UTF-8", "-eol", "unix", "-", "-"],
-        content,
-        TEXT_LIMIT * 4 + PDF_PAGE_LIMIT,
+        [*command, "-", "-"], content, TEXT_LIMIT * 4 + PDF_PAGE_LIMIT
     )
     if status:
         raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD)
@@ -217,7 +218,9 @@ def _xml_pages(content, kind):
         raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD) from None
 
 
-def read_pages(filename: str, content: bytes) -> list[tuple[int | None, str]]:
+def read_pages(
+    filename: str, content: bytes, *, pdf_layout: bool = False
+) -> list[tuple[int | None, str]]:
     if (
         not filename
         or len(filename) > 255
@@ -233,7 +236,7 @@ def read_pages(filename: str, content: bytes) -> list[tuple[int | None, str]]:
         raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD)
 
     if kind == ".pdf" and content.startswith(b"%PDF-"):
-        pages = _pdf_pages(content)
+        pages = _pdf_pages(content, layout=pdf_layout)
     elif kind in {".docx", ".hwpx"} and content.startswith(b"PK\x03\x04"):
         pages = _xml_pages(content, kind)
     elif kind == ".txt" and not content.startswith((b"%PDF-", b"PK\x03\x04")):
@@ -247,10 +250,13 @@ def read_pages(filename: str, content: bytes) -> list[tuple[int | None, str]]:
     else:
         raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD)
 
-    pages = [(number, normalize_text(page).strip()) for number, page in pages]
+    pages = [
+        (number, normalize_text(page).strip("\n" if pdf_layout else None))
+        for number, page in pages
+    ]
     total = sum(len(page) for _, page in pages)
     if total > TEXT_LIMIT:
         raise ToolFailure("LIMIT_EXCEEDED", DOCUMENT_FIELD)
-    if total == 0:
+    if not any(page.strip() for _, page in pages):
         raise ToolFailure("NO_TEXT", DOCUMENT_FIELD)
     return pages

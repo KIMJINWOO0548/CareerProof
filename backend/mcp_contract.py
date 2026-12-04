@@ -7,6 +7,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 
 PAYLOAD_LIMIT = 512 * 1024
+POSTING_PDF_DEADLINE = 10
 DEADLINES = {
     "extract_resume_evidence": 10,
     "import_job_posting": 3,
@@ -32,7 +33,7 @@ _MESSAGES = {
     "INVALID_FILE": "첨부 파일의 형식과 내용을 확인해 주세요.",
     "ENCRYPTED_FILE": "암호가 없는 파일이나 원문 텍스트를 보내 주세요.",
     "NO_TEXT": "추출할 문자를 찾지 못했습니다. 원문 텍스트를 보내 주세요.",
-    "SNAPSHOT_REQUIRED": "공고 본문을 text 또는 html로 함께 보내 주세요.",
+    "SNAPSHOT_REQUIRED": "공고의 담당업무·자격요건을 텍스트로 붙여넣거나 텍스트 PDF를 첨부해 주세요.",
     "NO_REQUIREMENTS": "섹션 제목을 포함한 공고 원문을 보내 주세요.",
     "NO_FACTS": "비교할 사실이 없습니다. 이력서 원문 또는 사실 후보를 보완해 주세요.",
     "OUTPUT_TOO_LARGE": "응답 한도를 넘었습니다. 입력을 나누어 주세요.",
@@ -64,6 +65,12 @@ def normalize_text(text):
     return unicodedata.normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n"))
 
 
+def tool_timeout(name, arguments):
+    if name == "import_job_posting" and "documentBase64" in arguments:
+        return POSTING_PDF_DEADLINE
+    return DEADLINES[name]
+
+
 def _field(path):
     return "arguments" + "".join(
         f"[{part}]" if isinstance(part, int) else f".{part}" for part in path
@@ -91,7 +98,7 @@ def validate_input(name, arguments):
         name == "import_job_posting"
         and isinstance(arguments, dict)
         and "url" in arguments
-        and not arguments.keys() & {"html", "text"}
+        and not arguments.keys() & {"html", "text", "documentBase64", "filename"}
     ):
         raise ToolFailure("SNAPSHOT_REQUIRED", "arguments.url")
     error = next(_INPUT_VALIDATORS[name].iter_errors(arguments), None)

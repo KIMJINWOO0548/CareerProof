@@ -238,18 +238,18 @@ def extract_resume_evidence(arguments: dict) -> dict:
                     source += f" · {record.title}"
                 if page is not None:
                     source += f" · {page}쪽"
-                facts.append(
-                    {
-                        "id": fact_id,
-                        "text": text,
-                        "source": source,
-                        "page": page,
-                        "verified": False,
-                        "section": record.section,
-                        "period": record.period,
-                        "technologies": _technologies(text),
-                    }
-                )
+                fact = {
+                    "id": fact_id,
+                    "text": text,
+                    "source": source,
+                    "verified": False,
+                    "section": record.section,
+                    "period": record.period,
+                    "technologies": _technologies(text),
+                }
+                if page is not None:
+                    fact["page"] = page
+                facts.append(fact)
                 ids.append(fact_id)
         if ids:
             entries.append(

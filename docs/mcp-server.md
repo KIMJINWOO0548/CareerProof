@@ -1,6 +1,6 @@
 # CareerProof 빌더용 MCP 서버
 
-2026 비 마이 에이전트의 Claude 5.5 Agent에서 이력서 사실 추출, 공고 구조화, 요건 매칭, 위원회 심사, 문체 점검을 연결한다. 서버에서 모델 호출이나 공고 URL 조회를 수행하지 않으며 사용자 API 키가 필요 없다. 공고의 텍스트나 HTML을 도구 입력으로 전달한다.
+2026 비 마이 에이전트의 Claude 5.5 Agent에서 이력서 사실 추출, 공고 구조화, 요건 매칭, 위원회 심사, 문체 점검을 연결한다. MCP 서버는 모델 키 없이 전달받은 공고 텍스트·HTML·텍스트 PDF를 구조화하고, URL은 원문의 출처로 유지한다.
 
 ## 로컬 실행
 
@@ -25,9 +25,15 @@ PDF를 검증하려면 Poppler의 `pdfinfo`와 `pdftotext`가 모두 PATH에 있
 | 상태 확인 | `GET /health` |
 | 도구 카드 주소 | `https://<빌더 호스트>/mcp` |
 | Agent | Claude 5.5, 파일 업로드 활성화, CareerProof MCP 카드 |
-| 시스템 지시문 | 배포 설계 §5의 프롬프트 |
+| 시스템 지시문 | [빌더 시스템 지시문](bemyagent-builder-prompt.md)의 전문 |
 
-빌더의 공개 호스트가 정해지면 `FASTMCP_HTTP_ALLOWED_HOSTS`에 해당 호스트를 JSON 문자열 배열로 설정한다. 빌더가 Origin을 보내는 경우 `FASTMCP_HTTP_ALLOWED_ORIGINS`에 사용을 허용한 전체 Origin을 JSON 문자열 배열로 지정한다. 값은 인그레스에서 서버에 실제로 전달하는 Host·Origin과 맞춘다. 원본 바이트 바인딩을 확인하고 PDF에는 `filename`과 `documentBase64`를 넘긴다. 바인딩이 없으면 업로드에서 제공한 원문 텍스트 또는 사용자가 확인한 원문을 `text`로 전달한다. [배포 설계와 시스템 지시문](specs/bemyagent-mcp-design.md#5-빌더-설정과-시스템-프롬프트-초안)
+빌더의 공개 호스트가 정해지면 `FASTMCP_HTTP_ALLOWED_HOSTS`에 해당 호스트를 JSON 문자열 배열로 설정한다. 빌더가 Origin을 보내는 경우 `FASTMCP_HTTP_ALLOWED_ORIGINS`에 사용을 허용한 전체 Origin을 JSON 문자열 배열로 지정한다. 값은 인그레스에서 서버에 실제로 전달하는 Host·Origin과 맞춘다. 원본 바이트 바인딩을 확인하고 PDF에는 `filename`과 `documentBase64`를 넘긴다. 바인딩이 없으면 업로드에서 제공한 원문 텍스트 또는 사용자가 확인한 원문을 `text`로 전달한다. [배포 설계](specs/bemyagent-mcp-design.md)
+
+### Playground 인수
+
+한 번의 요청에 업로드 승인을 받은 이력서 사본, 공개 공고 상세 URL, 검토할 문항과 초안을 넣는다. 사용자가 직접 원문에서 대조한 사실을 명확히 지정한 경우 그 사실만 확인된 근거로 전달한다. 공고 본문을 읽지 못하면 같은 대화의 다음 메시지에 복사 본문이나 브라우저 인쇄 PDF를 보낸다. 기존 공고 URL과 확인된 사실 ID를 사용해 `import_job_posting`부터 이어 간다. 첨부 PDF에서 정확한 원문만 받을 수 있으면 `text`를 사용한다. 원본 쪽 정보가 없으면 `page`를 생략한다.
+
+빌더에서 실행 ID, 도구 호출 순서, 자료 전달 방식, Before/After와 재검증 결과를 확인한다. 수치 교체는 `claim`과 일치하는 원문 범위에만 적용한다. 근거가 부족하거나 기간이 다르면 원문과 확인 질문을 표시한다. 실자료는 내부 품질 점검에 사용하고, 공유할 재현 기록에는 합성 자료를 사용한다. [운영 인수 설계](specs/bemyagent-release-acceptance-design.md) · [Playground 후속 설계](specs/bemyagent-playground-followup-design.md)
 
 ## 이미지와 인수
 
@@ -36,4 +42,4 @@ docker build -f Dockerfile.mcp -t careerproof-mcp:review .
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --memory 512m --cpus 2 -p 127.0.0.1:8000:8000 careerproof-mcp:review
 ```
 
-기존 8765 작업대의 Docker Compose와 함께 실행할 수 있다. 인수 시 가상 PDF의 실제 쪽수, 공고 원문과 직무별 요건 ID, 300자 미만 점수 보류, 같은 인자의 정규 결과를 확인한다. 오프라인 프롬프트 회귀는 `promptfoo eval -c tests/promptfoo/bemyagent.yaml`로 고정 호출 기록과 기대 분기를 대조한다. 실제 Claude의 파일 전달과 호출 선택은 빌더 인수에서 확인한다. [구현 계획](superpowers/plans/2026-12-04-bemyagent-mcp-implementation.md)
+기존 8765 작업대의 Docker Compose와 함께 실행할 수 있다. 인수 시 가상 PDF의 실제 쪽수, 공고 원문과 직무별 요건 ID, 300자 미만 점수 보류, 같은 인자의 정규 결과를 확인한다. `promptfoo eval -c tests/promptfoo/bemyagent.yaml --no-cache --no-write`는 저장소 지시문의 필수 규칙과 고정 호출 기록의 기대 분기를 오프라인에서 대조한다. 실제 모델의 파일 전달, 도구 호출 선택, 수정안 품질은 Playground에서 확인한다. [구현 계획](superpowers/plans/2026-12-04-bemyagent-mcp-implementation.md)

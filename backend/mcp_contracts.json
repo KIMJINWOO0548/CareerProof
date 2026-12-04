@@ -219,7 +219,6 @@
             "id",
             "text",
             "source",
-            "page",
             "verified",
             "section",
             "period",
@@ -238,7 +237,7 @@
   },
   {
     "name": "import_job_posting",
-    "description": "공고 원문이나 HTML에서 회사·마감일·직무별 요건을 추출합니다. URL은 함께 제공한 원문의 출처로만 사용합니다.",
+    "description": "채용 공고 텍스트·HTML·PDF에서 회사·마감일·직무별 요건을 추출합니다. URL은 원문의 출처입니다.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -268,6 +267,17 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
+        },
+        "documentBase64": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 6990508,
+          "contentEncoding": "base64"
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
         }
       },
       "required": [],
@@ -282,8 +292,22 @@
           "required": [
             "html"
           ]
+        },
+        {
+          "required": [
+            "documentBase64",
+            "filename"
+          ]
         }
-      ]
+      ],
+      "dependentRequired": {
+        "documentBase64": [
+          "filename"
+        ],
+        "filename": [
+          "documentBase64"
+        ]
+      }
     },
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -572,7 +596,6 @@
             "id",
             "text",
             "source",
-            "page",
             "verified",
             "section",
             "period",
@@ -1088,7 +1111,7 @@
   },
   {
     "name": "style_check",
-    "description": "한국어 답변의 반복 표현, 상투어, 구체성 부족과 분량을 점검합니다. 짧은 표본은 점수를 보류합니다.",
+    "description": "한국어 초안의 문체와 분량을 점검하고, 확인된 사실과 시험 횟수를 대조합니다. 문체 점수를 보류한 경우에도 수치 대조 결과를 반환합니다.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1178,7 +1201,6 @@
             "id",
             "text",
             "source",
-            "page",
             "verified",
             "section",
             "period",
@@ -1309,6 +1331,123 @@
         },
         "warnings": {
           "$ref": "#/$defs/Warnings"
+        },
+        "numericEvidence": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "mismatch",
+                "review_required",
+                "matched",
+                "no_claims"
+              ]
+            },
+            "checks": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 16000,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "claim": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 16000
+                  },
+                  "start": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 16000
+                  },
+                  "end": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16000
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "matched",
+                      "mismatch",
+                      "review_required"
+                    ]
+                  },
+                  "code": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "NUMERIC_MISMATCH",
+                          "NUMERIC_EVIDENCE_REQUIRED",
+                          "NUMERIC_SCOPE_AMBIGUOUS"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "minItems": 0,
+                    "maxItems": 40,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "factId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        "quote": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 4000
+                        },
+                        "quantity": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 4000
+                        },
+                        "page": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 30
+                        }
+                      },
+                      "required": [
+                        "factId",
+                        "quote",
+                        "quantity"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "replacement": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4000
+                  }
+                },
+                "required": [
+                  "claim",
+                  "start",
+                  "end",
+                  "status",
+                  "code",
+                  "evidence"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "status",
+            "checks"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1319,7 +1458,8 @@
         "highlights",
         "questions",
         "counts",
-        "warnings"
+        "warnings",
+        "numericEvidence"
       ],
       "additionalProperties": false,
       "if": {

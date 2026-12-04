@@ -1,6 +1,8 @@
 """Import requirements from supplied snapshots without making network requests."""
 
+import base64
 import re
+from collections import Counter
 from datetime import date
 from urllib.parse import urlsplit
 
@@ -12,8 +14,11 @@ from .job_posting import (
     structured_postings,
 )
 from .mcp_contract import ToolFailure, normalize_text
+from .mcp_documents import DOCUMENT_FIELD, FILE_LIMIT, read_pages
 
 GROUPS = ("responsibilities", "qualifications", "preferred", "questions", "context")
+JOB_CATEGORIES = frozenset(GROUPS[:3])
+TEXT_LIMIT = 50_000
 CATEGORIES = {
     "주요업무": "responsibilities",
     "자격요건": "qualifications",
@@ -38,6 +43,10 @@ EXTRA_HEADINGS = {
     "minimumqualifications": "qualifications",
     "keyresponsibilities": "responsibilities",
     "duties": "responsibilities",
+    "whatyou'lldo": "responsibilities",
+    "whatyouwilldo": "responsibilities",
+    "requiredskills": "qualifications",
+    "preferredskills": "preferred",
 }
 STRUCTURED_FIELDS = {
     "responsibilities": "주요업무",
@@ -66,6 +75,10 @@ COMMON_PREFIX = re.compile(r"^(?:전\s*직무|모든\s*직무)(?:\s*공통)?|^�
 HEADING_MARK = re.compile(r"^(?:#{1,6}\s+|■\s*)")
 LIST_MARK = re.compile(r"^(?:[-*]\s+|[•·▪●ㆍ○📋✅✔◆◇▶]+\s*|[0-9]{1,2}[.)\]]\s+)")
 BRACKETS = re.compile(r"^(?:\[([^\]]+)]|【([^】]+)】)(?:\s*[:：]?\s*(.*))$")
+PAGE_COUNTER = re.compile(r"(?:page\s+)?\d{1,2}\s*(?:/|of)\s*\d{1,2}", re.IGNORECASE)
+SOURCE_LABEL = re.compile(r"^(?:source|출처)\s*[:：]", re.IGNORECASE)
+PDF_COLUMN_GAP = re.compile(r"\S {4,}\S")
+PDF_LAYOUT_WARNING = "일부 PDF 항목의 줄·열 경계를 확인할 수 없습니다. 해당 직무의 공고 본문을 복사해 주세요."
 ABSOLUTE_DATE = re.compile(
     r"(?<!\d)([0-9]{4})\s*(?:[.\-/]|년)\s*([0-9]{1,2})\s*(?:[.\-/]|월)\s*([0-9]{1,2})(?!\d)"
 )
@@ -82,6 +95,7 @@ DATE_HEADINGS = {
 NON_REQUIREMENT_HEADINGS = {
     "applicationinstructions",
     "applicationprocess",
+    "지원안내",
     "접수방법",
     "제출서류",
     "howtoapply",
@@ -89,6 +103,98 @@ NON_REQUIREMENT_HEADINGS = {
     "requireddocuments",
     "selectionprocess",
 }
+UI_TEXT = frozenset(
+    {
+        "경력",
+        "경력사항",
+        "학력",
+        "학력사항",
+        "스킬",
+        "기술",
+        "자격증",
+        "고용형태",
+        "급여",
+        "근무형태",
+        "근무지역",
+        "근무시간",
+        "직급",
+        "직책",
+        "상세보기",
+        "자세히보기",
+        "상세요강보기",
+        "공고상세보기",
+        "더보기",
+        "접기",
+        "펼치기",
+        "닫기",
+        "확인",
+        "취소",
+        "전체보기",
+        "목록",
+        "목록보기",
+        "검색",
+        "저장",
+        "스크랩",
+        "공유",
+        "신고",
+        "신고하기",
+        "이전",
+        "다음",
+        "지원하기",
+        "즉시지원",
+        "입사지원",
+        "홈페이지지원",
+        "채용공고",
+        "선택해주세요",
+        "항목을선택해주세요",
+        "선택항목을확인해주세요",
+        "필수항목입니다",
+        "로그인이필요합니다",
+        "로그인후상세내용을확인해주세요",
+        "로그인후상세요강을확인해주세요",
+        "로그인",
+        "회원가입",
+        "applynow",
+        "apply",
+        "back",
+        "cancel",
+        "close",
+        "details",
+        "expand",
+        "readmore",
+        "showmore",
+        "signin",
+        "logintoseethefulljobdetails",
+        "signintoviewthefulljobdescription",
+        "experience",
+        "education",
+        "skills",
+    }
+)
+
+
+def _placeholder(text):
+    return (
+        bool(SOURCE_LABEL.match(text) or PAGE_COUNTER.fullmatch(text))
+        or re.sub(r"\s+", "", text).casefold().strip(":：.!?※*-–—/[]()·…") in UI_TEXT
+    )
+
+
+def _heading_category(base, canonical):
+    direct = EXTRA_HEADINGS.get("".join(base.split()).casefold().replace("’", "'"))
+    if direct or canonical in CATEGORIES:
+        return direct or CATEGORIES[canonical]
+    for alias in re.split(r"[/／|｜()（）]", base):
+        alias = alias.strip()
+        if alias and alias != base:
+            alias_heading, _ = headings(alias)
+            category = EXTRA_HEADINGS.get(
+                "".join(alias.split()).casefold().replace("’", "'"),
+                CATEGORIES.get(alias_heading),
+            )
+            if category:
+                return category
+    return None
 
 
 def _snapshot_url(arguments):
@@ -120,6 +226,8 @@ def _lines(text):
         heading = HEADING_MARK.match(row)
         listed = LIST_MARK.match(row)
         line = LIST_MARK.sub("", HEADING_MARK.sub("", row)).strip()
+        if not line or _placeholder(line):
+            continue
         bracketed = BRACKETS.fullmatch(line)
         if bracketed:
             label, value = bracketed[1] or bracketed[2], bracketed[3]
@@ -137,7 +245,7 @@ def _lines(text):
         if compact in NON_REQUIREMENT_HEADINGS:
             canonical = ""
         canonical = DATE_HEADINGS.get(compact, canonical)
-        category = EXTRA_HEADINGS.get(compact, CATEGORIES.get(canonical))
+        category = _heading_category(base, canonical)
         yield {
             "text": line,
             "label": label,
@@ -166,6 +274,10 @@ def _role_name(text):
     )
 
 
+def _role_key(value):
+    return " ".join(value.split()).casefold()
+
+
 def _date_candidate(section, text):
     dates = re.split(r"[~∼～]|부터", text, maxsplit=1)
     if section == "접수 기간" and len(dates) == 1 and "까지" not in text:
@@ -191,8 +303,14 @@ def _read_rows(rows, title="", *, description=False):
         "",
         "context" if description else None,
     )
-    known_roles = set()
+    known_roles = {}
+    common_block = common_section = False
+    scope_known = True
     for index, row in enumerate(rows):
+        if row is None:
+            role, section, category = "", "", None
+            common_block = common_section = scope_known = False
+            continue
         label, line, value = row["label"], row["text"], row["value"]
         canonical = row["canonical"]
         if line == title:
@@ -220,18 +338,24 @@ def _read_rows(rows, title="", *, description=False):
             continue
         if not row["category"] and row["common"] and not row["compact"]:
             role, section, category = "", "", None
+            common_block = True
             continue
         if ROLE_KEYS.fullmatch(row["compact"]):
             role, section, category = value, "", None
-            if not value:
+            common_block = common_section = False
+            if value:
+                known_roles.setdefault(_role_key(value), value)
+                scope_known = True
+            else:
                 section = "role_list"
             continue
         if section == "role_list" and row["listed"] and not row["category"]:
-            known_roles.add(line)
+            known_roles.setdefault(_role_key(line), line)
             continue
         if row["category"]:
             if row["common"]:
                 role = ""
+            common_section = row["common"] or common_block
             section, category = label, row["category"]
             line = LIST_MARK.sub("", value)
         elif canonical is not None:
@@ -242,13 +366,18 @@ def _read_rows(rows, title="", *, description=False):
             if (
                 not row["listed"]
                 and not value
-                and (row["heading"] or row["separated"] or line in known_roles)
+                and (
+                    row["heading"] or row["separated"] or _role_key(line) in known_roles
+                )
                 and next_row
                 and next_row["category"] in GROUPS[:4]
                 and not next_row["common"]
                 and _role_name(line)
             ):
                 role, section, category = line, "", None
+                known_roles.setdefault(_role_key(line), line)
+                common_block = common_section = False
+                scope_known = True
                 continue
             if section in {"마감일", "접수 기간"}:
                 deadline = deadline or _date_candidate(section, line)
@@ -263,73 +392,198 @@ def _read_rows(rows, title="", *, description=False):
                 section, category = "주요업무", "responsibilities"
 
         line = line.strip()
-        if category and line:
-            requirements.append((role, section, category, line))
-    return requirements, title_found, organization, deadline
+        if (
+            (scope_known or common_section)
+            and category
+            and line
+            and not _placeholder(line)
+        ):
+            requirements.append((role, section, category, line, common_section))
+    return requirements, title_found, organization, deadline, known_roles
+
+
+class _SnapshotMarkup(PostingMarkup):
+    def handle_starttag(self, tag, attrs):
+        if tag == "button" or dict(attrs).get("role") == "button":
+            attrs = [*attrs, ("hidden", None)]
+        super().handle_starttag(tag, attrs)
 
 
 def _markup(text):
     try:
-        return PostingMarkup(text)
+        return _SnapshotMarkup(text)
     except JobPostingError:
         raise ToolFailure("INVALID_ARGUMENT", "arguments.html") from None
 
 
+def _pdf_section_boundary(line):
+    row = next(_lines(line), None)
+    return row and (
+        row["heading"]
+        or row["category"]
+        or row["canonical"] is not None
+        or row["common"]
+        or ROLE_KEYS.fullmatch(row["compact"])
+        or row["compact"] in TITLE_KEYS | ORGANIZATION_KEYS
+    )
+
+
+def _pdf_list_lines(lines):
+    """Only rejoin physical lines aligned to the text of a marked list item."""
+    joined = []
+    text_indent = None
+    for line in lines:
+        text = line.lstrip()
+        mark = LIST_MARK.match(text)
+        if mark:
+            text_indent = len(line) - len(text) + mark.end()
+            joined.append(line)
+        elif text_indent is None or not text or _pdf_section_boundary(line):
+            text_indent = None
+            joined.append(line)
+        elif len(line) - len(text) >= text_indent:
+            joined[-1] += " " + text
+        else:
+            # A new section or role may start at the ambiguous line.
+            joined.pop()
+            return joined, True
+    return joined, False
+
+
+def _pdf_rows(arguments):
+    filename = arguments["filename"]
+    if not filename.lower().endswith(".pdf"):
+        raise ToolFailure("INVALID_FILE", "arguments.filename")
+    encoded = arguments["documentBase64"]
+    if len(encoded) > 4 * ((FILE_LIMIT + 2) // 3):
+        raise ToolFailure("LIMIT_EXCEEDED", DOCUMENT_FIELD)
+    try:
+        content = base64.b64decode(encoded, validate=True)
+        if base64.b64encode(content).decode("ascii") != encoded:
+            raise ValueError
+    except ValueError:
+        raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD) from None
+    pages = read_pages(filename, content, pdf_layout=True)
+    if sum(len(page) for _, page in pages) + len(pages) - 1 > TEXT_LIMIT:
+        raise ToolFailure("LIMIT_EXCEEDED", DOCUMENT_FIELD)
+
+    pages = [page.split("\n") for _, page in pages]
+    repeated_edges = Counter(
+        edge
+        for lines in pages
+        if len(lines) >= 3
+        for edge in {lines[0].strip(), lines[-1].strip()}
+        if edge and len(edge) <= 120 and not LIST_MARK.match(edge)
+    )
+    rows = []
+    uncertain = False
+    for lines in pages:
+        lines = [
+            line.rstrip()
+            for index, line in enumerate(lines)
+            if not _placeholder(line.strip())
+            and not (
+                index in (0, len(lines) - 1)
+                and (
+                    re.fullmatch(r"\d{1,2}", line.strip())
+                    or repeated_edges[line.strip()] > 1
+                    and not _pdf_section_boundary(line)
+                )
+            )
+        ]
+        if any(PDF_COLUMN_GAP.search(line) for line in lines):
+            rows.append(None)
+            uncertain = True
+            continue
+        joined, clipped = _pdf_list_lines(lines)
+        rows.extend(_lines("\n".join(joined)))
+        if clipped:
+            rows.append(None)
+            uncertain = True
+    return rows, uncertain
+
+
 def import_job_posting(arguments: dict) -> dict:
-    if "text" not in arguments and "html" not in arguments and "url" in arguments:
+    fields = arguments.keys() & {"text", "html", "documentBase64"}
+    if not fields and "url" in arguments:
         raise ToolFailure("SNAPSHOT_REQUIRED", "arguments.url")
+    if len(fields) != 1:
+        raise ToolFailure("INVALID_ARGUMENT", "arguments")
     source_url = _snapshot_url(arguments)
-    field = "text" if "text" in arguments else "html"
-    raw = arguments[field]
-    if len(raw) > (50_000 if field == "text" else 1_000_000) or (
-        field == "html" and len(raw.encode("utf-8")) > 1024**2
-    ):
-        raise ToolFailure("LIMIT_EXCEEDED", f"arguments.{field}")
-    text = normalize_text(raw)
+    field = next(iter(fields))
     record = {}
     title = ""
-    if field == "html":
-        markup = _markup(text)
-        structured = structured_postings(markup.schemas)
-        if len(structured) > 1:
-            raise ToolFailure("INVALID_ARGUMENT", f"arguments.{field}")
-        record = next(iter(structured), {})
-        title = (
-            clean_text(record.get("title"))
-            or clean_text(next(iter(markup.headings), ""))
-            or clean_text(markup.meta.get("og:title"))
-        )
-        text = "\n".join(markup.role_lines())
+    uncertain = False
+    if field == "documentBase64":
+        rows, uncertain = _pdf_rows(arguments)
+    else:
+        raw = arguments[field]
+        if len(raw) > (1_000_000 if field == "html" else TEXT_LIMIT) or (
+            field == "html" and len(raw.encode("utf-8")) > 1024**2
+        ):
+            raise ToolFailure("LIMIT_EXCEEDED", f"arguments.{field}")
+        text = normalize_text(raw)
+        if field == "html":
+            markup = _markup(text)
+            structured = structured_postings(markup.schemas)
+            if len(structured) > 1:
+                raise ToolFailure("INVALID_ARGUMENT", f"arguments.{field}")
+            record = next(iter(structured), {})
+            title = (
+                clean_text(record.get("title"))
+                or clean_text(next(iter(markup.headings), ""))
+                or clean_text(markup.meta.get("og:title"))
+            )
+            text = "\n".join(markup.role_lines())
+        rows = list(_lines(text))
 
-    rows, row_title, organization, deadline = _read_rows(list(_lines(text)), title)
+    rows, row_title, organization, deadline, visible_roles = _read_rows(rows, title)
     company = record.get("hiringOrganization")
     organization = (
         clean_text(company.get("name") if isinstance(company, dict) else company)
         or organization
     )
+    structured_rows = []
+    described_roles = {}
     for key, value in record.items():
         if not isinstance(value, str):
             continue
         if key == "description":
-            items, _, _, description_date = _read_rows(
+            items, _, _, description_date, described_roles = _read_rows(
                 list(_lines("\n".join(_markup(normalize_text(value)).role_lines()))),
                 description=not rows,
             )
-            rows.extend(items)
+            structured_rows.extend(items)
             deadline = deadline or description_date
         elif key in STRUCTURED_FIELDS:
             section = STRUCTURED_FIELDS[key]
-            rows.extend(
-                ("", section, CATEGORIES[section], line)
+            structured_rows.extend(
+                ("", section, CATEGORIES[section], line, False)
                 for line in _markup(normalize_text(value)).lines()
             )
     deadline = _absolute_date(record.get("validThrough")) or deadline
+    roles = visible_roles or described_roles
+    # Either source can make a requirement without an explicit role ambiguous.
+    multiple_roles = len(visible_roles.keys() | described_roles.keys()) > 1
+    default_role = "" if multiple_roles else next(iter(roles.values()), "")
+    for role, section, category, value, common in structured_rows:
+        if role:
+            role = roles.get(_role_key(role))
+            if role is None:
+                continue
+        elif not common:
+            role = default_role
+        rows.append((role, section, category, value, common))
 
     groups = {name: [] for name in GROUPS}
     requirements = []
     seen = set()
-    for role, section, category, value in rows:
-        key = (role, section, value)
+    for role, section, category, value, common in rows:
+        if _placeholder(value) or (
+            multiple_roles and not role and not common and category in JOB_CATEGORIES
+        ):
+            continue
+        key = (_role_key(role), category, " ".join(value.split()))
         if key in seen:
             continue
         seen.add(key)
@@ -351,8 +605,11 @@ def import_job_posting(arguments: dict) -> dict:
             }
         )
         groups[category].append(item_id)
-    if not requirements:
+    if not any(groups[category] for category in JOB_CATEGORIES):
         raise ToolFailure("NO_REQUIREMENTS", f"arguments.{field}")
+    warnings = [] if deadline else ["유효한 절대 마감일을 확인하지 못했습니다."]
+    if uncertain:
+        warnings.append(PDF_LAYOUT_WARNING)
     return {
         "title": arguments.get("title", title or row_title)[:200],
         "organization": arguments.get("organization", organization)[:200],
@@ -360,5 +617,5 @@ def import_job_posting(arguments: dict) -> dict:
         "sourceUrl": source_url,
         "requirements": requirements,
         "groups": groups,
-        "warnings": ([] if deadline else ["유효한 절대 마감일을 확인하지 못했습니다."]),
+        "warnings": warnings,
     }

@@ -17,7 +17,13 @@ from starlette.datastructures import Headers
 from starlette.middleware import Middleware
 from starlette.responses import JSONResponse, Response
 
-from backend.mcp_contract import DEADLINES, TOOLS, ToolFailure, encode_result
+from backend.mcp_contract import (
+    DEADLINES,
+    TOOLS,
+    ToolFailure,
+    encode_result,
+    tool_timeout,
+)
 from backend.mcp_tools import verify_assets
 
 BODY_LIMIT = 8 * 1024 * 1024
@@ -194,7 +200,7 @@ class Transport:
             operation = asyncio.create_task(self.app(scope, replay, collect))
             watcher = asyncio.create_task(disconnected(receive))
             try:
-                deadline = started + DEADLINES[name]
+                deadline = started + tool_timeout(name, scope["state"]["arguments"])
                 await asyncio.wait(
                     (operation, watcher),
                     timeout=max(0, deadline - asyncio.get_running_loop().time()),

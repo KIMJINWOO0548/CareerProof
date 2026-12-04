@@ -18,7 +18,7 @@ import re
 import unicodedata
 from bisect import bisect_left, bisect_right
 
-from .mcp_contract import normalize_text
+from .mcp_contract import ToolFailure, normalize_text
 
 VERSION = "ko-rules-3-py"
 LIMITS = (
@@ -293,6 +293,55 @@ MEASUREMENT = re.compile(
     r"(?<![a-z\d.,])[-+−]?\d+(?:,\d{3})*(?:\.\d+)?(?:[ \t]*(?:%p|%|ms|µs|μs|s|fps|qps|MB|GB|KB|퍼센트|밀리초|초|시간|개월|년|만\s*건|건|회|명|개|배))?(?![a-z\d])",
     re.IGNORECASE,
 )
+_NATIVE_ONES = "한|두|세|네|다섯|여섯|일곱|여덟|아홉"
+_NATIVE_TENS = "열|스무|스물|서른|마흔|쉰|예순|일흔|여든|아흔"
+_COUNT_TRAILING = "이상|이하|미만|초과|가량|정도|내외|까지|부터"
+COUNT_CLAIM = re.compile(
+    r"(?P<amount>(?<![a-z0-9.,])[-+−]?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?|"
+    rf"(?P<native>(?<![가-힣a-z0-9])(?:(?:{_NATIVE_TENS})(?:\s*(?:{_NATIVE_ONES}))?|{_NATIVE_ONES}))(?=\s*건))"
+    r"\s*(?P<unit>만\s*건|건|회|명|개)"
+    rf"(?=$|[^가-힣a-z0-9]|[을를이가은는도만과와에의]|으로|씩|보다|{_COUNT_TRAILING})",
+    re.IGNORECASE,
+)
+COUNT_TOPIC = re.compile(r"시험|검증|테스트")
+COUNT_ACTION = re.compile(
+    r"^(?:[을를]\s*)?(?:수행|진행|실시|완료|검증|시험|테스트)"
+    r"(?:\s*(?:하였습니다|했습니다|하였다|했다|했음|함))?[.!?]?$"
+)
+EXACT_COUNT = re.compile(r"[0-9]+(?:,[0-9]{3})*")
+COUNT_QUALIFIER = re.compile(
+    r"(?:^|\s)(?:약|최소|최대|대략|평균|총합|추정|목표|예상)\s*$|"
+    r"[0-9,]+\s*[~∼–—±-]\s*$"
+)
+COUNT_TRAILING_QUALIFIER = re.compile(rf"^(?:{_COUNT_TRAILING})\s*")
+_PERIOD_MONTH = r"(?:0?[1-9]|1[0-2])(?![0-9])"
+_PERIOD_DAY = r"(?:0?[1-9]|[12][0-9]|3[01])(?![0-9])"
+_PERIOD_YEAR = r"(?:19|20)[0-9]{2}"
+_PERIOD_CALENDAR = (
+    rf"(?:년(?:\s*{_PERIOD_MONTH}월(?:\s*{_PERIOD_DAY}일)?)?"
+    rf"|[./-]\s*{_PERIOD_MONTH}(?:[./-]\s*{_PERIOD_DAY})?)"
+)
+_PERIOD_DATE = rf"{_PERIOD_YEAR}{_PERIOD_CALENDAR}?"
+_PERIOD_OPEN_END = r"현재|재직\s*중|present|now"
+_PERIOD_JOIN = r"\s*(?:~|∼|–|—|-|to)\s*"
+_PERIOD_END = rf"(?:{_PERIOD_JOIN}(?:{_PERIOD_DATE}|{_PERIOD_OPEN_END}))?"
+_PERIOD_VALUE = rf"{_PERIOD_DATE}{_PERIOD_END}"
+COUNT_PERIOD = re.compile(
+    rf"(?<![\w.,])(?P<value>{_PERIOD_YEAR}{_PERIOD_CALENDAR}{_PERIOD_END}|"
+    rf"{_PERIOD_YEAR}{_PERIOD_JOIN}{_PERIOD_YEAR}{_PERIOD_CALENDAR})"
+    r"(?:(?P<bound>부터|까지)|에는|에|의)?(?![a-z0-9])",
+    re.IGNORECASE,
+)
+_PERIOD_HEADING_PREFIX = r"(?:#{1,6}\s+)?(?:기간\s*[:：]\s*)?\[?"
+COUNT_PERIOD_HEADING = re.compile(
+    rf"{_PERIOD_HEADING_PREFIX}(?P<value>{_PERIOD_VALUE})"
+    r"(?:\s*(?:실적|성과|경력|기간)(?:입니다)?)?\]?\s*[.:：]?",
+    re.IGNORECASE,
+)
+COUNT_PERIOD_HEADING_LEAD = re.compile(
+    rf"{_PERIOD_HEADING_PREFIX}{_PERIOD_YEAR}(?:년|(?=[\s./:~-]))"
+)
+COUNT_EVIDENCE_LIMIT = 40
 # JavaScript's \\b is ASCII-only; Python's \\b treats Hangul as a word character.
 METRIC_NAME = re.compile(r"(?<![a-z0-9])p\d{2}(?:\.\d+)?(?![a-z0-9])", re.IGNORECASE)
 SCOPE_STOP = re.compile(
@@ -716,9 +765,13 @@ def score_text(text, kind="self_intro", facts=None):
     return result
 
 
-def normalized_spans(original):
-    """Return NFC/LF text and project its spans onto original code points."""
+def normalized_spans(original, *, compatibility=False):
+    """Normalize Unicode and line endings and project spans to original code points."""
     normalized = normalize_text(original)
+    decomposition = "NFD"
+    if compatibility:
+        normalized = unicodedata.normalize("NFKC", normalized)
+        decomposition = "NFKD"
     if original == normalized:
         return normalized, lambda start, end: (start, end)
 
@@ -726,13 +779,15 @@ def normalized_spans(original):
     original_units = [0]
     for match in re.finditer(r"\r\n|[\s\S]", original):
         value = match.group()
-        width = 1 if value == "\r\n" else len(unicodedata.normalize("NFD", value))
+        width = (
+            1 if value == "\r\n" else len(unicodedata.normalize(decomposition, value))
+        )
         original_positions.append(match.end())
         original_units.append(original_units[-1] + width)
     normalized_units = [0]
     for char in normalized:
         normalized_units.append(
-            normalized_units[-1] + len(unicodedata.normalize("NFD", char))
+            normalized_units[-1] + len(unicodedata.normalize(decomposition, char))
         )
 
     def project(start, end):
@@ -741,6 +796,187 @@ def normalized_spans(original):
         return original_positions[raw_start], original_positions[raw_end]
 
     return normalized, project
+
+
+def _period_key(value):
+    parts = tuple(str(int(part)) for part in re.findall(r"[0-9]+", value))
+    if re.search(_PERIOD_OPEN_END, value, re.IGNORECASE):
+        return (*parts, "present")
+    return parts
+
+
+def _consistent_period(*periods):
+    # An empty tuple means unstated. None means conflicting or unrecognized.
+    explicit = set(periods) - {()}
+    if len(explicit) > 1:
+        return None
+    return next(iter(explicit), ())
+
+
+def _count_sentences(original):
+    normalized, project = normalized_spans(original, compatibility=True)
+    heading_period = ()
+    body_paragraph = None
+    for part in split_sentences(normalized):
+        sentence = part["text"]
+        heading = COUNT_PERIOD_HEADING.fullmatch(sentence)
+        if heading:
+            heading_period = _period_key(heading["value"])
+            body_paragraph = None
+            continue
+        if body_paragraph is None:
+            body_paragraph = part["paragraph"]
+        elif body_paragraph != part["paragraph"]:
+            heading_period = ()
+        test_topic = COUNT_TOPIC.search(sentence)
+        claims = [
+            match
+            for match in COUNT_CLAIM.finditer(sentence)
+            if test_topic or (match["unit"] == "건" and not match["native"])
+        ]
+        if not claims and COUNT_PERIOD_HEADING_LEAD.match(sentence):
+            heading_period = None
+            body_paragraph = None
+            continue
+        if claims:
+            fields = sentence[: claims[0].start()], sentence[claims[-1].end() :]
+            inline = (
+                None if match["bound"] else _period_key(match["value"])
+                for field in fields
+                for match in COUNT_PERIOD.finditer(field)
+            )
+            yield part, claims, project, _consistent_period(heading_period, *inline)
+
+
+def _count_scope(sentence, claims):
+    """Only equate exact contextual wording around an explicit test count."""
+    before = COUNT_PERIOD.sub("", sentence[: claims[0].start()]).strip()
+    after = COUNT_PERIOD.sub("", sentence[claims[-1].end() :]).strip()
+    before = COUNT_QUALIFIER.sub("", before).strip()
+    after = COUNT_TRAILING_QUALIFIER.sub("", after)
+    if (
+        not COUNT_TOPIC.search(before)
+        or not COUNT_ACTION.fullmatch(after)
+        or _actor_of(sentence) == "mixed"
+        or not re.search(
+            r"[가-힣A-Za-z0-9]", COUNT_TOPIC.sub("", SELF_SUBJECT.sub("", before))
+        )
+    ):
+        return None
+    return " ".join(before.split()), re.sub(r"[\s.!?]+", "", after)
+
+
+def _count_quantity(sentence, claims):
+    first = claims[0]
+    if (
+        len(claims) == 1
+        and first["unit"] == "건"
+        and EXACT_COUNT.fullmatch(first["amount"])
+        and not COUNT_QUALIFIER.search(sentence[: first.start()].rstrip())
+        and not COUNT_TRAILING_QUALIFIER.match(sentence[first.end() :].lstrip())
+    ):
+        return (first["amount"].replace(",", "").lstrip("0") or "0") + "건"
+    return None
+
+
+def _index_counts(facts):
+    by_scope = {}
+    has_counts = False
+    for fact in sorted(facts, key=lambda item: item["id"]):
+        label = unicodedata.normalize("NFKC", fact.get("period", "")).strip()
+        stated = COUNT_PERIOD_HEADING.fullmatch(label)
+        fact_period = (
+            _period_key(stated["value"]) if stated else (None if label else ())
+        )
+        for part, claims, project, inline_period in _count_sentences(fact["text"]):
+            has_counts = True
+            sentence = part["text"]
+            scope = _count_scope(sentence, claims)
+            if scope is None:
+                continue
+            quantity = _count_quantity(sentence, claims)
+            entry = None
+            if quantity is not None:
+                start, end = project(part["start"], part["end"])
+                entry = {
+                    "factId": fact["id"],
+                    "quote": fact["text"][start:end],
+                    "quantity": quantity,
+                }
+                if fact.get("page") is not None:
+                    entry["page"] = fact["page"]
+            period = _consistent_period(fact_period, inline_period)
+            by_scope.setdefault(scope, []).append((period, entry))
+    return by_scope, has_counts
+
+
+def _count_evidence(sources, period):
+    evidence = {}
+    ambiguous = period is None
+    for source_period, entry in sources:
+        if source_period != period:
+            # Explicitly different periods are distinct. A missing or unclear
+            # period may overlap an otherwise matching source.
+            ambiguous |= not source_period or not period
+        elif entry is None or period is None:
+            ambiguous = True
+        else:
+            evidence.setdefault((entry["factId"], entry["quantity"]), entry)
+    if len(evidence) > COUNT_EVIDENCE_LIMIT:
+        raise ToolFailure("OUTPUT_TOO_LARGE")
+    return list(evidence.values()), {quantity for _, quantity in evidence}, ambiguous
+
+
+def numeric_evidence(text, facts):
+    draft_counts = list(_count_sentences(text))
+    if not draft_counts:
+        return {"status": "no_claims", "checks": []}
+    by_scope, has_counts = _index_counts(facts)
+    checks = []
+    for part, claims, project, period in draft_counts:
+        sentence = part["text"]
+        scope = _count_scope(sentence, claims)
+        quantity = _count_quantity(sentence, claims)
+        evidence = []
+        quantities = set()
+        ambiguous = False
+        if quantity is not None:
+            evidence, quantities, ambiguous = _count_evidence(
+                by_scope.get(scope, ()), period
+            )
+        for claim in claims:
+            start, end = project(
+                part["start"] + claim.start(), part["start"] + claim.end()
+            )
+            row = {
+                "claim": text[start:end],
+                "start": start,
+                "end": end,
+                "evidence": evidence,
+            }
+            if len(quantities) == 1 and not ambiguous:
+                grounded = next(iter(quantities))
+                if grounded == quantity:
+                    row.update(status="matched", code=None)
+                else:
+                    row.update(
+                        status="mismatch", code="NUMERIC_MISMATCH", replacement=grounded
+                    )
+            else:
+                code = (
+                    "NUMERIC_SCOPE_AMBIGUOUS"
+                    if has_counts or quantity is None or scope is None or period != ()
+                    else "NUMERIC_EVIDENCE_REQUIRED"
+                )
+                row.update(status="review_required", code=code)
+            checks.append(row)
+    statuses = {check["status"] for check in checks}
+    status = next(
+        value
+        for value in ("mismatch", "review_required", "matched")
+        if value in statuses
+    )
+    return {"status": status, "checks": checks}
 
 
 def style_check(arguments):
@@ -764,5 +1000,6 @@ def style_check(arguments):
         "highlights": [] if abstain else highlights[:1024],
         "questions": result["questions"],
         "counts": {key: counts[key] for key in ("chars", "bytes", "lines", "status")},
+        "numericEvidence": numeric_evidence(text, facts),
         "warnings": warnings,
     }

@@ -127,6 +127,104 @@ class HTTPTests(unittest.TestCase):
         )
         self.success("style_check", {"text": "보고서를 작성했습니다."})
 
+    def test_text_fallback_supports_grounded_before_and_after(self):
+        self.assert_grounded_fallback(
+            {"text": "합성 검증 공고\n자격요건\n- 안전 인터록 시험 경험"},
+            "제가 안전 인터록 시험 12건을 수행했습니다.",
+        )
+
+    def assert_grounded_fallback(self, posting_input, original):
+        extracted = self.success(
+            "extract_resume_evidence", {"text": f"프로젝트\n- {original}"}
+        )
+        candidate = next(f for f in extracted["facts"] if f["text"] == original)
+        self.assertNotIn("page", candidate)
+        self.assertFalse(candidate["verified"])
+        facts = [dict(candidate, verified=True)]
+        url = "https://example.test/recruit/posting"
+        missing = self.call("import_job_posting", {"url": url}).json()["result"]
+        self.assertTrue(missing["isError"])
+        error = json.loads(missing["content"][0]["text"])
+        self.assertEqual(error["code"], "SNAPSHOT_REQUIRED")
+        self.assertIn("PDF", error["message"])
+        self.assertFalse(error["retryable"])
+        posting = self.success("import_job_posting", posting_input | {"url": url})
+        self.assertEqual(posting["sourceUrl"], url)
+        requirements = posting["requirements"]
+        match = self.success(
+            "match_requirements", {"facts": facts, "requirements": requirements}
+        )
+        self.assertEqual(match["requirements"][0]["status"], "met")
+        self.assertEqual(
+            match["requirements"][0]["evidence"][0]["factId"], candidate["id"]
+        )
+        prefix = "직접 수행한 작업입니다. "
+        before = prefix + original.replace("12건", "13건")
+        review = {
+            "answers": [{"id": "a1", "text": before}],
+            "requirements": requirements,
+        }
+        first_review = self.success("committee_review", review)
+        self.assertEqual(len(first_review["personas"]), 5)
+        flagged = self.success("style_check", {"text": before, "facts": facts})
+        self.assertTrue(flagged["abstain"])
+        self.assertEqual(flagged["numericEvidence"]["status"], "mismatch")
+        (finding,) = flagged["numericEvidence"]["checks"]
+        self.assertEqual(finding["code"], "NUMERIC_MISMATCH")
+        self.assertEqual(finding["evidence"][0]["factId"], candidate["id"])
+        self.assertEqual(finding["evidence"][0]["quote"], original)
+        self.assertNotIn("page", finding["evidence"][0])
+        self.assertEqual(before[finding["start"] : finding["end"]], "13건")
+        after = (
+            before[: finding["start"]]
+            + finding["replacement"]
+            + before[finding["end"] :]
+        )
+        self.assertEqual(after, prefix + original)
+        review["answers"][0]["text"] = after
+        self.success("committee_review", review)
+        checked = self.success("style_check", {"text": after, "facts": facts})
+        self.assertEqual(checked["numericEvidence"]["status"], "matched")
+        self.assertIsNone(checked["numericEvidence"]["checks"][0]["code"])
+        return posting
+
+    @unittest.skipUnless(
+        shutil.which("pdfinfo") and shutil.which("pdftotext"), "Poppler"
+    )
+    def test_pdf_fallback_supports_grounded_before_and_after(self):
+        from tests.test_builder_mcp_inputs import attachment, pdf
+
+        posting = self.assert_grounded_fallback(
+            attachment(
+                "posting.pdf",
+                pdf(["Role: Backend\nRequired Skills\n- Python"]),
+            ),
+            "제가 Python 테스트 12건을 수행했습니다.",
+        )
+        self.assertEqual(posting["requirements"][0]["role"], "Backend")
+        self.assertEqual(posting["requirements"][0]["category"], "qualifications")
+
+    def test_oversized_evidence_can_be_rechecked_as_one_paragraph(self):
+        from tests.test_builder_mcp_analysis import fact
+
+        details = "안전 인터록 장비 상태와 보호 시스템 내부 설비 구조 점검 " * 9
+        sentence = f"제가 {details}시험 12건을 수행했습니다."
+        facts = [fact(sentence, f"f{i}") for i in range(40)]
+        full_text = "\n\n".join([sentence] * 32)
+        result = self.call("style_check", {"text": full_text, "facts": facts}).json()[
+            "result"
+        ]
+        self.assertTrue(result["isError"])
+        self.assertNotIn("structuredContent", result)
+        error = json.loads(result["content"][0]["text"])
+        self.assertEqual(error["code"], "OUTPUT_TOO_LARGE")
+        self.assertFalse(error["retryable"])
+
+        partial = self.success("style_check", {"text": sentence, "facts": facts})
+        (check,) = partial["numericEvidence"]["checks"]
+        self.assertEqual(check["status"], "matched")
+        self.assertEqual(sentence[check["start"] : check["end"]], "12건")
+
     def test_transport_and_rpc_errors(self):
         self.assertEqual(self.client.get("/health").json(), {"status": "ok"})
         for method in ("GET", "DELETE"):

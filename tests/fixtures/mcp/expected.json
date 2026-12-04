@@ -195,7 +195,7 @@
   "error": {
     "code": "SNAPSHOT_REQUIRED",
     "field": "arguments.url",
-    "message": "공고 본문을 text 또는 html로 함께 보내 주세요.",
+    "message": "공고의 담당업무·자격요건을 텍스트로 붙여넣거나 텍스트 PDF를 첨부해 주세요.",
     "retryable": false
   },
   "extract_resume_evidence": {
@@ -378,6 +378,19 @@
       "status": "ok"
     },
     "highlights": [],
+    "numericEvidence": {
+      "checks": [
+        {
+          "claim": "12건",
+          "code": "NUMERIC_EVIDENCE_REQUIRED",
+          "end": 32,
+          "evidence": [],
+          "start": 29,
+          "status": "review_required"
+        }
+      ],
+      "status": "review_required"
+    },
     "questions": [
       "직접 수행한 행동은 무엇인가요?",
       "본인이 맡은 범위를 확인할 수 있나요?",

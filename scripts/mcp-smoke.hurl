@@ -37,6 +37,9 @@ HTTP 200
 [Asserts]
 jsonpath "$.result.isError" == false
 jsonpath "$.result.structuredContent.abstain" == true
+jsonpath "$.result.structuredContent.numericEvidence.status" == "review_required"
+jsonpath "$.result.structuredContent.numericEvidence.checks[0].claim" == "12건"
+jsonpath "$.result.structuredContent.numericEvidence.checks[0].replacement" not exists
 
 GET {{base_url}}/mcp
 Accept: text/event-stream

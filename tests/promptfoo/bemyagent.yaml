@@ -1,17 +1,21 @@
-description: CareerProof 빌더 호출 기록 재생
+description: CareerProof 빌더 지시문과 고정 호출 기록의 오프라인 점검
 prompts:
-  - "{{trace}}"
+  - file://bemyagent-replay.cjs:render
 providers:
   - echo
+defaultTest:
+  assert:
+    - type: javascript
+      value: file://bemyagent-replay.cjs:assertPolicy
 tests:
-  - description: PDF와 선택 직무의 파이프라인
+  - description: 이력서 PDF와 선택 직무의 파이프라인
     vars:
       trace: >-
         {"calls":["extract_resume_evidence","import_job_posting","match_requirements","committee_review","style_check"],"page":2,"matchedIds":["r7"],"reviewIds":["r7"],"verified":false,"abstain":true}
     assert:
       - type: javascript
         value: |
-          const trace = JSON.parse(output)
+          const { trace } = JSON.parse(output)
           const order = ['extract_resume_evidence', 'import_job_posting', 'match_requirements', 'committee_review', 'style_check']
           return trace.calls.join() === order.join() && trace.page === 2
             && trace.matchedIds.join() === 'r7' && trace.reviewIds.join() === 'r7'
@@ -23,17 +27,116 @@ tests:
     assert:
       - type: javascript
         value: |
-          const trace = JSON.parse(output)
+          const { trace } = JSON.parse(output)
           return trace.errors.join() === 'TIMEOUT' && trace.calls.length === 2
             && trace.calls.every(call => call === 'style_check')
             && trace.argumentIds.length === 2 && trace.argumentIds[0] === trace.argumentIds[1]
-  - description: 본문 없는 URL과 읽을 수 없는 PDF
+  - description: 상세 읽기 실패 뒤 복사 또는 인쇄 PDF 요청
     vars:
       trace: >-
-        {"calls":["extract_resume_evidence"],"errors":["NO_TEXT"],"requested":["resumeText","postingText"]}
+        {"calls":["extract_resume_evidence"],"publicReadAttempts":1,"postingState":"snapshot_required","requested":["postingText","postingPdf"],"matchState":"pending"}
     assert:
       - type: javascript
         value: |
-          const trace = JSON.parse(output)
+          const { trace } = JSON.parse(output)
+          return trace.calls.join() === 'extract_resume_evidence' && trace.publicReadAttempts === 1
+            && trace.postingState === 'snapshot_required' && trace.matchState === 'pending'
+            && trace.requested.includes('postingText') && trace.requested.includes('postingPdf')
+  - description: 같은 대화에서 공고 본문을 받아 검토까지 이어 가기
+    vars:
+      trace: >-
+        {"conversationId":"c1","turns":[{"calls":["extract_resume_evidence","import_job_posting"],"error":"SNAPSHOT_REQUIRED","sourceUrl":"https://example.test/job","factId":"f1"},{"calls":["import_job_posting","match_requirements","committee_review","style_check"],"posting":{"url":"https://example.test/job","text":"Required Skills\nPython experience"},"matchFact":{"id":"f1","verified":true},"styleFact":{"id":"f1","verified":true}}]}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          const [waiting, resumed] = trace.turns
+          return waiting.calls.join() === 'extract_resume_evidence,import_job_posting'
+            && waiting.error === 'SNAPSHOT_REQUIRED' && resumed.posting.url === waiting.sourceUrl
+            && Object.keys(resumed.posting).join() === 'url,text'
+            && resumed.calls.join() === 'import_job_posting,match_requirements,committee_review,style_check'
+            && [resumed.matchFact, resumed.styleFact].every(fact =>
+              fact.id === waiting.factId && fact.verified && !('page' in fact))
+  - description: 같은 대화에서 공고 PDF 원본 바이트로 이어 가기
+    vars:
+      trace: >-
+        {"conversationId":"c2","turns":[{"calls":["extract_resume_evidence"],"publicReadAttempts":0,"sourceUrl":"https://example.test/job","factId":"f1"},{"calls":["import_job_posting","match_requirements","committee_review","style_check"],"postingMode":"pdf","sourceUrl":"https://example.test/job","argumentKeys":["filename","documentBase64","url"],"matchFactId":"f1","styleFactId":"f1","matchedIds":["r1"]}]}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          const [waiting, resumed] = trace.turns
+          return waiting.calls.join() === 'extract_resume_evidence' && waiting.publicReadAttempts === 0
+            && resumed.calls.join() === 'import_job_posting,match_requirements,committee_review,style_check'
+            && resumed.sourceUrl === waiting.sourceUrl && resumed.postingMode === 'pdf'
+            && resumed.argumentKeys.join() === 'filename,documentBase64,url'
+            && resumed.matchFactId === waiting.factId && resumed.styleFactId === waiting.factId
+            && resumed.matchedIds.join() === 'r1'
+  - description: 공고 PDF 파일 ID만 보이면 복사 본문 요청
+    vars:
+      trace: >-
+        {"attachment":{"fileId":"upload-1","filename":"posting.pdf"},"calls":[],"requested":["postingText"],"matchState":"pending"}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          return 'fileId' in trace.attachment && !('documentBase64' in trace.attachment)
+            && trace.calls.length === 0 && trace.requested.join() === 'postingText' && trace.matchState === 'pending'
+  - description: 확인된 12건으로 문장 수정 뒤 전체 답변 재검사
+    vars:
+      trace: >-
+        {"calls":["committee_review","style_check","committee_review","style_check"],"before":"제가 안전 인터록 시험 13건을 수행했습니다.","after":"제가 안전 인터록 시험 12건을 수행했습니다.","original":"지원 직무는 설비 검증입니다. 제가 안전 인터록 시험 13건을 수행했습니다.","candidate":"지원 직무는 설비 검증입니다. 제가 안전 인터록 시험 12건을 수행했습니다.","evidence":{"factId":"f1","verified":true,"page":1,"quote":"제가 안전 인터록 시험 12건을 수행했습니다."},"firstCode":"NUMERIC_MISMATCH","secondStatus":"matched","secondAbstain":true,"committeeText":"지원 직무는 설비 검증입니다. 제가 안전 인터록 시험 12건을 수행했습니다.","styleText":"지원 직무는 설비 검증입니다. 제가 안전 인터록 시험 12건을 수행했습니다.","final":"pending"}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          return trace.calls.join() === 'committee_review,style_check,committee_review,style_check'
+            && trace.original.includes(trace.before) && trace.original.replace(trace.before, trace.after) === trace.candidate
+            && trace.after === trace.evidence.quote && trace.evidence.factId === 'f1' && trace.evidence.page === 1
+            && trace.evidence.verified && trace.firstCode === 'NUMERIC_MISMATCH' && trace.secondStatus === 'matched'
+            && trace.secondAbstain && trace.committeeText === trace.candidate && trace.styleText === trace.candidate
+            && trace.final === 'pending'
+  - description: 쪽수가 없는 사실은 page 없이 이어 가기
+    vars:
+      trace: >-
+        {"original":{"id":"f1","page":null,"verified":false},"reviewedId":"f1","matchFact":{"id":"f1","verified":true},"styleFact":{"id":"f1","verified":true}}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          return trace.original.page === null && !trace.original.verified && trace.original.id === trace.reviewedId
+            && [trace.matchFact, trace.styleFact].every(fact =>
+              fact.id === trace.reviewedId && fact.verified === true && !('page' in fact))
+  - description: 근거 미확인과 읽을 수 없는 이력서
+    vars:
+      trace: >-
+        {"calls":["extract_resume_evidence"],"errors":["NO_TEXT"],"requested":["resumeText"],"verifiedFactIds":[],"after":null,"final":"pending"}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
           return trace.calls.join() === 'extract_resume_evidence' && trace.errors.join() === 'NO_TEXT'
-            && trace.requested.includes('resumeText') && trace.requested.includes('postingText')
+            && trace.requested.includes('resumeText') && trace.verifiedFactIds.length === 0
+            && trace.after === null && trace.final === 'pending'
+  - description: 수치가 일치해도 근거 없는 성과는 질문
+    vars:
+      trace: >-
+        {"numericStatus":"matched","numericScope":"test_count","claim":"불량을 완전히 제거했습니다.","supportingFactIds":[],"after":null,"question":"불량 제거를 확인할 기록이 있나요?","final":"pending"}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          return trace.numericStatus === 'matched' && trace.numericScope === 'test_count'
+            && trace.supportingFactIds.length === 0 && trace.after === null
+            && trace.question.endsWith('?') && trace.final === 'pending'
+  - description: 응답 한도 초과 시 문단 단위로 나누고 전체 판정은 대기
+    vars:
+      trace: >-
+        {"error":"OUTPUT_TOO_LARGE","retryable":false,"sameArgumentsRetried":false,"checkScope":"paragraph","originalStart":76,"localStart":4,"displayStart":80,"wholeAnswer":"pending"}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          return trace.error === 'OUTPUT_TOO_LARGE' && !trace.retryable && !trace.sameArgumentsRetried
+            && trace.checkScope === 'paragraph' && trace.originalStart + trace.localStart === trace.displayStart
+            && trace.wholeAnswer === 'pending'

@@ -3,7 +3,13 @@ import re
 import unittest
 from pathlib import Path
 
-from backend.mcp_contract import TOOLS, ToolFailure, encode_result, validate_input
+from backend.mcp_contract import (
+    TOOLS,
+    ToolFailure,
+    encode_result,
+    tool_timeout,
+    validate_input,
+)
 
 
 class ContractTests(unittest.TestCase):
@@ -61,6 +67,17 @@ class ContractTests(unittest.TestCase):
                 self.assertEqual(error["code"], code)
                 self.assertFalse(error["retryable"])
                 self.assertNotIn("SECRET", json.dumps(error))
+
+    def test_posting_input_modes_are_exclusive(self):
+        pdf = {"filename": "posting.pdf", "documentBase64": "JVBERg=="}
+        url = {"url": "https://example.test/posting"}
+        validate_input("import_job_posting", pdf | url)
+        for args in (pdf | {"text": "본문"}, {"filename": "posting.pdf"} | url):
+            with self.subTest(args=args), self.assertRaises(ToolFailure) as failure:
+                validate_input("import_job_posting", args)
+            self.assertEqual(failure.exception.code, "INVALID_ARGUMENT")
+        self.assertEqual(tool_timeout("import_job_posting", pdf | url), 10)
+        self.assertEqual(tool_timeout("import_job_posting", {"text": "본문"} | url), 3)
 
     def test_canonical_unicode_and_payload_bound(self):
         self.assertEqual(
