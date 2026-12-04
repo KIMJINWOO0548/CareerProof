@@ -97,7 +97,7 @@ Agent에는 `MCP 도구` 카드를 붙이고, 지시문에 아래 순서를 넣�
 python -m unittest tests.test_mcp_tools tests.test_mcp_http -v
 ```
 
-기존 `Verify` 워크플로의 `tests` 작업이 새 Python 테스트 37개를 그대로 실행합니다.
+기존 `Verify` 워크플로의 `tests` 작업이 새 Python 테스트 39개를 그대로 실행합니다.
 이미지 빌드까지 CI에서 확인하려면 `.github/workflows/verify.yml`에 아래 작업을 추가하세요.
 
 ```yaml

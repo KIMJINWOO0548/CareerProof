@@ -28,13 +28,13 @@
 - `backend/style_rules.py` — `frontend/analysis.js`의 `countText`/`scoreText`(ko-rules-3) 포팅. 30/30/40 축, 규칙 이름, 오프셋을 유지하고, ICU 문장 분할·문자소 계산의 차이는 결과 `warnings`에 적습니다.
 - `Dockerfile.mcp` — `python:3.12-slim-bookworm` + `poppler-utils`, `USER 65534`, `EXPOSE 8000`, `/health` 헬스체크. pip 설치 없음(표준 라이브러리 + pdftotext).
 - `scripts/mcp_smoke.py` — 실행 중인 서버에 핸드셰이크→도구 5개→결정성까지 확인.
-- `tests/test_mcp_tools.py`, `tests/test_mcp_http.py` — 37개 테스트(도구 목록, 각 도구 스모크, DOCX 업로드, SSE/JSON 응답, 배치, 오류 코드, 405/413, 반복 호출 바이트 동일성).
+- `tests/test_mcp_tools.py`, `tests/test_mcp_http.py` — 39개 테스트(도구 목록, 각 도구 스모크, DOCX 업로드, SSE/JSON 응답, 배치, 오류 코드, 405/413, 반복 호출 바이트 동일성).
 - `docs/mcp-server.md`, `README.md` — 도구 계약, 빌더 입력값(Git URL·브랜치·`Dockerfile.mcp`·포트 8000·env/secret 없음), 한계, CI 작업 스니펫.
 
 ## 검증
 
 ```
-python -m unittest discover -s tests -p "test_*.py"     # 170 tests OK (skipped 9)
+python -m unittest discover -s tests -p "test_*.py"     # 172 tests OK (skipped 9)
 python scripts/mcp_smoke.py --url http://127.0.0.1:8000/mcp
 ```
 
