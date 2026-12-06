@@ -11,6 +11,10 @@ from fastmcp import Client
 
 FIXTURES = Path(__file__).resolve().parents[1] / "tests/fixtures/mcp"
 ANSWER = "제가 Python으로 정산 데이터를 비교하고 테스트 12건을 검증했습니다."
+V2_ADDITIONS = {
+    "import_job_posting": {"questions", "submissionRules"},
+    "style_check": {"lengthPlan"},
+}
 
 
 def canonical_json(value):
@@ -221,9 +225,12 @@ async def verify(args):
         assert await grounded_review(args.compare_url) == grounded
     if args.golden:
         expected = json.loads(args.golden.read_text(encoding="utf-8"))
-        assert {
-            name: canonical_json(value) for name, value in expected.items()
-        } == result
+        actual = {name: json.loads(value) for name, value in result.items()}
+        for name, additions in V2_ADDITIONS.items():
+            if additions.isdisjoint(expected.get(name, {})):
+                for key in additions:
+                    del actual[name][key]
+        assert canonical_json(actual) == canonical_json(expected)
     if args.write_result:
         args.write_result.write_text(
             json.dumps(

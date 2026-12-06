@@ -164,3 +164,16 @@ tests:
           return trace.initialDraftDigest === trace.passedBaseDigest && trace.revisionCheck.status === 'stale'
             && trace.revisionCheck.edits.every(edit => edit.status === 'review_required')
             && trace.requested === 'currentDraft' && trace.display === 'pending'
+  - description: 같은 문항 ID로 수정본 세 단계 제출 판정 표시
+    vars:
+      trace: >-
+        {"questionIds":["q1","q2","q3"],"stages":[{"ids":["q1","q2"],"verdict":"blocked","blocking":3,"warnings":4,"masked":true},{"ids":["q1","q2","q3"],"verdict":"needs_fix","blocking":0,"warnings":1},{"ids":["q1","q2","q3"],"verdict":"ready","blocking":0,"warnings":0}],"finalMessage":"확인한 자기소개서 규격 위반이 없습니다","final":"pending"}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          const [blocked, fixed, ready] = trace.stages
+          return blocked.ids.join() === 'q1,q2' && blocked.masked
+            && [fixed, ready].every(stage => stage.ids.join() === trace.questionIds.join())
+            && trace.stages.map(s => `${s.verdict}:${s.blocking}:${s.warnings}`).join() === 'blocked:3:4,needs_fix:0:1,ready:0:0'
+            && trace.finalMessage === '확인한 자기소개서 규격 위반이 없습니다' && trace.final === 'pending'

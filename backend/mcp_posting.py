@@ -15,6 +15,14 @@ from .job_posting import (
 )
 from .mcp_contract import ToolFailure, normalize_text
 from .mcp_documents import DOCUMENT_FIELD, FILE_LIMIT, read_pages
+from .mcp_privacy import reject_identifiers
+from .question_types import (
+    LIMIT_CONTINUATION,
+    QUESTION_LABEL,
+    QUESTION_PROMPT,
+    REQUIREMENT_LABEL,
+    question_cards,
+)
 
 GROUPS = ("responsibilities", "qualifications", "preferred", "questions", "context")
 JOB_CATEGORIES = frozenset(GROUPS[:3])
@@ -79,6 +87,33 @@ PAGE_COUNTER = re.compile(r"(?:page\s+)?\d{1,2}\s*(?:/|of)\s*\d{1,2}", re.IGNORE
 SOURCE_LABEL = re.compile(r"^(?:source|출처)\s*[:：]", re.IGNORECASE)
 PDF_COLUMN_GAP = re.compile(r"\S {4,}\S")
 PDF_LAYOUT_WARNING = "일부 PDF 항목의 줄·열 경계를 확인할 수 없습니다. 해당 직무의 공고 본문을 복사해 주세요."
+BLIND_LABEL = r"블라인드\s*(?:채용|전형)"
+BLIND_POLICY = re.compile(
+    rf"^(?:(?:본|이번)\s*채용(?:은|에서는)?\s*)?{BLIND_LABEL}\s*(?:에서|을|를|이|은|는)?\s*(.*)$"
+)
+BLIND_NEGATIVE = re.compile(
+    r"^(?:미\s*적용|비\s*적용|미\s*실시|아닙니다|대상이\s*아님|(?:적용|실시|시행)\s*(?:되지\s*않|하지\s*않|안\s*함))"
+)
+BLIND_POSITIVE = re.compile(
+    r"^(?:$|[:：]|(?:을\s*)?(?:시행|실시|적용|준수|방식|원칙)(?:합니다|합니다\.|됩니다|됩니다\.|하여|함|에\s*따라|\s*[:：])?\s*$)"
+)
+BLIND_EXCEPT = re.compile(
+    r"(?:블라인드\s*대상|기재\s*금지\s*항목)(?:에서)?\s*(?:아님|제외)|(?:기재|작성|표기)\s*(?:가능|허용)"
+)
+BLIND_PROHIBITED = re.compile(
+    r"기재\s*(?:금지|불가|제한|하지\s*마)|금지\s*항목|작성\s*금지|노출\s*금지|적지\s*마|미\s*기재"
+)
+BLIND_KINDS = (
+    ("birth", re.compile(r"생년월일|생년|출생일|나이|연령")),
+    ("gender", re.compile(r"성별")),
+    ("school", re.compile(r"학교명|학교\s*이름|출신\s*학교")),
+    ("family", re.compile(r"가족\s*관계|가족\s*사항|부모|혼인\s*여부")),
+    ("region", re.compile(r"출신\s*지역|본적|출생지")),
+    ("physical", re.compile(r"신체\s*조건|용모|체중|신장")),
+    ("photo", re.compile(r"사진")),
+)
+DOCUMENT_LABEL = re.compile(r"^(?:필수\s*)?(?:제출\s*서류|구비\s*서류)\s*[:：]\s*(.+)$")
+METHOD_LABEL = re.compile(r"^(?:접수|지원|제출)\s*방법\s*[:：]\s*(.+)$")
 ABSOLUTE_DATE = re.compile(
     r"(?<!\d)([0-9]{4})\s*(?:[.\-/]|년)\s*([0-9]{1,2})\s*(?:[.\-/]|월)\s*([0-9]{1,2})(?!\d)"
 )
@@ -257,6 +292,7 @@ def _lines(text):
             "heading": bool(heading or bracketed),
             "primary_heading": bool(heading and heading[0].startswith("# ")),
             "listed": bool(listed),
+            "numbered": bool(listed and listed[0][0].isdigit()),
             "separated": separated,
         }
         separated = False
@@ -295,7 +331,7 @@ def _absolute_date(text):
     return ""
 
 
-def _read_rows(rows, title="", *, description=False):
+def _read_rows(rows, title="", *, description=False, source_index=0):
     title_found, organization, deadline = "", "", ""
     requirements = []
     section, role, category = (
@@ -306,6 +342,7 @@ def _read_rows(rows, title="", *, description=False):
     known_roles = {}
     common_block = common_section = False
     scope_known = True
+    block = -1
     for index, row in enumerate(rows):
         if row is None:
             role, section, category = "", "", None
@@ -357,9 +394,21 @@ def _read_rows(rows, title="", *, description=False):
                 role = ""
             common_section = row["common"] or common_block
             section, category = label, row["category"]
+            block = index
             if common_section and not row["common"]:
                 section = f"공통 {section}"
             line = LIST_MARK.sub("", value)
+        elif QUESTION_LABEL.match(line) or (
+            category == "questions"
+            and (
+                REQUIREMENT_LABEL.match(line)
+                or row["heading"]
+                and QUESTION_PROMPT.search(line)
+            )
+        ):
+            if category != "questions":
+                section, category, block = "지원 문항", "questions", index
+                common_section = common_block
         elif canonical is not None:
             section, category = "", None
             continue
@@ -400,7 +449,17 @@ def _read_rows(rows, title="", *, description=False):
             and line
             and not _placeholder(line)
         ):
-            requirements.append((role, section, category, line, common_section))
+            requirements.append(
+                (
+                    role,
+                    section,
+                    category,
+                    line,
+                    common_section,
+                    row["numbered"],
+                    (source_index, block),
+                )
+            )
     return requirements, title_found, organization, deadline, known_roles
 
 
@@ -427,6 +486,7 @@ def _pdf_section_boundary(line):
         or row["common"]
         or ROLE_KEYS.fullmatch(row["compact"])
         or row["compact"] in TITLE_KEYS | ORGANIZATION_KEYS
+        or QUESTION_LABEL.match(row["text"])
     )
 
 
@@ -498,11 +558,62 @@ def _pdf_rows(arguments):
             uncertain = True
             continue
         joined, clipped = _pdf_list_lines(lines)
-        rows.extend(_lines("\n".join(joined)))
+        text = "\n".join(joined)
+        reject_identifiers(text, DOCUMENT_FIELD)
+        rows.extend(_lines(text))
         if clipped:
             rows.append(None)
             uncertain = True
     return rows, uncertain
+
+
+def _submission_rules(rows):
+    positive, negative = [], []
+    included, excluded, documents, methods = set(), set(), [], []
+    for row in rows:
+        if row is None:
+            continue
+        line = row["text"]
+        if QUESTION_PROMPT.search(line):
+            continue
+        policy = BLIND_POLICY.fullmatch(line)
+        if policy and len(line) <= 2000:
+            if BLIND_NEGATIVE.match(policy[1]):
+                negative.append(line)
+            elif BLIND_POSITIVE.match(policy[1]) or BLIND_PROHIBITED.search(policy[1]):
+                positive.append(line)
+        if BLIND_EXCEPT.search(line):
+            excluded.update(
+                kind for kind, pattern in BLIND_KINDS if pattern.search(line)
+            )
+        elif BLIND_PROHIBITED.search(line):
+            included.update(
+                kind for kind, pattern in BLIND_KINDS if pattern.search(line)
+            )
+        document_rule = DOCUMENT_LABEL.fullmatch(line)
+        if document_rule:
+            for value in re.split(r"\s*[,，/·]\s*", document_rule[1]):
+                if (
+                    value
+                    and len(value) <= 120
+                    and value not in documents
+                    and len(documents) < 12
+                ):
+                    documents.append(value)
+        method_rule = METHOD_LABEL.fullmatch(line)
+        if method_rule and len(method_rule[1]) <= 2000:
+            methods.append(method_rule[1])
+    found_policy = positive or negative
+    confirmed = bool(found_policy) and not (positive and negative)
+    return {
+        "blindMode": bool(positive) if confirmed else None,
+        "blindBasis": found_policy[0] if confirmed else None,
+        "blindKinds": [kind for kind, _ in BLIND_KINDS if kind in included - excluded]
+        if confirmed and positive
+        else [],
+        "documents": documents,
+        "method": methods[0] if methods else None,
+    }
 
 
 def import_job_posting(arguments: dict) -> dict:
@@ -537,58 +648,78 @@ def import_job_posting(arguments: dict) -> dict:
                 or clean_text(markup.meta.get("og:title"))
             )
             text = "\n".join(markup.role_lines())
+        reject_identifiers(text, f"arguments.{field}")
         rows = list(_lines(text))
 
+    policy_rows = list(rows)
     rows, row_title, organization, deadline, visible_roles = _read_rows(rows, title)
     company = record.get("hiringOrganization")
     organization = (
         clean_text(company.get("name") if isinstance(company, dict) else company)
         or organization
     )
+    reject_identifiers(title, f"arguments.{field}")
+    reject_identifiers(organization, f"arguments.{field}")
     structured_rows = []
     described_roles = {}
     for key, value in record.items():
         if not isinstance(value, str):
             continue
         if key == "description":
+            description = "\n".join(_markup(normalize_text(value)).role_lines())
+            reject_identifiers(description, f"arguments.{field}")
+            description_rows = list(_lines(description))
+            policy_rows.extend(description_rows)
             items, _, _, description_date, described_roles = _read_rows(
-                list(_lines("\n".join(_markup(normalize_text(value)).role_lines()))),
+                description_rows,
                 description=not rows,
+                source_index=1,
             )
             structured_rows.extend(items)
             deadline = deadline or description_date
         elif key in STRUCTURED_FIELDS:
             section = STRUCTURED_FIELDS[key]
+            lines = _markup(normalize_text(value)).lines()
+            reject_identifiers("\n".join(lines), f"arguments.{field}")
             structured_rows.extend(
-                ("", section, CATEGORIES[section], line, False)
-                for line in _markup(normalize_text(value)).lines()
+                ("", section, CATEGORIES[section], line, False, False, (1, -1))
+                for line in lines
             )
     deadline = _absolute_date(record.get("validThrough")) or deadline
     roles = visible_roles or described_roles
     # Either source can make a requirement without an explicit role ambiguous.
     multiple_roles = len(visible_roles.keys() | described_roles.keys()) > 1
     default_role = "" if multiple_roles else next(iter(roles.values()), "")
-    for role, section, category, value, common in structured_rows:
+    for role, section, category, value, common, numbered, block in structured_rows:
         if role:
             role = roles.get(_role_key(role))
             if role is None:
                 continue
         elif not common:
             role = default_role
-        rows.append((role, section, category, value, common))
+        rows.append((role, section, category, value, common, numbered, block))
 
     groups = {name: [] for name in GROUPS}
     requirements = []
-    seen = set()
-    for role, section, category, value, common in rows:
+    question_items = []
+    seen = {}
+    for role, section, category, value, common, numbered, block in rows:
         if _placeholder(value) or (
             multiple_roles and not role and not common and category in JOB_CATEGORIES
         ):
             continue
         key = (_role_key(role), category, " ".join(value.split()))
         if key in seen:
+            seen_item, seen_common, seen_block = seen[key]
+            if (
+                category == "questions"
+                and block[0] == seen_block[0]
+                and (
+                    common != seen_common or numbered or LIMIT_CONTINUATION.match(value)
+                )
+            ):
+                question_items.append((seen_item, common, numbered, block))
             continue
-        seen.add(key)
         if (
             len(requirements) == 60
             or len(role) > 120
@@ -597,21 +728,26 @@ def import_job_posting(arguments: dict) -> dict:
         ):
             raise ToolFailure("LIMIT_EXCEEDED", f"arguments.{field}")
         item_id = f"r{len(requirements) + 1}"
-        requirements.append(
-            {
-                "id": item_id,
-                "text": value,
-                "category": category,
-                "role": role,
-                "section": section,
-            }
-        )
+        item = {
+            "id": item_id,
+            "text": value,
+            "category": category,
+            "role": role,
+            "section": section,
+        }
+        requirements.append(item)
+        seen[key] = (item, common, block)
         groups[category].append(item_id)
+        if category == "questions":
+            question_items.append((item, common, numbered, block))
     if not any(groups[category] for category in JOB_CATEGORIES):
         raise ToolFailure("NO_REQUIREMENTS", f"arguments.{field}")
     warnings = [] if deadline else ["유효한 절대 마감일을 확인하지 못했습니다."]
     if uncertain:
         warnings.append(PDF_LAYOUT_WARNING)
+    questions = question_cards(question_items)
+    if len(questions) > 60:
+        raise ToolFailure("LIMIT_EXCEEDED", f"arguments.{field}")
     return {
         "title": arguments.get("title", title or row_title)[:200],
         "organization": arguments.get("organization", organization)[:200],
@@ -620,4 +756,6 @@ def import_job_posting(arguments: dict) -> dict:
         "requirements": requirements,
         "groups": groups,
         "warnings": warnings,
+        "questions": questions,
+        "submissionRules": _submission_rules(policy_rows),
     }

@@ -127,6 +127,177 @@ class HTTPTests(unittest.TestCase):
         )
         self.success("style_check", {"text": "보고서를 작성했습니다."})
 
+    def test_v2_fixture_a_rechecks_the_same_application(self):
+        fixture = json.loads(
+            (Path(__file__).parent / "fixtures/v2/fixture_a.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        resume = self.success("extract_resume_evidence", {"text": fixture["resume"]})
+        fact = next(row for row in resume["facts"] if "12건" in row["text"])
+        facts = [dict(fact, verified=True)]
+        job = self.success("import_job_posting", {"text": fixture["posting"]})
+        questions = job["questions"]
+        self.assertEqual(
+            [
+                (item["id"], item["type"], item["limit"]["maxChars"])
+                for item in questions
+            ],
+            [
+                ("q1", "job_competency", 800),
+                ("q2", "motivation", 800),
+                ("q3", "ai_digital", 500),
+            ],
+        )
+        requirements = [
+            row for row in job["requirements"] if row["category"] == "qualifications"
+        ]
+        match = self.success(
+            "match_requirements",
+            {
+                "facts": facts,
+                "requirements": requirements,
+                "selectedRole": fixture["role"],
+            },
+        )
+        self.assertEqual(match["cards"][0]["evidence"][0]["factId"], fact["id"])
+        blind = job["submissionRules"]
+        options = {"organization": job["organization"], "requirements": requirements}
+        application = {
+            "selectedRole": fixture["role"],
+            "questionSetStatus": "confirmed",
+            "questions": questions,
+            "policy": {
+                "blindMode": blind["blindMode"],
+                "blindKinds": blind["blindKinds"],
+                "source": "posting",
+                "quote": blind["blindBasis"],
+            },
+            "facts": facts,
+        }
+
+        def answers(*texts):
+            return [
+                {"id": f"a{index}", "questionId": f"q{index}", "text": text}
+                for index, text in enumerate(texts, 1)
+            ]
+
+        # The month and day are deliberately impossible in this synthetic number.
+        identifier = "991332" + "-" + "1" + "0" * 6
+        q1, q2, q3 = fixture["answers"]
+        wrong_company = "지원 회사: 현대퓨처넷"
+        duplicate = fixture["duplicate"]
+        long_draft = f"주민등록번호: {identifier}\n\n{q1}\n\n{duplicate}\n\n"
+        long_draft += ("점검 절차를 비교했습니다. " * 100)[: 820 - len(long_draft)]
+        fixed_q1 = q1.replace("13건", "12건")
+        stages = [
+            answers(
+                long_draft,
+                f"1998년 3월생입니다.\n\n{wrong_company}\n\n{q2}\n\n{duplicate}",
+            ),
+            answers(fixed_q1, f"{wrong_company}\n\n{q2}", q3),
+            answers(fixed_q1, f"지원 회사: 한빛시스템\n\n{q2}", q3),
+        ]
+        expected_ids = [
+            {
+                "char_limit",
+                "missing_question",
+                "resident_id",
+                "blind_info",
+                "organization",
+                "duplicate",
+                "numeric_evidence",
+            },
+            {"organization"},
+            set(),
+        ]
+        digests = set()
+        for index, (drafts, expected, issues) in enumerate(
+            zip(stages, fixture["expected"], expected_ids, strict=True)
+        ):
+            arguments = dict(options, answers=drafts, application=application)
+            if index == 0:
+                captured = io.StringIO()
+                log = logging.getLogger()
+                handler = logging.StreamHandler(captured)
+                log.addHandler(handler)
+                try:
+                    with redirect_stderr(captured), redirect_stdout(captured):
+                        response = self.success("committee_review", arguments)
+                finally:
+                    log.removeHandler(handler)
+            else:
+                response = self.success("committee_review", arguments)
+            submission = response["submission"]
+            counts = submission["counts"]
+            self.assertEqual(
+                {
+                    "verdict": submission["verdict"],
+                    "blocking": counts["blocking"],
+                    "warnings": counts["warnings"],
+                },
+                expected,
+            )
+            digests.add(submission["reviewedDigest"])
+            checks = {row["id"]: row["findings"] for row in submission["checks"]}
+            self.assertEqual(
+                {key for key, findings in checks.items() if findings}, issues
+            )
+            if index == 0:
+                combined = encode_result(response).decode()
+                for fragment in (identifier, "991332", "1000000"):
+                    self.assertNotIn(fragment, combined)
+                    self.assertNotIn(fragment, captured.getvalue())
+                (resident,) = checks["resident_id"]
+                self.assertTrue(resident["redacted"])
+                self.assertEqual(
+                    long_draft[resident["start"] : resident["end"]], identifier
+                )
+                (length,) = checks["char_limit"]
+                for part in ("820", "800", "20"):
+                    self.assertIn(part, length["detail"] + length["fix"])
+                (numeric,) = checks["numeric_evidence"]
+                self.assertEqual(numeric["factIds"], [fact["id"]])
+                self.assertEqual(long_draft[numeric["start"] : numeric["end"]], "13건")
+            else:
+                legacy = self.success(
+                    "committee_review",
+                    dict(
+                        options,
+                        answers=[
+                            {k: v for k, v in row.items() if k != "questionId"}
+                            for row in drafts
+                        ],
+                    ),
+                )
+                self.assertEqual({key: response[key] for key in legacy}, legacy)
+            if index == 2:
+                for _ in range(2):
+                    self.assertEqual(
+                        self.success("committee_review", arguments), response
+                    )
+        self.assertEqual(len(digests), 3)
+
+        style = self.success(
+            "style_check",
+            {"text": fixed_q1, "facts": facts, "limits": {"maxChars": 800}},
+        )
+        self.assertEqual(style["numericEvidence"]["status"], "matched")
+        self.assertEqual(
+            style["lengthPlan"]["measures"][0]["remaining"], 800 - len(fixed_q1)
+        )
+
+        bad_answers = [dict(stages[2][0], questionId="q9")]
+        error = self.call(
+            "committee_review",
+            dict(options, answers=bad_answers, application=application),
+        ).json()["result"]
+        self.assertTrue(error["isError"])
+        self.assertIsNone(error.get("structuredContent"))
+        body = json.loads(error["content"][0]["text"])
+        self.assertEqual(body["code"], "QUESTION_MISMATCH")
+        self.assertFalse(body["retryable"])
+
     def test_text_fallback_supports_grounded_before_and_after(self):
         self.assert_grounded_fallback(
             {"text": "합성 검증 공고\n자격요건\n- 안전 인터록 시험 경험"},

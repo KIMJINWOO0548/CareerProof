@@ -18,6 +18,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from .mcp_contract import normalize_text
+from .mcp_privacy import mask_identifiers
 from .requirement_match import words
 from .style_rules import (
     FALLING_RESULT,
@@ -27,6 +28,7 @@ from .style_rules import (
     normalized_spans,
     split_sentences,
 )
+from .submission_audit import audit_submission
 
 ENGINE = "deterministic-rubric-1"
 RUBRIC = json.loads(
@@ -688,6 +690,100 @@ def _quote_source(quote, answers):
     return answers[0].id, answers[0].first_quote[:500]
 
 
+DEFENSE_TEMPLATES = {
+    "tech_1": (TECH, "이 기술을 사용할 때 맡은 업무와 검증 결과를 설명해 주시겠어요?"),
+    "tech_2": (
+        _union_pattern(ACTION, CONSTRAINT),
+        "당시 다른 대안은 무엇이었고 그 방법을 선택한 이유는 무엇인가요?",
+    ),
+    "tech_3": (TECH, "이 기술의 역할과 실패할 수 있는 조건을 설명해 주시겠어요?"),
+    "peer_1": (
+        _union_pattern(ACTION, ROLE_MARK),
+        "이 작업에서 본인이 직접 맡은 부분은 어디까지였나요?",
+    ),
+    "peer_2": (
+        COLLAB,
+        "동료와 어떤 기준으로 결과를 확인했고 그 과정에서 무엇이 바뀌었나요?",
+    ),
+    "peer_3": (
+        _union_pattern(MEASUREMENT, VERIFY),
+        "측정 대상, 기간, 방법과 본인의 역할을 설명해 주시겠어요?",
+    ),
+    "hr_1": (
+        VALUE,
+        "이 가치를 보여 주는 본인의 행동과 결과를 한 가지 설명해 주시겠어요?",
+    ),
+    "hr_2": (MOTIVE, "이 지원 동기를 뒷받침하는 회사나 직무 고유의 근거는 무엇인가요?"),
+    "exec_2": (
+        PLAN,
+        "이 계획을 실행한다면 1년 안에 어떤 결과를 어떤 기준으로 확인하겠어요?",
+    ),
+    "exec_3": (
+        _union_pattern(GROWTH, APPLIED),
+        "배운 내용을 다음 작업에 어떻게 적용했나요?",
+    ),
+}
+
+
+def _defense_questions(rules, answers, raw_answers, safe_texts, submission):
+    questions = []
+    seen = set()
+    numeric = next(
+        group for group in submission["checks"] if group["id"] == "numeric_evidence"
+    )
+    for item in numeric["findings"]:
+        if item.get("factIds"):
+            question = "이 시험 건수의 대상, 기간과 기록을 설명해 주시겠어요?"
+            if question not in seen:
+                seen.add(question)
+                questions.append(
+                    {
+                        "question": question,
+                        "why": item["detail"],
+                        **{
+                            key: item[key]
+                            for key in ("answerId", "quote", "start", "end", "factIds")
+                        },
+                    }
+                )
+
+    originals = {item["id"]: item["text"] for item in raw_answers}
+    for criterion_id, (cue, question) in DEFENSE_TEMPLATES.items():
+        level, signals, normalized_quote, reason, _ = rules[criterion_id]
+        if (
+            level not in ("L1", "L2")
+            or not signals
+            or not cue.search(normalized_quote)
+            or question in seen
+        ):
+            continue
+        for answer in answers:
+            if normalized_quote not in answer.quotes:
+                continue
+            original_quote = answer.quotes[normalized_quote]
+            quote = original_quote[:500]
+            start = safe_texts[answer.id].index(original_quote)
+            end = start + len(quote)
+            if originals[answer.id][start:end] != quote:
+                continue
+            seen.add(question)
+            questions.append(
+                {
+                    "question": question,
+                    "why": reason,
+                    "answerId": answer.id,
+                    "criterionId": criterion_id,
+                    "quote": quote,
+                    "start": start,
+                    "end": end,
+                }
+            )
+            break
+        if len(questions) >= 5:
+            break
+    return questions
+
+
 def _number(value):
     return float(value.quantize(Decimal("0.001")))
 
@@ -696,9 +792,11 @@ def committee_review(arguments):
     requirements = [
         normalize_text(item["text"]) for item in arguments.get("requirements", [])
     ]
+    raw_answers = arguments["answers"]
+    safe_texts = {item["id"]: mask_identifiers(item["text"]) for item in raw_answers}
     answers = [
-        Answer(item["id"], item.get("title", ""), item["text"])
-        for item in arguments["answers"]
+        Answer(item["id"], item.get("title", ""), safe_texts[item["id"]])
+        for item in raw_answers
     ]
     signals = Signals(
         answers, requirements, normalize_text(arguments.get("organization", ""))
@@ -706,7 +804,8 @@ def committee_review(arguments):
     format_rules = arguments.get("formatRules")
     if format_rules is not None:
         signals.format_results = [
-            (answer, count_text(answer.text, format_rules)) for answer in answers
+            (answer, count_text(item["text"], format_rules))
+            for answer, item in zip(answers, raw_answers, strict=True)
         ]
     rules = _rules(signals)
     personas = []
@@ -749,9 +848,20 @@ def committee_review(arguments):
         warnings.append("분량이 300자 미만이어서 일부 기준을 확인하기 어렵습니다.")
     if any(counts["status"] == "unencodable" for _, counts in signals.format_results):
         warnings.append("CP949로 표현할 수 없는 문자가 있습니다.")
-    return {
+    result = {
         "engine": ENGINE,
         "total": {"value": _number(total), "max": 100},
         "personas": personas,
         "warnings": warnings,
     }
+    if "application" in arguments:
+        submission = audit_submission(arguments, safe_texts)
+        result.update(
+            contract="application-review-2",
+            features=["submission-1", "defense-1"],
+            submission=submission,
+            defenseQuestions=_defense_questions(
+                rules, answers, raw_answers, safe_texts, submission
+            ),
+        )
+    return result

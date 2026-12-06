@@ -36,6 +36,7 @@ _MESSAGES = {
     "SNAPSHOT_REQUIRED": "공고의 담당업무·자격요건을 텍스트로 붙여넣거나 텍스트 PDF를 첨부해 주세요.",
     "NO_REQUIREMENTS": "섹션 제목을 포함한 공고 원문을 보내 주세요.",
     "NO_FACTS": "비교할 사실이 없습니다. 이력서 원문 또는 사실 후보를 보완해 주세요.",
+    "QUESTION_MISMATCH": "초안의 답변 ID와 선택한 문항 ID를 다시 연결해 주세요.",
     "OUTPUT_TOO_LARGE": "응답 한도를 넘었습니다. 입력을 나누어 주세요.",
     "TIMEOUT": "처리 시간이 초과되었습니다. 같은 입력으로 한 번 다시 시도해 주세요.",
     "UNAVAILABLE": "도구를 실행할 수 없습니다. 잠시 후 한 번 다시 시도해 주세요.",
@@ -111,14 +112,21 @@ def validate_input(name, arguments):
     _check_text(arguments)
     if sum(len(answer["text"]) for answer in arguments.get("answers", ())) > 40_000:
         raise ToolFailure("LIMIT_EXCEEDED", "arguments.answers")
-    for key in ("facts", "requirements", "answers"):
+    id_lists = [
+        ((key,), arguments.get(key, ())) for key in ("facts", "requirements", "answers")
+    ]
+    if "application" in arguments:
+        id_lists.append(
+            (("application", "facts"), arguments["application"].get("facts", ()))
+        )
+    for path, items in id_lists:
         ids = set()
-        for index, item in enumerate(arguments.get(key, ())):
+        for index, item in enumerate(items):
             identity = item["id"]
             if identity in ids:
-                raise ToolFailure("DUPLICATE_ID", f"arguments.{key}[{index}].id")
+                raise ToolFailure("DUPLICATE_ID", _field((*path, index, "id")))
             if not identity.strip():
-                raise ToolFailure("INVALID_ARGUMENT", f"arguments.{key}[{index}].id")
+                raise ToolFailure("INVALID_ARGUMENT", _field((*path, index, "id")))
             ids.add(identity)
 
 

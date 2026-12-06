@@ -10,6 +10,7 @@ from pathlib import PurePosixPath
 from xml.etree import ElementTree
 
 from .mcp_contract import ToolFailure, normalize_text
+from .mcp_privacy import reject_identifiers
 
 FILE_LIMIT = 5 * 1024**2
 TEXT_LIMIT = 100_000
@@ -259,4 +260,5 @@ def read_pages(
         raise ToolFailure("LIMIT_EXCEEDED", DOCUMENT_FIELD)
     if not any(page.strip() for _, page in pages):
         raise ToolFailure("NO_TEXT", DOCUMENT_FIELD)
+    reject_identifiers("\n".join(page for _, page in pages), DOCUMENT_FIELD)
     return pages

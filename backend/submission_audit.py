@@ -1,0 +1,534 @@
+"""Check the declared scope and explicit submission rules for one application."""
+
+import hashlib
+import json
+import re
+import unicodedata
+from itertools import combinations
+
+from .mcp_contract import ToolFailure, normalize_text
+from .mcp_privacy import resident_id_findings
+from .question_types import QUESTION_LABEL, REQUIREMENT_LABEL, parse_limit
+from .style_rules import count_text, numeric_evidence, split_sentences
+
+CHECKS = (
+    "char_limit",
+    "missing_question",
+    "resident_id",
+    "blind_info",
+    "organization",
+    "duplicate",
+    "numeric_evidence",
+)
+FINDING_LIMIT = 10
+QUOTE_LIMIT = 500
+SOURCES = ("posting", "user_confirmed")
+UNITS = (
+    ("chars", "자", "minChars", "maxChars"),
+    ("bytes", "바이트", "minBytes", "maxBytes"),
+    ("lines", "줄", "minLines", "maxLines"),
+)
+BLIND_PATTERNS = {
+    "birth": re.compile(
+        r"(?<!\d)(?:19|20)\d{2}년\s*(?:(?:0?[1-9]|1[0-2])월\s*)?생"
+        r"|(?:생년월일|나이)\s*[:：]\s*(?:\d{4}[-./]\d{1,2}[-./]\d{1,2}|(?:만\s*)?\d{1,3}\s*세?)"
+        r"|(?:저는|제\s*나이는)\s+만\s*\d{1,3}\s*세"
+    ),
+    "gender": re.compile(
+        r"성별\s*[:：]\s*(?:남성?|여성?)\b|저는\s+(?:남성|여성)(?=입니다|으로)"
+    ),
+    "school": re.compile(
+        r"[가-힣A-Za-z0-9]{2,}(?:대학교|고등학교|전문대(?:학교)?)\s*(?:졸업|재학)"
+        r"|(?:학교명|출신학교)\s*[:：]\s*[^\r\n.,]{1,60}"
+    ),
+    "family": re.compile(
+        r"(?:가족관계|부모\s*직업)\s*[:：]\s*[^\r\n.,]{1,60}|(?:제|저의)\s+(?:부모님|아버지|어머니|형제|자매)"
+    ),
+    "region": re.compile(
+        r"(?:출신지|본적|고향)\s*[:：]\s*[^\r\n.,]{1,60}|저는\s+[가-힣]{2,12}\s*출신"
+    ),
+    "physical": re.compile(
+        r"(?:키|신장|체중|몸무게)\s*[:：]\s*\d{2,3}(?:\.\d+)?\s*(?:cm|kg|㎝|㎏)",
+        re.IGNORECASE,
+    ),
+    "photo": re.compile(r"(?:증명사진|지원자\s*사진)\s*[:：][ \t]*(?:첨부|제출|포함)"),
+}
+ORG_LABEL = re.compile(
+    r"(?m)^[ \t]*(?:지원\s*(?:회사|기관|기업)|입사\s*희망\s*(?:회사|기관))\s*[:：][ \t]*(?P<name>[^\r\n]{1,80})"
+)
+ORG_LEGAL = r"(?:[（(]주[）)]|㈜|주식회사|재단법인|사단법인|유한회사)"
+ORG_RECIPIENT = re.compile(
+    rf"(?<![\w-])(?P<name>(?:{ORG_LEGAL}\s*)?"
+    rf"[가-힣A-Za-z0-9][가-힣A-Za-z0-9&.·-]{{1,39}}(?:[ \t]*{ORG_LEGAL})?)"
+    r"에\s+(?:지원(?:했|합|하겠|한\s*이유)|입사(?:하고|를\s*희망))"
+)
+ORG_AFFIX = re.compile(rf"^{ORG_LEGAL}|{ORG_LEGAL}$")
+GENERIC_ORG = frozenset(
+    {"회사", "귀사", "당사", "기업", "기관", "여기", "해당회사", "해당기업"}
+)
+ORG_SUFFIXES = ("은행", "공단", "대학교", "재단", "협회", "공사")
+TEMPLATE_LINE = re.compile(
+    r"^(?:자기소개서|문항|질문|답변|작성\s*요령)\s*(?:\d+\s*)?[:：]"
+)
+
+
+def _role_status(question, selected_role):
+    if question["scope"] == "common" and not question.get("role"):
+        return "confirmed"
+    if question["scope"] == "role":
+        role = normalize_text(question.get("role") or "").strip()
+        if role and selected_role:
+            return "confirmed" if role == selected_role else "other"
+    return "unknown"
+
+
+def _application_mapping(application, answers):
+    selected_role = normalize_text(application.get("selectedRole") or "").strip()
+    questions = {}
+    statuses = {}
+    for index, question in enumerate(application["questions"]):
+        question_id = question["id"]
+        role_status = _role_status(question, selected_role)
+        if question_id in questions or role_status == "other":
+            raise ToolFailure(
+                "QUESTION_MISMATCH",
+                f"arguments.application.questions[{index}].id",
+                "문항이 중복되었거나 선택한 직무의 문항과 일치하지 않습니다.",
+            )
+        questions[question_id] = question
+        statuses[question_id] = role_status
+
+    by_question = {}
+    for index, answer in enumerate(answers):
+        question_id = answer.get("questionId")
+        if question_id not in questions or question_id in by_question:
+            raise ToolFailure(
+                "QUESTION_MISMATCH",
+                f"arguments.answers[{index}].questionId",
+                "등록한 문항과 답변을 하나씩 연결해 주세요.",
+            )
+        by_question[question_id] = answer
+    return questions, statuses, by_question
+
+
+def _requirements(question):
+    return list(
+        dict.fromkeys(source["requirementId"] for source in question.get("sources", []))
+    )[:10]
+
+
+def _finding(question, severity, detail, fix, answer=None, **reference):
+    result = {
+        "questionId": question["id"],
+        "severity": severity,
+        "detail": detail,
+        "fix": fix,
+        **reference,
+    }
+    if answer:
+        result["answerId"] = answer["id"]
+    requirement_ids = _requirements(question)
+    if requirement_ids:
+        result["requirementIds"] = requirement_ids
+    return result
+
+
+def _reference(text, start, end, *, original=None):
+    end = min(end, start + QUOTE_LIMIT)
+    quote = text[start:end]
+    reference = {"quote": quote, "start": start, "end": end}
+    if original is not None and quote != original[start:end]:
+        reference["redacted"] = True
+    return reference
+
+
+def _confirmed_source(rule):
+    return rule.get("source") in SOURCES and bool((rule.get("quote") or "").strip())
+
+
+def _requirement_basis(question):
+    required = question["required"]
+    if required is None:
+        return None
+    if question.get("requiredSource") == "user_confirmed":
+        return question["text"]
+    for source in question.get("sources", []):
+        quote = source["quote"]
+        number_label = QUESTION_LABEL.match(quote)
+        body = quote[number_label.end() :].strip() if number_label else quote
+        marker = REQUIREMENT_LABEL.match(body)
+        if marker and ((marker["status"] or marker["bracket"]) == "필수") == required:
+            return quote
+    return None
+
+
+def _matches_posted_limit(question, rule):
+    source_text = "\n".join(source["quote"] for source in question.get("sources", []))
+    posted_rule = parse_limit(source_text)
+    if posted_rule is None:
+        return False
+    fields = ("quote", "status", "includeSpaces", "byteEncoding") + tuple(
+        name for _, _, lower, upper in UNITS for name in (lower, upper)
+    )
+    return all(posted_rule.get(name) == rule.get(name) for name in fields)
+
+
+def _format_findings(question, answer):
+    rule = question.get("limit")
+    if not rule or not _confirmed_source(rule):
+        return [], False
+    if rule["source"] == "posting" and not _matches_posted_limit(question, rule):
+        return [], False
+    bounds = [
+        (unit, label, rule.get(low), rule.get(high)) for unit, label, low, high in UNITS
+    ]
+    has_bounds = any(low is not None or high is not None for _, _, low, high in bounds)
+    if rule["status"] == "unrestricted":
+        return [], not has_bounds
+    if rule["status"] != "confirmed" or not has_bounds:
+        return [], False
+    include_spaces = rule.get("includeSpaces")
+    encoding = rule.get("byteEncoding")
+    measured = count_text(
+        answer["text"],
+        {"includeSpaces": include_spaces, "byteEncoding": encoding or "utf8"},
+    )
+    findings = []
+    fully_checked = True
+    for unit, label, lower, upper in bounds:
+        if lower is None and upper is None:
+            continue
+        if (
+            (unit != "lines" and include_spaces is None)
+            or (unit == "bytes" and encoding is None)
+            or (lower is not None and upper is not None and lower > upper)
+        ):
+            fully_checked = False
+            continue
+        value = measured[unit]
+        if value is None:
+            continue
+        if upper is not None and value > upper:
+            difference = value - upper
+            detail, fix = (
+                f"실측 {value}{label}, 최대 {upper}{label}입니다.",
+                f"{difference}{label} 줄여 주세요.",
+            )
+        elif lower is not None and value < lower:
+            difference = lower - value
+            detail, fix = (
+                f"실측 {value}{label}, 최소 {lower}{label}입니다.",
+                f"{difference}{label} 이상 보완해 주세요.",
+            )
+        else:
+            continue
+        findings.append(
+            _finding(
+                question,
+                "blocking",
+                detail,
+                fix,
+                answer,
+                sourceQuote=rule["quote"][:QUOTE_LIMIT],
+            )
+        )
+    if encoding == "cp949" and measured["status"] == "unencodable":
+        findings.append(
+            _finding(
+                question,
+                "blocking",
+                "명시된 CP949 인코딩으로 표현할 수 없는 문자가 있습니다.",
+                "해당 문자를 지원 양식에서 허용되는 문자로 바꿔 주세요.",
+                answer,
+                sourceQuote=rule["quote"][:QUOTE_LIMIT],
+            )
+        )
+    return findings, fully_checked
+
+
+def _resident_findings(question, answer, safe):
+    findings = []
+    for start, end, high_confidence in resident_id_findings(answer["text"]):
+        detail = (
+            "주민등록번호 형식이 확인됐습니다."
+            if high_confidence
+            else "개인식별번호로 보이는 표기를 확인해 주세요."
+        )
+        findings.append(
+            _finding(
+                question,
+                "blocking" if high_confidence else "warning",
+                detail,
+                "개인식별번호라면 삭제해 주세요.",
+                answer,
+                redacted=True,
+                **_reference(safe, start, end),
+            )
+        )
+    return findings
+
+
+def _blind_findings(question, answer, safe, policy):
+    findings = []
+    for kind in dict.fromkeys(policy["blindKinds"]):
+        for match in BLIND_PATTERNS[kind].finditer(safe):
+            findings.append(
+                _finding(
+                    question,
+                    "warning",
+                    "확인한 블라인드 정책의 적용 대상일 수 있습니다.",
+                    "공고의 블라인드 표기 기준을 확인하고 해당하면 삭제해 주세요.",
+                    answer,
+                    sourceQuote=policy["quote"][:QUOTE_LIMIT],
+                    **_reference(
+                        safe, match.start(), match.end(), original=answer["text"]
+                    ),
+                )
+            )
+    return findings
+
+
+def _company_name(name):
+    normalized = unicodedata.normalize("NFKC", name).casefold()
+    return ORG_AFFIX.sub("", "".join(normalized.split()).strip(".!?"))
+
+
+def _addressee_findings(question, answer, safe, names):
+    findings_by_span = {}
+    observed = False
+    for pattern in (ORG_LABEL, ORG_RECIPIENT):
+        for match in pattern.finditer(safe):
+            shown = match["name"].rstrip(" \t.!?")
+            name = _company_name(shown)
+            if not name or name in GENERIC_ORG or name in names:
+                continue
+            if pattern is ORG_RECIPIENT and not (
+                ORG_AFFIX.search(unicodedata.normalize("NFKC", shown))
+                or any(
+                    len(name) > len(suffix) and name.endswith(suffix)
+                    for suffix in ORG_SUFFIXES
+                )
+            ):
+                continue
+            observed = True
+            if not names:
+                continue
+            start = match.start("name")
+            end = start + len(shown)
+            if shown != answer["text"][start:end]:
+                continue
+            findings_by_span[(start, end)] = _finding(
+                question,
+                "warning",
+                "지원 대상으로 적은 이름이 확인된 채용 기관명과 다릅니다.",
+                "지원 회사명 또는 공식 별칭인지 확인해 주세요.",
+                answer,
+                **_reference(safe, start, end),
+            )
+    return list(findings_by_span.values()), observed
+
+
+def _record_sentences(index, question, answer, safe):
+    seen = set()
+    for part in split_sentences(safe):
+        sentence = part["text"]
+        key = "".join(unicodedata.normalize("NFKC", sentence).casefold().split())
+        if (
+            len(key) < 25
+            or not part["prose"]
+            or TEMPLATE_LINE.match(sentence)
+            or key in seen
+            or sentence != answer["text"][part["start"] : part["end"]]
+        ):
+            continue
+        seen.add(key)
+        index.setdefault(key, []).append((question, answer, safe, part))
+
+
+def _duplicates(index):
+    for occurrences in index.values():
+        for first, second in combinations(occurrences, 2):
+            question, answer, safe, part = first
+            other_question, other_answer, other_text, other_part = second
+            yield _finding(
+                question,
+                "warning",
+                "서로 다른 문항에 실질 문장이 중복되어 있습니다.",
+                "문항별로 필요한 경험인지 확인하고 다른 관점이나 사례를 사용해 주세요.",
+                answer,
+                related={
+                    "questionId": other_question["id"],
+                    "answerId": other_answer["id"],
+                    **_reference(other_text, other_part["start"], other_part["end"]),
+                },
+                **_reference(safe, part["start"], part["end"]),
+            )
+
+
+def _numeric_findings(question, answer, safe, facts):
+    numeric = numeric_evidence(safe, facts)
+    findings = []
+    for check in numeric["checks"]:
+        if check["status"] == "matched":
+            continue
+        ids = list(dict.fromkeys(item["factId"] for item in check["evidence"]))[:10]
+        if check["status"] == "mismatch":
+            detail = f"확인한 사실은 {check['replacement']}입니다."
+            fix = "같은 시험 대상과 기간인지 확인하고 수치를 맞춰 주세요."
+        else:
+            detail = "시험 건수의 근거를 현재 확인된 사실로 대조하기 어렵습니다."
+            fix = "확인한 사실에 시험 대상, 횟수, 기간을 연결해 주세요."
+        reference = _reference(safe, check["start"], check["end"])
+        if ids:
+            reference["factIds"] = ids
+        findings.append(_finding(question, "warning", detail, fix, answer, **reference))
+    return findings, numeric["status"] != "no_claims"
+
+
+def _group_check(check_id, findings, status, question_order):
+    ordered = sorted(
+        findings,
+        key=lambda item: (
+            item["severity"] != "blocking",
+            question_order[item["questionId"]],
+            item.get("start", -1),
+        ),
+    )
+    if ordered:
+        status = "fail" if ordered[0]["severity"] == "blocking" else "warn"
+    return {
+        "id": check_id,
+        "status": status,
+        "findings": ordered[:FINDING_LIMIT],
+        "omittedFindings": max(0, len(ordered) - FINDING_LIMIT),
+    }
+
+
+def audit_submission(arguments, safe_texts):
+    application = arguments["application"]
+    questions, scope, answers = _application_mapping(application, arguments["answers"])
+    question_set = application["questionSetStatus"]
+    policy = application["policy"]
+    blind_mode = policy.get("blindMode")
+    blind_kinds = policy.get("blindKinds", [])
+    blind_known = (
+        isinstance(blind_mode, bool)
+        and _confirmed_source(policy)
+        and blind_mode == bool(blind_kinds)
+    )
+    names = {
+        _company_name(name)
+        for name in [
+            arguments.get("organization", ""),
+            *policy.get("organizationAliases", []),
+        ]
+    } - {""}
+    facts = [fact for fact in application.get("facts", []) if fact["verified"]]
+    findings = {check_id: [] for check_id in CHECKS}
+    checked = []
+    sentence_index = {}
+    mapping_known = question_set == "confirmed" and bool(questions)
+    format_known = mapping_known
+    numeric_applicable = False
+    org_applicable = bool(names)
+
+    for question_id, question in questions.items():
+        answer = answers.get(question_id)
+        scoped = scope[question_id] == "confirmed"
+        required = question["required"]
+        requirement_basis = _requirement_basis(question)
+        mapping_known &= scoped and bool(requirement_basis)
+        if answer is None:
+            if not (scoped and required is False and requirement_basis):
+                format_known = False
+            if scoped and required is True and requirement_basis:
+                findings["missing_question"].append(
+                    _finding(
+                        question,
+                        "blocking",
+                        "필수 문항의 답변이 없습니다.",
+                        "해당 문항의 답변을 작성해 주세요.",
+                        sourceQuote=requirement_basis[:QUOTE_LIMIT],
+                    )
+                )
+            continue
+
+        length_findings, format_checked = (
+            _format_findings(question, answer) if scoped else ([], False)
+        )
+        findings["char_limit"].extend(length_findings)
+        format_known &= format_checked
+        if format_checked:
+            checked.append(question_id)
+        safe = safe_texts[answer["id"]]
+        findings["resident_id"].extend(_resident_findings(question, answer, safe))
+        if blind_known and blind_mode:
+            findings["blind_info"].extend(
+                _blind_findings(question, answer, safe, policy)
+            )
+        org_findings, observed = _addressee_findings(question, answer, safe, names)
+        findings["organization"].extend(org_findings)
+        org_applicable |= observed
+        _record_sentences(sentence_index, question, answer, safe)
+        claim_findings, claims = _numeric_findings(question, answer, safe, facts)
+        findings["numeric_evidence"].extend(claim_findings)
+        numeric_applicable |= claims
+
+    findings["duplicate"].extend(_duplicates(sentence_index))
+    statuses = {
+        "char_limit": "pass" if format_known else "unknown",
+        "missing_question": "pass" if mapping_known else "unknown",
+        "resident_id": "pass",
+        "blind_info": ("pass" if blind_mode else "not_applicable")
+        if blind_known
+        else "unknown",
+        "organization": ("pass" if names else "unknown")
+        if org_applicable
+        else "not_applicable",
+        "duplicate": "pass" if len(answers) > 1 else "not_applicable",
+        "numeric_evidence": "pass" if numeric_applicable else "not_applicable",
+    }
+    question_order = {question_id: index for index, question_id in enumerate(questions)}
+    checks = [
+        _group_check(check_id, findings[check_id], statuses[check_id], question_order)
+        for check_id in CHECKS
+    ]
+    blocking = sum(
+        item["severity"] == "blocking" for group in findings.values() for item in group
+    )
+    warnings = sum(len(group) for group in findings.values()) - blocking
+    complete = (
+        mapping_known
+        and format_known
+        and blind_known
+        and all(item["status"] != "unknown" for item in checks)
+    )
+    verdict = (
+        "blocked" if blocking else "needs_fix" if warnings or not complete else "ready"
+    )
+    return {
+        "verdict": verdict,
+        "counts": {
+            "blocking": blocking,
+            "warnings": warnings,
+            "passedChecks": sum(item["status"] == "pass" for item in checks),
+        },
+        "coverage": {
+            "questionSetStatus": question_set,
+            "requiredMapping": "confirmed" if mapping_known else "unknown",
+            "formatPolicy": "confirmed" if format_known else "unknown",
+            "blindPolicy": "confirmed" if blind_known else "unknown",
+            "targetQuestionIds": [
+                question_id
+                for question_id in questions
+                if scope[question_id] == "confirmed"
+            ],
+            "checkedQuestionIds": checked,
+        },
+        "checks": checks,
+        "reviewedDigest": hashlib.sha256(
+            json.dumps(
+                arguments, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
+        ).hexdigest(),
+    }

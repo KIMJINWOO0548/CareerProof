@@ -1137,11 +1137,109 @@ def _check_revision(text, revision, supplied_facts, verified, candidate_evidence
     return result
 
 
+_LENGTH_UNITS = (("chars", "maxChars"), ("bytes", "maxBytes"), ("lines", "maxLines"))
+_TRIM_INTRO = "경험을 설명하기 전에 인사말만 하는 문장입니다."
+_TRIM_PROMISE = "구체적 행동이나 결과가 없는 관용적 다짐입니다."
+_TRIM_PHRASES = {
+    "먼저 제 소개를 하겠습니다": _TRIM_INTRO,
+    "제 경험을 소개하겠습니다": _TRIM_INTRO,
+    "최선을 다하겠습니다": _TRIM_PROMISE,
+    "끝까지 최선을 다하겠습니다": _TRIM_PROMISE,
+    "귀사의 발전에 기여하겠습니다": _TRIM_PROMISE,
+}
+_TRIM_LINE_END = re.compile(r"[ \t]*(?:\n|$)")
+
+
+def _trim_span(text, start, end):
+    line_start = text.rfind("\n", 0, start) + 1
+    line_end = _TRIM_LINE_END.match(text, end)
+    if line_end is None or text[line_start:start].strip():
+        return start, end
+    if line_end.group().endswith("\n"):
+        return line_start, line_end.end()
+    return max(line_start - 1, 0), line_end.end()
+
+
+def _trim_candidates(text, limits, counts, facts):
+    normalized, original_span = normalized_spans(text)
+    quotes = tuple(
+        sorted({normalize_text(fact["text"]).strip() for fact in facts} - {""})
+    )
+    candidates = []
+    for part in split_sentences(normalized):
+        phrase = canonical(part["text"]).rstrip(".!?。！？…")
+        reason = _TRIM_PHRASES.get(phrase) if part["prose"] else None
+        if reason is None:
+            continue
+        start, end = _trim_span(normalized, part["start"], part["end"])
+        if any(
+            normalized.find(quote, max(0, start - len(quote) + 1), end + len(quote) - 1)
+            >= 0
+            for quote in quotes
+        ):
+            continue
+        start, end = original_span(start, end)
+        if candidates:
+            start = max(start, candidates[-1]["end"])
+        if end - start > 240:
+            continue
+        shortened = text[:start] + text[end:]
+        if not shortened.strip():
+            continue
+        remaining = count_text(shortened, limits)
+        candidates.append(
+            {
+                "start": start,
+                "end": end,
+                "quote": text[start:end],
+                "reason": reason,
+                "saved": {
+                    unit: (
+                        counts[unit] - remaining[unit]
+                        if counts[unit] is not None and remaining[unit] is not None
+                        else None
+                    )
+                    for unit, _ in _LENGTH_UNITS
+                },
+            }
+        )
+        if len(candidates) == 3:
+            break
+    return candidates
+
+
+def _length_plan(text, limits, counts, facts):
+    measures = []
+    for unit, field in _LENGTH_UNITS:
+        value, limit = counts[unit], limits.get(field)
+        available = None if value is None or limit is None else limit - value
+        measures.append(
+            {
+                "unit": unit,
+                "value": value,
+                "limit": limit,
+                "remaining": None if available is None else max(available, 0),
+                "overBy": None if available is None else max(-available, 0),
+            }
+        )
+    status = counts["status"]
+    if status == "ok" and not any(row["limit"] is not None for row in measures):
+        status = "unknown"
+    return {
+        "status": status,
+        "includeSpaces": limits.get("includeSpaces", True),
+        "byteEncoding": limits.get("byteEncoding", "utf8"),
+        "measures": measures,
+        "trimCandidates": _trim_candidates(text, limits, counts, facts),
+    }
+
+
 def style_check(arguments):
     text = arguments["text"]
     facts = [fact for fact in arguments.get("facts", []) if fact["verified"]]
     result = score_text(text, arguments.get("kind", "self_intro"), facts)
-    counts = count_text(text, arguments.get("limits"))
+    limits = arguments.get("limits") or {}
+    counts = count_text(text, limits)
     warnings = list(LIMITS)
     if not facts:
         warnings.append("확인된 사실이 없어 답변의 구체성을 대조하지 못했습니다.")
@@ -1159,6 +1257,7 @@ def style_check(arguments):
         "highlights": [] if abstain else highlights[:1024],
         "questions": result["questions"],
         "counts": {key: counts[key] for key in ("chars", "bytes", "lines", "status")},
+        "lengthPlan": _length_plan(text, limits, counts, facts),
         "numericEvidence": numeric,
         "draftDigest": _draft_digest(text),
         "warnings": warnings,

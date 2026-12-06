@@ -29,6 +29,13 @@ exports.assertPolicy = (output) => {
     ['ask for text if a file ID is the only available attachment input', /파일 ID만.{0,120}복사 가능한 본문/su.test(instructions)],
     ['explicit fact confirmation', /사용자가 확인한 ID만.{0,45}verified=true/u.test(instructions)],
     ['omit unknown page from downstream facts', /page.{0,90}양의 정수.{0,70}null.{0,35}키를 생략/u.test(instructions)],
+    ['bind answers to confirmed posting question IDs', /qID.{0,400}questionId.{0,70}application/su.test(instructions)
+      && /questionSetStatus.{0,30}unknown.{0,30}partial/su.test(instructions)],
+    ['display the tool verdict and keep partial scope pending', /submission\.verdict.{0,30}coverage/u.test(instructions)
+      && /ready.{0,40}확인한 자기소개서 규격 위반이 없습니다/u.test(instructions)
+      && /분할.{0,70}전체 판정은 확인 대기/u.test(instructions)],
+    ['mask identifiers and ask to fix mismatched IDs', /식별번호는 마스킹 결과만/u.test(instructions)
+      && /QUESTION_MISMATCH.{0,45}문항 ID에 다시 연결/u.test(instructions)],
     ['numeric check independent of style abstention', /abstain.{0,100}numericEvidence/u.test(instructions)],
     ['grounded revision with full recheck', /Before/u.test(instructions) && /After/u.test(instructions)
       && /수정본 전체.{0,70}committee_review.{0,70}style_check/su.test(instructions)],

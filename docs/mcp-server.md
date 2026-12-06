@@ -8,10 +8,13 @@
 python -m pip install --require-hashes -r requirements-mcp.txt
 python -m backend.mcp_server
 curl -fsS http://127.0.0.1:8000/health
-python scripts/mcp_smoke.py
+python scripts/mcp_smoke.py --golden tests/fixtures/mcp/expected.json
+python -m unittest tests.test_mcp_http.HTTPTests.test_v2_fixture_a_rechecks_the_same_application
 ```
 
 PDF를 검증하려면 Poppler의 `pdfinfo`와 `pdftotext`가 모두 PATH에 있어야 한다. 저장소의 스모크는 가상 PDF와 공고를 사용한다. Poppler가 준비되지 않은 환경의 텍스트 흐름은 `python scripts/mcp_smoke.py --text-resume`로 실행한다. [스모크 입력](../tests/fixtures/mcp)
+
+v2 합성 테스트는 다섯 도구를 실제 로컬 HTTP로 호출한다. 픽스처 A의 `blocked`(차단 3·경고 4), `needs_fix`(경고 1), `ready` 판정, 기존 위원회 응답과 점수, 식별번호 마스킹을 확인한다. [v2 판정 설계](specs/bemyagent-mcp-v2-design.md) · [픽스처 A](../tests/fixtures/v2/fixture_a.json)
 
 ## 빌더 설정
 
