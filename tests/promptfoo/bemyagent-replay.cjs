@@ -26,6 +26,8 @@ exports.assertPolicy = (output) => {
     ['resume the posting step in the same conversation', /같은 대화.{0,240}import_job_posting/su.test(instructions)
       && /이력서.{0,50}다시 추출하지/u.test(instructions) && /기존 URL.{0,95}사실 ID/su.test(instructions)],
     ['hold downstream calls until a posting snapshot is available', /match_requirements.{0,55}committee_review.{0,55}style_check.{0,65}보류/su.test(instructions)],
+    ['hold unsafe tool input without echo or retry', /UNSAFE_CONTENT.{0,160}재시도.{0,45}보류/su.test(instructions)
+      && /의심 문구.{0,50}재인용하지/u.test(instructions) && /정리한 원문/u.test(instructions)],
     ['ask for text if a file ID is the only available attachment input', /파일 ID만.{0,120}복사 가능한 본문/su.test(instructions)],
     ['explicit fact confirmation', /사용자가 확인한 ID만.{0,45}verified=true/u.test(instructions)],
     ['omit unknown page from downstream facts', /page.{0,90}양의 정수.{0,70}null.{0,35}키를 생략/u.test(instructions)],

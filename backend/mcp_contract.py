@@ -37,6 +37,7 @@ _MESSAGES = {
     "NO_REQUIREMENTS": "섹션 제목을 포함한 공고 원문을 보내 주세요.",
     "NO_FACTS": "비교할 사실이 없습니다. 이력서 원문 또는 사실 후보를 보완해 주세요.",
     "QUESTION_MISMATCH": "초안의 답변 ID와 선택한 문항 ID를 다시 연결해 주세요.",
+    "UNSAFE_CONTENT": "입력 내용의 검토를 보류했습니다. 해당 입력을 확인하고 정리한 본문을 보내 주세요.",
     "OUTPUT_TOO_LARGE": "응답 한도를 넘었습니다. 입력을 나누어 주세요.",
     "TIMEOUT": "처리 시간이 초과되었습니다. 같은 입력으로 한 번 다시 시도해 주세요.",
     "UNAVAILABLE": "도구를 실행할 수 없습니다. 잠시 후 한 번 다시 시도해 주세요.",
@@ -72,26 +73,31 @@ def tool_timeout(name, arguments):
     return DEADLINES[name]
 
 
-def _field(path):
+def argument_field(path):
     return "arguments" + "".join(
         f"[{part}]" if isinstance(part, int) else f".{part}" for part in path
     )
 
 
-def _check_text(value, path=()):
+def iter_text(value, path=()):
     if isinstance(value, str):
+        yield path, value
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from iter_text(item, (*path, index))
+    elif isinstance(value, dict):
+        for key in sorted(value):
+            yield from iter_text(value[key], (*path, key))
+
+
+def _check_text(arguments):
+    for path, value in iter_text(arguments):
         if path and path[-1] in _BODY_FIELDS and not value.strip():
-            raise ToolFailure("INVALID_ARGUMENT", _field(path))
+            raise ToolFailure("INVALID_ARGUMENT", argument_field(path))
         try:
             value.encode("utf-8")
         except UnicodeError:
-            raise ToolFailure("INVALID_ARGUMENT", _field(path)) from None
-    elif isinstance(value, list):
-        for index, item in enumerate(value):
-            _check_text(item, (*path, index))
-    elif isinstance(value, dict):
-        for key in sorted(value):
-            _check_text(value[key], (*path, key))
+            raise ToolFailure("INVALID_ARGUMENT", argument_field(path)) from None
 
 
 def validate_input(name, arguments):
@@ -108,7 +114,7 @@ def validate_input(name, arguments):
         code = (
             "LIMIT_EXCEEDED" if error.validator in _UPPER_BOUNDS else "INVALID_ARGUMENT"
         )
-        raise ToolFailure(code, _field(error.absolute_path))
+        raise ToolFailure(code, argument_field(error.absolute_path))
     _check_text(arguments)
     if sum(len(answer["text"]) for answer in arguments.get("answers", ())) > 40_000:
         raise ToolFailure("LIMIT_EXCEEDED", "arguments.answers")
@@ -124,9 +130,11 @@ def validate_input(name, arguments):
         for index, item in enumerate(items):
             identity = item["id"]
             if identity in ids:
-                raise ToolFailure("DUPLICATE_ID", _field((*path, index, "id")))
+                raise ToolFailure("DUPLICATE_ID", argument_field((*path, index, "id")))
             if not identity.strip():
-                raise ToolFailure("INVALID_ARGUMENT", _field((*path, index, "id")))
+                raise ToolFailure(
+                    "INVALID_ARGUMENT", argument_field((*path, index, "id"))
+                )
             ids.add(identity)
 
 

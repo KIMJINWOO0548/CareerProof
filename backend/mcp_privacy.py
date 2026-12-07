@@ -3,7 +3,7 @@
 import re
 from datetime import date
 
-from .mcp_contract import ToolFailure
+from .mcp_contract import ToolFailure, argument_field, iter_text
 
 _SPLIT = re.compile(r"(?<!\d)(\d{6})\s{0,8}[-‐‑–—−－]\s{0,8}([1-8１-８]\d{6})(?!\d)")
 _LABEL = r"주민\s*(?:등록\s*)?번호"
@@ -53,25 +53,13 @@ def reject_identifiers(text, field=""):
 
 
 def check_input_privacy(name, arguments):
-    def visit(value, path=()):
-        if isinstance(value, dict):
-            for key in sorted(value):
-                visit(value[key], (*path, key))
-        elif isinstance(value, list):
-            for index, item in enumerate(value):
-                visit(item, (*path, index))
-        elif isinstance(value, str) and path[-1] != "documentBase64":
-            if (
-                name == "committee_review"
-                and "application" in arguments
-                and len(path) == 3
-                and path[0] == "answers"
-                and path[2] == "text"
-            ):
-                return
-            field = "arguments" + "".join(
-                f"[{step}]" if isinstance(step, int) else f".{step}" for step in path
-            )
-            reject_identifiers(value, field)
-
-    visit(arguments)
+    for path, value in iter_text(arguments):
+        if path == ("documentBase64",) or (
+            name == "committee_review"
+            and "application" in arguments
+            and len(path) == 3
+            and path[0] == "answers"
+            and path[2] == "text"
+        ):
+            continue
+        reject_identifiers(value, argument_field(path))

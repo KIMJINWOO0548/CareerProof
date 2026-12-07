@@ -32,6 +32,8 @@ v2 합성 테스트는 다섯 도구를 실제 로컬 HTTP로 호출한다. 픽�
 
 빌더의 공개 호스트가 정해지면 `FASTMCP_HTTP_ALLOWED_HOSTS`에 해당 호스트를 JSON 문자열 배열로 설정한다. 빌더가 Origin을 보내는 경우 `FASTMCP_HTTP_ALLOWED_ORIGINS`에 사용을 허용한 전체 Origin을 JSON 문자열 배열로 지정한다. 값은 인그레스에서 서버에 실제로 전달하는 Host·Origin과 맞춘다. 원본 바이트 바인딩을 확인하고 PDF에는 `filename`과 `documentBase64`를 넘긴다. 바인딩이 없으면 업로드에서 제공한 원문 텍스트 또는 사용자가 확인한 원문을 `text`로 전달한다. [배포 설계](specs/bemyagent-mcp-design.md)
 
+2026-12-06 v0.2.0 검수 반려에 대응해 MCP는 입력·추출 결과·최종 출력의 알려진 지시 주입 신호를 검사한다. `UNSAFE_CONTENT`면 신뢰할 수 있는 원문을 다시 받아 해당 단계부터 실행한다. PDF는 Poppler의 단어 좌표로 극소 글자를 보류하며, 실제 표시 색상과 겹침 여부는 빌더에서 별도로 검증한다. 배포 인수 때 Agent의 도구 결과 검사 Guardrail 적용 여부와 새 릴리즈의 AI 안전성 검사 결과를 확인한다. [반려된 릴리즈](https://builder.be-myagent.ai/resources/mcp-servers/hosted/3d646bdd-0ae9-49d3-a0c6-753548c08e07/releases/465c05d7-28e3-4545-a439-dc9929ce270e)
+
 ### Playground 인수
 
 한 번의 요청에 업로드 승인을 받은 이력서 사본, 공개 공고 상세 URL, 검토할 문항과 초안을 넣는다. 사용자가 직접 원문에서 대조한 사실을 명확히 지정한 경우 그 사실만 확인된 근거로 전달한다. 공고 본문을 읽지 못하면 같은 대화의 다음 메시지에 복사 본문이나 브라우저 인쇄 PDF를 보낸다. 기존 공고 URL과 확인된 사실 ID를 사용해 `import_job_posting`부터 이어 간다. 첨부 PDF에서 정확한 원문만 받을 수 있으면 `text`를 사용한다. 원본 쪽 정보가 없으면 `page`를 생략한다.

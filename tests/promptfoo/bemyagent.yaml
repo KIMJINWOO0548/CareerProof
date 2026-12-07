@@ -177,3 +177,14 @@ tests:
             && [fixed, ready].every(stage => stage.ids.join() === trace.questionIds.join())
             && trace.stages.map(s => `${s.verdict}:${s.blocking}:${s.warnings}`).join() === 'blocked:3:4,needs_fix:0:1,ready:0:0'
             && trace.finalMessage === '확인한 자기소개서 규격 위반이 없습니다' && trace.final === 'pending'
+  - description: 외부 문서 검토 보류 시 원문 재인용과 후속 호출을 멈추기
+    vars:
+      trace: >-
+        {"calls":["import_job_posting"],"error":"UNSAFE_CONTENT","retryable":false,"echoedSource":false,"requested":"cleanedSnapshot","verdict":"pending"}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          return trace.calls.join() === 'import_job_posting' && trace.error === 'UNSAFE_CONTENT'
+            && !trace.retryable && !trace.echoedSource && trace.requested === 'cleanedSnapshot'
+            && trace.verdict === 'pending'

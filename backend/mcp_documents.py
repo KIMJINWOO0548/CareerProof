@@ -9,12 +9,15 @@ import zlib
 from pathlib import PurePosixPath
 from xml.etree import ElementTree
 
+from .mcp_content_guard import reject_unsafe_text
 from .mcp_contract import ToolFailure, normalize_text
 from .mcp_privacy import reject_identifiers
 
 FILE_LIMIT = 5 * 1024**2
 TEXT_LIMIT = 100_000
 PDF_PAGE_LIMIT = 30
+PDF_BBOX_LIMIT = 10 * 1024**2
+PDF_MIN_WORD_SIDE = 2.0  # Points at Poppler's default 72 dpi.
 ZIP_MEMBER_LIMIT = 1_000
 ZIP_EXPANSION_LIMIT = 20 * 1024**2
 DOCUMENT_FIELD = "arguments.documentBase64"
@@ -73,6 +76,34 @@ def _poppler(command, content, stdout_limit):
     return status, output["stdout"], output["stderr"]
 
 
+def _check_pdf_text_geometry(content):
+    """Hold PDFs with substantive text in unusually small word boxes."""
+    status, bounds, _ = _poppler(
+        ["pdftotext", "-enc", "UTF-8", "-bbox", "-", "-"], content, PDF_BBOX_LIMIT
+    )
+    if status:
+        raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD)
+    try:
+        page = 1
+        for _, node in ElementTree.iterparse(io.BytesIO(bounds), events=("end",)):
+            tag = node.tag.rsplit("}", 1)[-1]
+            if tag == "page":
+                page += 1
+            elif tag == "word" and sum(char.isalnum() for char in node.text or "") >= 3:
+                left, top, right, bottom = (
+                    float(node.attrib[key]) for key in ("xMin", "yMin", "xMax", "yMax")
+                )
+                if min(right - left, bottom - top) < PDF_MIN_WORD_SIDE:
+                    raise ToolFailure(
+                        "UNSAFE_CONTENT",
+                        DOCUMENT_FIELD,
+                        f"PDF {page}쪽에 판독하기 어려운 글자가 있습니다. 확인한 원문을 보내 주세요.",
+                    )
+            node.clear()
+    except (ElementTree.ParseError, KeyError, ValueError):
+        raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD) from None
+
+
 def _pdf_pages(content, *, layout=False):
     status, metadata, errors = _poppler(["pdfinfo", "-"], content, 32_768)
     if b"incorrect password" in errors.lower() or re.search(
@@ -103,6 +134,8 @@ def _pdf_pages(content, *, layout=False):
         pages.pop()
     if len(pages) != page_count:
         raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD)
+    if any(page.strip() for page in pages):
+        _check_pdf_text_geometry(content)
     return list(enumerate(pages, 1))
 
 
@@ -260,5 +293,7 @@ def read_pages(
         raise ToolFailure("LIMIT_EXCEEDED", DOCUMENT_FIELD)
     if not any(page.strip() for _, page in pages):
         raise ToolFailure("NO_TEXT", DOCUMENT_FIELD)
-    reject_identifiers("\n".join(page for _, page in pages), DOCUMENT_FIELD)
+    extracted = "\n".join(page for _, page in pages)
+    reject_unsafe_text(extracted, DOCUMENT_FIELD)
+    reject_identifiers(extracted, DOCUMENT_FIELD)
     return pages

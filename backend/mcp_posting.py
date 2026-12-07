@@ -13,6 +13,7 @@ from .job_posting import (
     headings,
     structured_postings,
 )
+from .mcp_content_guard import reject_unsafe_text
 from .mcp_contract import ToolFailure, normalize_text
 from .mcp_documents import DOCUMENT_FIELD, FILE_LIMIT, read_pages
 from .mcp_privacy import reject_identifiers
@@ -463,18 +464,91 @@ def _read_rows(rows, title="", *, description=False, source_index=0):
     return requirements, title_found, organization, deadline, known_roles
 
 
+_HIDDEN_CLASSES = frozenset(
+    {
+        "d-none",
+        "hidden",
+        "invisible",
+        "sr-only",
+        "visually-hidden",
+        "screen-reader-only",
+    }
+)
+_HIDDEN_STYLES = {
+    "display": {"none"},
+    "visibility": {"hidden", "collapse"},
+    "content-visibility": {"hidden"},
+}
+_CSS_COMMENT = re.compile(r"/\*.*?(?:\*/|$)", re.DOTALL)
+_HIDDEN_COLOR = re.compile(
+    r"(?:white|transparent|#fff|#ffff|#ffffff|#ffffffff|"
+    r"rgba?\(\s*255[,\s]+255[,\s]+255(?:\s*[,/]\s*[\d.%]+)?\s*\))"
+)
+_ZERO_OPACITY = re.compile(r"[+-]?(?:0+(?:\.0*)?|\.0+)%?")
+_FONT_SIZE = re.compile(r"([+-]?(?:\d+(?:\.\d+)?|\.\d+))(px|pt|em|rem|%)?")
+_SMALL_FONT = {"px": 4, "pt": 3, "em": 0.25, "rem": 0.25, "%": 25}
+
+
+def _hidden_presentation(attributes):
+    if _HIDDEN_CLASSES.intersection((attributes.get("class") or "").lower().split()):
+        return True
+    color = (attributes.get("color") or "").strip().lower()
+    if _HIDDEN_COLOR.fullmatch(color):
+        return True
+    style = _CSS_COMMENT.sub("", (attributes.get("style") or "").lower())
+    for declaration in style.split(";"):
+        property_name, _, value = declaration.partition(":")
+        property_name = property_name.strip()
+        value = value.split("!", 1)[0].strip()
+        if value in _HIDDEN_STYLES.get(property_name, ()):
+            return True
+        if property_name == "opacity" and _ZERO_OPACITY.fullmatch(value):
+            return True
+        if property_name in {
+            "color",
+            "-webkit-text-fill-color",
+        } and _HIDDEN_COLOR.fullmatch(value):
+            return True
+        if (
+            property_name == "font-size"
+            and (match := _FONT_SIZE.fullmatch(value))
+            and float(match[1]) <= _SMALL_FONT.get(match[2], 0)
+        ):
+            return True
+    return False
+
+
 class _SnapshotMarkup(PostingMarkup):
     def handle_starttag(self, tag, attrs):
-        if tag == "button" or dict(attrs).get("role") == "button":
-            attrs = [*attrs, ("hidden", None)]
-        super().handle_starttag(tag, attrs)
+        if tag == "meta":
+            return
+        attributes = dict(reversed(attrs))
+        if (
+            tag in {"button", "title"}
+            or "hidden" in attributes
+            or (attributes.get("aria-hidden") or "").strip().lower() == "true"
+            or (attributes.get("role") or "").strip().lower() == "button"
+            or _hidden_presentation(attributes)
+        ):
+            # A hidden script never contributes a JobPosting record.
+            attributes.pop("type", None)
+            attributes["hidden"] = None
+        super().handle_starttag(tag, attributes.items())
 
 
 def _markup(text):
     try:
-        return _SnapshotMarkup(text)
+        markup = _SnapshotMarkup(text)
     except JobPostingError:
         raise ToolFailure("INVALID_ARGUMENT", "arguments.html") from None
+    reject_unsafe_text("".join(markup.parts), "arguments.html")
+    return markup
+
+
+def _schema_text(value):
+    if isinstance(value, str):
+        reject_unsafe_text(value, "arguments.html")
+    return clean_text(value)
 
 
 def _pdf_section_boundary(line):
@@ -642,12 +716,12 @@ def import_job_posting(arguments: dict) -> dict:
             if len(structured) > 1:
                 raise ToolFailure("INVALID_ARGUMENT", f"arguments.{field}")
             record = next(iter(structured), {})
-            title = (
-                clean_text(record.get("title"))
-                or clean_text(next(iter(markup.headings), ""))
-                or clean_text(markup.meta.get("og:title"))
+            title = _schema_text(record.get("title")) or clean_text(
+                next(iter(markup.headings), "")
             )
             text = "\n".join(markup.role_lines())
+        else:
+            reject_unsafe_text(text, "arguments.text")
         reject_identifiers(text, f"arguments.{field}")
         rows = list(_lines(text))
 
@@ -655,7 +729,7 @@ def import_job_posting(arguments: dict) -> dict:
     rows, row_title, organization, deadline, visible_roles = _read_rows(rows, title)
     company = record.get("hiringOrganization")
     organization = (
-        clean_text(company.get("name") if isinstance(company, dict) else company)
+        _schema_text(company.get("name") if isinstance(company, dict) else company)
         or organization
     )
     reject_identifiers(title, f"arguments.{field}")
@@ -685,7 +759,7 @@ def import_job_posting(arguments: dict) -> dict:
                 ("", section, CATEGORIES[section], line, False, False, (1, -1))
                 for line in lines
             )
-    deadline = _absolute_date(record.get("validThrough")) or deadline
+    deadline = _absolute_date(_schema_text(record.get("validThrough"))) or deadline
     roles = visible_roles or described_roles
     # Either source can make a requirement without an explicit role ambiguous.
     multiple_roles = len(visible_roles.keys() | described_roles.keys()) > 1
