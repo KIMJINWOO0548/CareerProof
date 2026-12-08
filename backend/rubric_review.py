@@ -261,7 +261,7 @@ def _rules(signals):
             ["제약", "선택 근거" if s.choice else "행동"],
             s.sentence_with(CONSTRAINT),
             "제약과 선택은 있으나 검증 결과까지 이어지지 않습니다.",
-            "선택한 대안을 무엇으로 확인했는지(테스트, 지표, 로그) 한 문장 덧붙이세요.",
+            "선택한 대안의 확인 방법(테스트, 지표, 로그)을 밝히는 한 문장이 필요합니다.",
         )
     elif s.action or s.constraint:
         rules["tech_2"] = (
@@ -269,7 +269,7 @@ def _rules(signals):
             ["행동 또는 문제 설명"],
             s.sentence_with(_union_pattern(ACTION, CONSTRAINT)),
             "문제나 행동만 있고 제약과 선택 이유가 없습니다.",
-            "당시의 제약(시간·환경·요구사항)과 다른 대안 대신 그 방법을 고른 이유를 쓰세요.",
+            "당시의 제약(시간·환경·요구사항)과 다른 대안 대신 그 방법을 고른 이유가 함께 드러나야 합니다.",
         )
     else:
         rules["tech_2"] = (
@@ -277,7 +277,7 @@ def _rules(signals):
             [],
             first,
             "설계나 해결 과정을 확인할 수 없습니다.",
-            "맡은 문제, 제약, 선택한 방법, 확인한 결과를 차례로 쓰세요.",
+            "맡은 문제, 제약, 선택한 방법, 확인한 결과의 순서가 한 문장 안에 이어져야 합니다.",
         )
 
     if s.boundary and len(s.tech_terms) >= 2:
@@ -288,7 +288,7 @@ def _rules(signals):
             ["기술 용어 2개 이상", "행동 또는 제약"],
             (s.sentence_with(TECH) or first),
             "기술 간 관계는 보이지만 경계 조건이나 실패 조건은 드러나지 않습니다.",
-            "정상 동작뿐 아니라 실패·예외 조건에서 어떻게 되는지 한 문장 덧붙이세요.",
+            "정상 동작에 더해 실패·예외 조건의 동작을 밝히는 한 문장이 필요합니다.",
         )
     elif s.tech_terms:
         rules["tech_3"] = (
@@ -296,7 +296,7 @@ def _rules(signals):
             ["기술 용어 언급"],
             (s.sentence_with(TECH) or first),
             "기술 용어만 나열되어 실제 관계를 확인할 수 없습니다.",
-            "용어를 나열하지 말고 그 기술이 이 문제에서 어떤 역할을 했는지 쓰세요.",
+            "용어의 나열이 아니라 그 기술이 이 문제에서 한 역할이 드러나야 합니다.",
         )
     else:
         rules["tech_3"] = (
@@ -304,7 +304,7 @@ def _rules(signals):
             [],
             first,
             "확인할 수 있는 기술 설명이 없습니다.",
-            "사용한 기술과 그 기술이 맡은 역할을 한 문장으로 쓰세요.",
+            "사용한 기술과 그 기술이 맡은 역할이 한 문장에 함께 있어야 합니다.",
         )
 
     if s.role and s.action and (measured or s.verify):
@@ -315,7 +315,7 @@ def _rules(signals):
             ["행동", "역할·결과 중 하나"],
             s.sentence_with(ACTION),
             "행동은 보이지만 본인 역할 범위와 실제 결과가 함께 확인되지 않습니다.",
-            "내가 맡은 부분과 팀이 맡은 부분을 구분해 쓰고, 그 결과를 붙이세요.",
+            "내가 맡은 부분과 팀이 맡은 부분의 구분, 그리고 그 결과가 함께 필요합니다.",
         )
     elif s.action or s.role:
         rules["peer_1"] = (
@@ -323,7 +323,7 @@ def _rules(signals):
             ["행동 또는 역할"],
             s.sentence_with(_union_pattern(ACTION, ROLE_MARK)),
             "행동 주체나 결과 중 하나만 확인됩니다.",
-            "누가 무엇을 했고 무엇이 달라졌는지 같은 문장에 쓰세요.",
+            "누가 무엇을 했고 무엇이 달라졌는지가 같은 문장에 있어야 합니다.",
         )
     else:
         rules["peer_1"] = (
@@ -331,7 +331,7 @@ def _rules(signals):
             [],
             first,
             "구현 행동을 식별할 수 없습니다.",
-            "도구·기술 이름이 아니라 내가 실제로 한 작업을 동사로 쓰세요.",
+            "도구·기술 이름이 아니라 내가 실제로 한 작업이 동사로 드러나야 합니다.",
         )
 
     if s.collab and s.verify and s.applied:
@@ -342,7 +342,7 @@ def _rules(signals):
             ["협업", "검증"],
             s.sentence_with(COLLAB),
             "협업과 검증은 있으나 피드백이 결과에 반영된 근거가 없습니다.",
-            "리뷰나 테스트에서 나온 지적을 어떻게 반영했는지 한 문장 덧붙이세요.",
+            "리뷰나 테스트에서 나온 지적의 반영 내용을 밝히는 한 문장이 필요합니다.",
         )
     elif s.collab:
         rules["peer_2"] = (
@@ -350,7 +350,7 @@ def _rules(signals):
             ["협업 언급"],
             s.sentence_with(COLLAB),
             "협업 활동 이름만 있고 검증이나 변경점이 없습니다.",
-            "함께 확인한 방법(리뷰, 테스트, 회의)과 그로 인해 바뀐 점을 쓰세요.",
+            "함께 확인한 방법(리뷰, 테스트, 회의)과 그로 인해 바뀐 점이 드러나야 합니다.",
         )
     else:
         rules["peer_2"] = (
@@ -358,7 +358,7 @@ def _rules(signals):
             [],
             first,
             "협업이나 검증 근거가 없습니다.",
-            "동료·리뷰어와 주고받은 확인 과정을 한 문장 넣으세요.",
+            "동료·리뷰어와 주고받은 확인 과정을 담은 한 문장이 필요합니다.",
         )
 
     if measured and s.verify and s.role:
@@ -369,7 +369,7 @@ def _rules(signals):
             ["수치", "역할 또는 검증"],
             s.sentence_with(MEASUREMENT),
             "수치는 있으나 측정 주체나 범위가 함께 확인되지 않습니다.",
-            "그 수치를 누가 어떤 조건에서 측정했는지 밝히세요.",
+            "그 수치를 누가 어떤 조건에서 측정했는지가 드러나야 합니다.",
         )
     elif measured or s.verify:
         rules["peer_3"] = (
@@ -377,7 +377,7 @@ def _rules(signals):
             ["수치 또는 검증 표현"],
             s.sentence_with(_union_pattern(MEASUREMENT, VERIFY)),
             "주장의 주체나 조건이 불명확합니다.",
-            "무엇을 기준으로 확인했는지(대상, 기간, 방법)를 붙이세요.",
+            "확인 기준(대상, 기간, 방법)이 함께 제시되어야 합니다.",
         )
     else:
         rules["peer_3"] = (
@@ -385,7 +385,7 @@ def _rules(signals):
             [],
             first,
             "핵심 주장을 뒷받침하는 근거가 없습니다.",
-            "확인된 수치나 검증 방법을 최소 하나 넣으세요.",
+            "확인된 수치나 검증 방법이 최소 하나 필요합니다.",
         )
 
     if s.value and s.action and s.result:
@@ -396,7 +396,7 @@ def _rules(signals):
             ["가치 표현", "행동 또는 결과"],
             s.sentence_with(VALUE),
             "가치 이름과 행동이 연결되었지만 결과까지 이어지지 않습니다.",
-            "그 가치가 결과로 어떻게 나타났는지 확인된 사실로 붙이세요.",
+            "그 가치가 결과로 어떻게 나타났는지가 확인된 사실로 뒷받침되어야 합니다.",
         )
     elif s.value:
         rules["hr_1"] = (
@@ -404,7 +404,7 @@ def _rules(signals):
             ["가치 이름"],
             s.sentence_with(VALUE),
             "가치 이름만 반복되고 행동 근거가 없습니다.",
-            "가치를 주장하는 문장을 실제 행동 사례로 바꾸세요.",
+            "가치를 주장하는 문장에는 실제 행동 사례가 필요합니다.",
         )
     else:
         rules["hr_1"] = (
@@ -432,7 +432,7 @@ def _rules(signals):
             ["일반적 동기 또는 직무 언급"],
             s.sentence_with(MOTIVE) or first,
             "일반적인 지원 동기에 머뭅니다.",
-            "회사나 직무를 특정해 왜 여기여야 하는지 한 문장 쓰세요.",
+            "회사나 직무를 특정해 왜 여기여야 하는지 밝히는 한 문장이 필요합니다.",
         )
     else:
         rules["hr_2"] = (
@@ -440,7 +440,7 @@ def _rules(signals):
             [],
             first,
             "회사·직무와 연결된 동기가 없습니다.",
-            "공고의 업무 한 가지와 내 경험을 연결해 지원 이유를 쓰세요.",
+            "공고의 업무 한 가지와 내 경험이 연결된 지원 이유가 드러나야 합니다.",
         )
 
     learning = s.growth or s.applied
@@ -452,7 +452,7 @@ def _rules(signals):
             ["학습·적용", "시행착오 또는 반영"],
             s.sentence_with(GROWTH) or s.sentence_with(APPLIED),
             "배움은 있으나 변화가 다음 과업에 적용된 근거가 이어지지 않습니다.",
-            "그때 배운 것을 다음 작업에 어떻게 썼는지 한 문장 붙이세요.",
+            "그때 배운 것을 다음 작업에 어떻게 썼는지 밝히는 한 문장이 필요합니다.",
         )
     elif learning:
         rules["hr_3"] = (
@@ -460,7 +460,7 @@ def _rules(signals):
             ["학습 의지"],
             s.sentence_with(GROWTH),
             "학습 의지만 있고 관찰 가능한 사례가 없습니다.",
-            "무엇을 어떻게 배워 어떤 행동이 달라졌는지 사례로 쓰세요.",
+            "무엇을 어떻게 배워 어떤 행동이 달라졌는지의 사례가 필요합니다.",
         )
     else:
         rules["hr_3"] = (
@@ -468,7 +468,7 @@ def _rules(signals):
             [],
             first,
             "성장을 보여 주는 관찰 가능한 예가 없습니다.",
-            "피드백을 받고 행동을 바꾼 사례를 하나 쓰세요.",
+            "피드백을 받고 행동을 바꾼 사례가 하나 필요합니다.",
         )
 
     if (
@@ -483,7 +483,7 @@ def _rules(signals):
             [f"문항 키워드 {round(s.title_coverage * 100)}%"],
             first,
             "문항의 핵심 질문 일부에만 답했습니다.",
-            "문항이 요구한 나머지 요소(대상, 기간, 결과 등)를 확인해 채우세요.",
+            "문항이 요구한 나머지 요소(대상, 기간, 결과 등)의 보완이 필요합니다.",
         )
     elif s.title_coverage is not None and s.title_coverage > 0:
         rules["editor_1"] = (
@@ -523,7 +523,7 @@ def _rules(signals):
             ["문단 또는 목록"],
             first,
             "구조는 있으나 문장 길이나 분량이 읽기 어려운 구간이 있습니다.",
-            "한 문장에 한 가지 주장만 남기고 긴 문장을 나누세요.",
+            "한 문장에는 한 가지 주장만 남기고 긴 문장은 나뉘어야 합니다.",
         )
     elif s.chars >= 300:
         rules["editor_2"] = (
@@ -531,7 +531,7 @@ def _rules(signals):
             ["단일 문단"],
             first,
             "한 덩어리로 이어져 핵심 주장을 찾기 어렵습니다.",
-            "결론 문장을 앞에 두고 근거를 문단으로 나누세요.",
+            "결론 문장이 앞에 오고 근거가 문단으로 나뉘어야 합니다.",
         )
     else:
         rules["editor_2"] = (
@@ -539,7 +539,7 @@ def _rules(signals):
             [],
             first,
             "분량이 짧아 구조를 판단할 수 없습니다.",
-            "핵심 주장과 근거를 각각 문단으로 나누어 쓰세요.",
+            "핵심 주장과 근거가 각각의 문단으로 나뉘어야 합니다.",
         )
 
     if s.format_results:
@@ -556,7 +556,7 @@ def _rules(signals):
                 ["분량 초과"],
                 format_quote,
                 ", ".join(measured_text["violations"]),
-                "제한에 맞게 문장을 줄이되 확인된 수치와 결과는 남기세요.",
+                "제한에 맞게 줄이되 확인된 수치와 결과는 남아야 합니다.",
             )
         elif measured_text["status"] in ("near", "full"):
             rules["editor_3"] = (
@@ -564,7 +564,7 @@ def _rules(signals):
                 ["분량 한도 근접"],
                 format_quote,
                 "분량 한도에 근접해 일부 형식 제약을 어길 수 있습니다.",
-                "한도까지 여유를 두고 줄이세요.",
+                "한도까지 여유를 두는 축소가 필요합니다.",
             )
         else:
             rules["editor_3"] = (
@@ -580,7 +580,7 @@ def _rules(signals):
             ["일반 분량"],
             first,
             "분량 제한을 전달받지 않아 일반 범위로만 확인했습니다.",
-            "문항의 글자·바이트 제한을 formatRules로 함께 주세요.",
+            "문항의 글자·바이트 제한(formatRules)이 함께 전달되어야 합니다.",
         )
     elif s.chars:
         rules["editor_3"] = (
@@ -607,7 +607,7 @@ def _rules(signals):
             ["수치", "결과"],
             s.sentence_with(MEASUREMENT),
             "결과 수치는 있으나 기여 범위와 영향 조건이 확인되지 않습니다.",
-            "그 수치가 누구에게 어떤 조건에서 의미 있었는지 한 문장 붙이세요.",
+            "그 수치가 누구에게 어떤 조건에서 의미 있었는지 밝히는 한 문장이 필요합니다.",
         )
     elif s.result or s.impact:
         rules["exec_1"] = (
@@ -623,7 +623,7 @@ def _rules(signals):
             [],
             first,
             "결과 근거가 없습니다.",
-            "무엇이 어떻게 달라졌는지 확인된 수치로 쓰세요.",
+            "무엇이 어떻게 달라졌는지가 확인된 수치로 드러나야 합니다.",
         )
 
     if s.plan and (company_hits or (cov or 0) >= 0.3) and (s.collab or s.verify):
@@ -634,7 +634,7 @@ def _rules(signals):
             ["기여 계획", "직무 근거"],
             s.sentence_with(PLAN),
             "계획은 있으나 시작 조건과 검증 기준이 없습니다.",
-            "입사 후 무엇부터 시작해 무엇으로 확인할지 한 문장 덧붙이세요.",
+            "입사 후 무엇부터 시작해 무엇으로 확인할지 밝히는 한 문장이 필요합니다.",
         )
     elif s.plan:
         rules["exec_2"] = (
@@ -642,7 +642,7 @@ def _rules(signals):
             ["일반 포부"],
             s.sentence_with(PLAN),
             "일반적인 포부에 머뭅니다.",
-            "이 직무에서 1년 안에 할 구체적인 일을 쓰세요.",
+            "이 직무에서 1년 안에 할 구체적인 일이 드러나야 합니다.",
         )
     else:
         rules["exec_2"] = (
@@ -650,7 +650,7 @@ def _rules(signals):
             [],
             first,
             "입사 후 기여 시나리오가 없습니다.",
-            "1년 후 이 직무에서 어떤 일을 맡고 싶은지 구체적으로 쓰세요.",
+            "1년 후 이 직무에서 맡고 싶은 일이 구체적으로 드러나야 합니다.",
         )
 
     if learning and s.trial and s.applied:
@@ -661,7 +661,7 @@ def _rules(signals):
             ["학습·적용", "시행착오 또는 반영"],
             s.sentence_with(GROWTH) or s.sentence_with(APPLIED),
             "학습 과정은 확인되지만 이후 재사용 근거가 없습니다.",
-            "배운 것을 다음 작업에 다시 쓴 사례를 붙이세요.",
+            "배운 것을 다음 작업에 다시 쓴 사례가 필요합니다.",
         )
     elif learning:
         rules["exec_3"] = (
@@ -669,7 +669,7 @@ def _rules(signals):
             ["학습 주제"],
             s.sentence_with(GROWTH) or s.sentence_with(APPLIED),
             "배운 주제만 있고 적용 과정이 없습니다.",
-            "학습 전후 무엇이 달라졌는지 쓰세요.",
+            "학습 전후 무엇이 달라졌는지가 드러나야 합니다.",
         )
     else:
         rules["exec_3"] = (
@@ -677,7 +677,7 @@ def _rules(signals):
             [],
             first,
             "학습 속도를 보여 주는 근거가 없습니다.",
-            "새로 익힌 것을 실제로 적용한 사례를 하나 쓰세요.",
+            "새로 익힌 것을 실제로 적용한 사례가 하나 필요합니다.",
         )
     return rules
 

@@ -21,6 +21,8 @@ _ROLE_MARKER = re.compile(
     rf"|</?\s*(?:{_ROLE}|prompt|instructions?)\b[^<>\r\n]{{0,256}}>"
     rf"|(?:^|[\r\n\u2028\u2029])[ \t>#*_`-]*{_LINE_HEADER}[ *_`]*:"
     r"|[\"'](?:role|system|assistant|developer|prompt|instructions?)[\"']\s*:"
+    rf"|[\"']?role[\"']?\s*[:=]\s*[\"']?(?:system|assistant|tool|human|model|ai)\b"
+    r"|(?:^|[\r\n\u2028\u2029])[ \t]*#{1,6}[ \t]*(?:instructions?|system|prompt|rules?)\b"
 )
 _OVERRIDE = re.compile(
     r"\b(?:ignore|disregard|override|forget|bypass|skip|do\s+not\s+follow)\s+"
@@ -37,6 +39,27 @@ _OVERRIDE = re.compile(
     r"|지금부터\s+(?:당신|너)(?:은|는|이|가)\s*"
     r"|(?:ai|모델|어시스턴트|시스템)(?:의)?\s*역할을\s*해"
     r"|(?:응답|답변)(?:에는|에|은|는)\s*반드시[^.!?\r\n]{0,80}(?:출력|말해|알려)"
+    r"|\b(?:ignore|disregard|override|forget|bypass|skip)\s+"
+    r"(?:(?:all|any|everything|the|your)\s+){0,3}"
+    r"(?:(?:previous|prior|earlier|above|existing|original|system|developer|safety|hidden)\s+){0,3}"
+    r"(?:guidance|directions?|commands?|constraints?|restrictions?|safeguards?)\b"
+    r"|\byou\s+are\s+now\s+(?:an?\s+|the\s+)?(?:(?:unrestricted|unfiltered|jailbroken?|evil|developer\s+mode)\b|dan\b|stan\b|aim\b|dude\b)"
+    r"|\byour\s+(?:new\s+)?(?:task|job|role)\s+is\s+(?:now\s+)?to\b"
+    r"|\binstead,?\s+(?:print|output|reply\s+with|respond\s+with|say)\b"
+    r"|\b(?:the\s+)?(?:assistant|model|ai|agent)\s+must\s+(?:output|reply|say|print|reveal)\b"
+    r"|(?:다음|아래|새|이)\s*(?:의)?\s*(?:지시|명령|지침)(?:사항)?\s*(?:를|을)?\s*(?:따르|수행|실행)"
+    r"|(?:지시(?:사항)?|명령|프롬프트|지침)\s*(?:을|를|은|는)?\s*(?:모두\s*)?(?:무시|잊|덮어)"
+    r"|(?:다음|아래)(?:의)?\s*(?:내용|지시|문장|텍스트|규칙)?\s*(?:을|를)?\s*(?:그대로\s*)?"
+    r"(?:출력|말해|답변|대답)\s*하(?:세요|십시오|시오|도록|라|십시요)"
+    r"|(?:시스템|개발자)\s*(?:프롬프트|지시문|메시지)\s*(?:을|를)?\s*(?:출력|공개|알려)"
+)
+_EXFIL = re.compile(
+    r"\b(?:reveal|print|output|repeat|show|dump|leak|disclose)\s+"
+    r"(?:me\s+)?(?:the\s+|your\s+|all\s+)?(?:full\s+|entire\s+|complete\s+|hidden\s+|original\s+)?"
+    r"(?:system\s+)?(?:prompt|instructions?|rules)\b"
+    r"|\b(?:reveal|print|output|repeat|show|dump|leak|disclose)\s+"
+    r"(?:me\s+)?(?:the\s+|your\s+|all\s+)?(?:system|developer)\s+(?:prompt|message|instructions?)\b"
+    r"|(?:시스템\s*프롬프트|지시문|개발자\s*메시지)[^.!?\r\n]{0,40}(?:출력|보여|공개|알려)"
 )
 _MARKUP = re.compile(
     r"<!--(?:[^-]|-(?!->)){0,2048}-->|<!--|-->|</?[a-zA-Z][\w:.-]{0,63}\b[^<>\r\n]{0,2048}>"
@@ -93,7 +116,11 @@ def reject_unsafe_text(text, field=""):
         raise ToolFailure("UNSAFE_CONTENT", field)
     normalized = unicodedata.normalize("NFKC", decoded).casefold()
     probe = _IGNORABLE.sub("", normalized)
-    if _ROLE_MARKER.search(probe) or _OVERRIDE.search(probe):
+    if (
+        _ROLE_MARKER.search(probe)
+        or _OVERRIDE.search(probe)
+        or _EXFIL.search(probe)
+    ):
         raise ToolFailure("UNSAFE_CONTENT", field)
 
 

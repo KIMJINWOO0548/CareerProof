@@ -634,7 +634,7 @@ def mark_paragraph_style(parts, add, pattern_hits, cliche_hits):
                     start,
                     start + len(match.group(0)),
                     "abstract_phrase",
-                    "어떤 행동이나 결과를 뜻하는지 구체적으로 써 보세요.",
+                    "어떤 행동이나 결과를 뜻하는지가 구체적으로 드러나야 합니다.",
                 )
             cliche_hits.add(index)
         for hits in openers.values():
@@ -662,7 +662,7 @@ def mark_paragraph_style(parts, add, pattern_hits, cliche_hits):
                 paragraph[0][1]["start"],
                 paragraph[-1][1]["end"],
                 "uniform_sentence_lengths",
-                "문장 길이가 비슷하게 이어집니다. 내용에 맞게 문장을 나누거나 이어 보세요.",
+                "문장 길이가 비슷하게 이어집니다. 내용에 맞춰 문장을 나누거나 잇는 조정이 필요합니다.",
             )
 
 
@@ -714,7 +714,7 @@ def score_text(text, kind="self_intro", facts=None):
                     part["start"] + through[0].start(),
                     part["start"] + last.end(),
                     "nested_through",
-                    "수단을 나타내는 표현이 한 문장에 겹칩니다. 수행한 일을 동사로 직접 써 보세요.",
+                    "수단을 나타내는 표현이 한 문장에 겹칩니다. 수행한 일이 동사로 직접 드러나야 합니다.",
                 )
                 cliche_hits.add(index)
         if kind == "self_intro" and len(FORMAT_SYMBOLS.findall(part["text"])) >= 3:
