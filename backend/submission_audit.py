@@ -4,12 +4,18 @@ import hashlib
 import json
 import re
 import unicodedata
+from collections import Counter
 from itertools import combinations
 
 from .mcp_contract import ToolFailure, normalize_text
 from .mcp_privacy import resident_id_findings
 from .question_types import QUESTION_LABEL, REQUIREMENT_LABEL, parse_limit
-from .style_rules import count_text, numeric_evidence, split_sentences
+from .style_rules import (
+    count_text,
+    numeric_evidence,
+    percentage_evidence,
+    split_sentences,
+)
 
 CHECKS = (
     "char_limit",
@@ -22,6 +28,8 @@ CHECKS = (
 )
 FINDING_LIMIT = 10
 QUOTE_LIMIT = 500
+CLAIM_DETAIL_LIMIT = 3
+CLAIM_TOKEN_LIMIT = 80
 SOURCES = ("posting", "user_confirmed")
 UNITS = (
     ("chars", "자", "minChars", "maxChars"),
@@ -111,6 +119,26 @@ def _application_mapping(application, answers):
     return questions, statuses, by_question
 
 
+def _bind_posting_sources(application, questions):
+    posting_text = application.get("postingText")
+    if posting_text is None:
+        return questions, set()
+
+    from .mcp_posting import resolve_posting_question_sources
+
+    sources = resolve_posting_question_sources(posting_text, list(questions.values()))
+    bound = {}
+    for question_id, question in questions.items():
+        if question_id in sources:
+            bound[question_id] = dict(question, sources=sources[question_id])
+        elif any("sourceRef" in item for item in question.get("sources", [])):
+            # A source from another snapshot cannot supply this posting's rules.
+            bound[question_id] = dict(question, sources=[])
+        else:
+            bound[question_id] = question
+    return bound, set(sources)
+
+
 def _requirements(question):
     return list(
         dict.fromkeys(source["requirementId"] for source in question.get("sources", []))
@@ -162,22 +190,31 @@ def _requirement_basis(question):
     return None
 
 
-def _matches_posted_limit(question, rule):
+def _posted_limit_quote(question, rule, *, rebound):
     source_text = "\n".join(source["quote"] for source in question.get("sources", []))
     posted_rule = parse_limit(source_text)
     if posted_rule is None:
-        return False
-    fields = ("quote", "status", "includeSpaces", "byteEncoding") + tuple(
+        return None
+    fields = ("status", "includeSpaces", "byteEncoding") + tuple(
         name for _, _, lower, upper in UNITS for name in (lower, upper)
     )
-    return all(posted_rule.get(name) == rule.get(name) for name in fields)
+    if not rebound:
+        fields += ("quote",)
+    if all(posted_rule.get(name) == rule.get(name) for name in fields):
+        return posted_rule["quote"]
+    return None
 
 
-def _format_findings(question, answer):
+def _format_findings(question, answer, *, rebound):
     rule = question.get("limit")
     if not rule or not _confirmed_source(rule):
         return [], False
-    if rule["source"] == "posting" and not _matches_posted_limit(question, rule):
+    source_quote = (
+        _posted_limit_quote(question, rule, rebound=rebound)
+        if rule["source"] == "posting"
+        else rule["quote"]
+    )
+    if not source_quote:
         return [], False
     bounds = [
         (unit, label, rule.get(low), rule.get(high)) for unit, label, low, high in UNITS
@@ -229,7 +266,7 @@ def _format_findings(question, answer):
                 detail,
                 fix,
                 answer,
-                sourceQuote=rule["quote"][:QUOTE_LIMIT],
+                sourceQuote=source_quote[:QUOTE_LIMIT],
             )
         )
     if encoding == "cp949" and measured["status"] == "unencodable":
@@ -240,7 +277,7 @@ def _format_findings(question, answer):
                 "명시된 CP949 인코딩으로 표현할 수 없는 문자가 있습니다.",
                 "지원 양식에서 허용되는 문자로 대체가 필요합니다.",
                 answer,
-                sourceQuote=rule["quote"][:QUOTE_LIMIT],
+                sourceQuote=source_quote[:QUOTE_LIMIT],
             )
         )
     return findings, fully_checked
@@ -365,8 +402,7 @@ def _duplicates(index):
             )
 
 
-def _numeric_findings(question, answer, safe, facts):
-    numeric = numeric_evidence(safe, facts)
+def _numeric_findings(question, answer, safe, numeric):
     findings = []
     for check in numeric["checks"]:
         if check["status"] == "matched":
@@ -382,7 +418,48 @@ def _numeric_findings(question, answer, safe, facts):
         if ids:
             reference["factIds"] = ids
         findings.append(_finding(question, "warning", detail, fix, answer, **reference))
-    return findings, numeric["status"] != "no_claims"
+    return findings
+
+
+def _claim_coverage(claims):
+    counts = Counter(claim["status"] for claim in claims)
+    priority = ("mismatch", "review_required", "matched")
+    details = []
+    for status in priority:
+        for claim in claims:
+            if claim["status"] != status or len(claim["claim"]) > CLAIM_TOKEN_LIMIT:
+                continue
+            if len(claim.get("replacement", "")) > CLAIM_TOKEN_LIMIT:
+                continue
+            details.append(
+                dict(
+                    claim,
+                    evidence=[
+                        {key: value for key, value in item.items() if key != "quote"}
+                        for item in claim["evidence"][:CLAIM_DETAIL_LIMIT]
+                        if len(item["quantity"]) <= CLAIM_TOKEN_LIMIT
+                    ],
+                )
+            )
+            if len(details) == CLAIM_DETAIL_LIMIT:
+                break
+        if len(details) == CLAIM_DETAIL_LIMIT:
+            break
+    return {
+        "status": next((status for status in priority if counts[status]), "no_claims"),
+        "checked": len(claims),
+        "matched": counts["matched"],
+        "mismatches": counts["mismatch"],
+        "pending": counts["review_required"],
+        "checks": details,
+        "omittedChecks": len(claims) - len(details),
+    }
+
+
+def _verdict(blocking, warnings, complete):
+    return (
+        "blocked" if blocking else "needs_fix" if warnings or not complete else "ready"
+    )
 
 
 def _group_check(check_id, findings, status, question_order):
@@ -407,6 +484,7 @@ def _group_check(check_id, findings, status, question_order):
 def audit_submission(arguments, safe_texts):
     application = arguments["application"]
     questions, scope, answers = _application_mapping(application, arguments["answers"])
+    questions, rebound = _bind_posting_sources(application, questions)
     question_set = application["questionSetStatus"]
     policy = application["policy"]
     blind_mode = policy.get("blindMode")
@@ -426,6 +504,7 @@ def audit_submission(arguments, safe_texts):
     facts = [fact for fact in application.get("facts", []) if fact["verified"]]
     findings = {check_id: [] for check_id in CHECKS}
     checked = []
+    claims = []
     sentence_index = {}
     mapping_known = question_set == "confirmed" and bool(questions)
     format_known = mapping_known
@@ -454,7 +533,9 @@ def audit_submission(arguments, safe_texts):
             continue
 
         length_findings, format_checked = (
-            _format_findings(question, answer) if scoped else ([], False)
+            _format_findings(question, answer, rebound=question_id in rebound)
+            if scoped
+            else ([], False)
         )
         findings["char_limit"].extend(length_findings)
         format_known &= format_checked
@@ -470,9 +551,17 @@ def audit_submission(arguments, safe_texts):
         findings["organization"].extend(org_findings)
         org_applicable |= observed
         _record_sentences(sentence_index, question, answer, safe)
-        claim_findings, claims = _numeric_findings(question, answer, safe, facts)
-        findings["numeric_evidence"].extend(claim_findings)
-        numeric_applicable |= claims
+        counts = numeric_evidence(safe, facts, include_percentages=False)
+        findings["numeric_evidence"].extend(
+            _numeric_findings(question, answer, safe, counts)
+        )
+        numeric_applicable |= bool(counts["checks"])
+        percentages = percentage_evidence(safe, facts)
+        for kind, result in (("test_count", counts), ("percentage", percentages)):
+            claims.extend(
+                dict(row, kind=kind, questionId=question_id, answerId=answer["id"])
+                for row in result["checks"]
+            )
 
     findings["duplicate"].extend(_duplicates(sentence_index))
     statuses = {
@@ -503,11 +592,12 @@ def audit_submission(arguments, safe_texts):
         and blind_known
         and all(item["status"] != "unknown" for item in checks)
     )
-    verdict = (
-        "blocked" if blocking else "needs_fix" if warnings or not complete else "ready"
-    )
     return {
-        "verdict": verdict,
+        "verdict": _verdict(blocking, warnings, complete),
+        "formatVerdict": _verdict(
+            blocking, warnings - len(findings["numeric_evidence"]), complete
+        ),
+        "claimCoverage": _claim_coverage(claims),
         "counts": {
             "blocking": blocking,
             "warnings": warnings,

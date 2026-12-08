@@ -57,8 +57,21 @@ class CommitteeResponseTests(unittest.TestCase):
 
     def assert_keeps_decisions(self, actual, original):
         self.assertEqual(actual["total"], original["total"])
-        for field in ("verdict", "counts", "coverage", "reviewedDigest"):
+        for field in (
+            "verdict",
+            "counts",
+            "coverage",
+            "reviewedDigest",
+            "formatVerdict",
+        ):
             self.assertEqual(actual["submission"][field], original["submission"][field])
+        before = original["submission"]["claimCoverage"]
+        after = actual["submission"]["claimCoverage"]
+        for field in ("status", "checked", "matched", "mismatches", "pending"):
+            self.assertEqual(after[field], before[field])
+        self.assertEqual(
+            len(after["checks"]) + after["omittedChecks"], after["checked"]
+        )
         for before, after in zip(original["personas"], actual["personas"], strict=True):
             self.assertEqual(
                 (before["id"], before["score"]), (after["id"], after["score"])
@@ -98,6 +111,45 @@ class CommitteeResponseTests(unittest.TestCase):
                 self.assertEqual(
                     result["submission"]["counts"]["warnings"], expected["warnings"]
                 )
+                self.assertEqual(
+                    [
+                        check["id"]
+                        for check in result["submission"]["checks"]
+                        if check["findings"]
+                    ],
+                    [
+                        check["id"]
+                        for check in response["submission"]["checks"]
+                        if check["findings"]
+                    ],
+                )
+
+    def test_compaction_keeps_percentage_evidence_and_the_legacy_numeric_warning(self):
+        response = deepcopy(self.responses[0])
+        coverage = response["submission"]["claimCoverage"]
+        (test_count,) = coverage["checks"]
+        percentage = dict(
+            test_count,
+            kind="percentage",
+            claim="25%",
+            start=test_count["start"] + 4,
+            end=test_count["end"] + 4,
+            replacement="20%",
+            evidence=[dict(test_count["evidence"][0], quantity="20%")],
+        )
+        coverage["checks"].insert(0, percentage)
+        coverage["checked"] = coverage["mismatches"] = 2
+        result = fit_review_response(response)
+        validate_result("committee_review", result)
+        self.assertLessEqual(len(encode_result(result).decode()), REVIEW_MAX_CHARS)
+        self.assert_keeps_decisions(result, response)
+        self.assertEqual(result["submission"]["claimCoverage"]["checks"], [percentage])
+        (numeric,) = (
+            check
+            for check in result["submission"]["checks"]
+            if check["id"] == "numeric_evidence"
+        )
+        self.assertTrue(numeric["findings"])
 
     def test_compaction_prioritizes_blocking_rows_and_preserves_valid_projection_paths(
         self,

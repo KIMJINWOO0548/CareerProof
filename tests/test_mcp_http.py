@@ -20,7 +20,7 @@ import httpx2 as httpx
 import uvicorn
 
 from backend import mcp_server as server
-from backend.mcp_contract import TOOLS, encode_result
+from backend.mcp_contract import TOOLS, encode_result, normalize_text
 from backend.mcp_review_response import REVIEW_MAX_CHARS
 from scripts.mcp_smoke import fixture_a_stages
 
@@ -283,6 +283,94 @@ class HTTPTests(unittest.TestCase):
         body = json.loads(error["content"][0]["text"])
         self.assertEqual(body["code"], "QUESTION_MISMATCH")
         self.assertFalse(body["retryable"])
+
+    def _single_question_posting(self, question):
+        snapshot = (
+            "회사: 한빛시스템\n모집분야: 설비 검증\n자격요건\n- 안전 인터록 시험 경험\n"
+            f"자기소개서 문항\n- 필수: {question} (800자 이내, 공백 포함)\n"
+            "안내사항\n블라인드 채용에서 생년월일 기재 금지"
+        )
+        job = self.success("import_job_posting", {"text": snapshot})
+        rules = job["submissionRules"]
+        application = {
+            "selectedRole": "설비 검증",
+            "questionSetStatus": "confirmed",
+            "questions": job["questions"],
+            "policy": {
+                "source": "posting",
+                "quote": rules["blindBasis"],
+                "blindMode": rules["blindMode"],
+                "blindKinds": rules["blindKinds"],
+            },
+        }
+        return snapshot, job, application
+
+    def test_percent_claim_mismatch_is_separate_from_format_readiness(self):
+        _, job, application = self._single_question_posting(
+            "직무 역량을 갖추기 위한 경험을 작성하세요."
+        )
+        original = "제가 결제 API의 평균 응답 시간을 20% 줄였습니다."
+        resume = self.success(
+            "extract_resume_evidence", {"text": f"프로젝트\n- {original}"}
+        )
+        facts = [dict(resume["facts"][0], verified=True)]
+        application["facts"] = facts
+        for value, status in [("25%", "mismatch"), ("20%", "matched")]:
+            with self.subTest(value=value):
+                draft = original.replace("20%", value)
+                submission = self.success(
+                    "committee_review",
+                    {
+                        "organization": job["organization"],
+                        "application": application,
+                        "answers": [{"id": "a1", "questionId": "q1", "text": draft}],
+                    },
+                )["submission"]
+                self.assertEqual(submission["formatVerdict"], "ready")
+                self.assertEqual(submission["claimCoverage"]["status"], status)
+                (claim,) = submission["claimCoverage"]["checks"]
+                self.assertEqual(claim["kind"], "percentage")
+                self.assertEqual(draft[claim["start"] : claim["end"]], value)
+                self.assertEqual(claim["evidence"][0]["factId"], facts[0]["id"])
+                style = self.success("style_check", {"text": draft, "facts": facts})
+                self.assertEqual(style["numericEvidence"]["status"], status)
+                if status == "mismatch":
+                    self.assertEqual(claim["replacement"], "20%")
+
+    def test_long_question_rebinds_only_to_its_original_posting(self):
+        question = (
+            "직무 역량을 갖추기 위한 경험을 작성하세요. 당시의 협업 방식과 안전 검사 절차, "
+            "환경 제약, 품질 요구와 이를 검토한 담당자 역할, 각각의 검증 결과를 구체적으로 작성하세요."
+        )
+        snapshot, job, application = self._single_question_posting(question)
+        (source,) = job["questions"][0]["sources"]
+        ref = source["sourceRef"]
+        self.assertEqual(ref["view"], "provided_text")
+        self.assertIn(
+            "(800자 이내, 공백 포함)",
+            normalize_text(snapshot)[ref["start"] : ref["end"]],
+        )
+        self.assertNotIn("800자", source["quote"])
+        inputs = {
+            "organization": job["organization"],
+            "answers": [
+                {"id": "a1", "questionId": "q1", "text": "검증 절차를 기록했습니다."}
+            ],
+        }
+        for posting_text, format_status, verdict in [
+            (None, "unknown", "needs_fix"),
+            (snapshot, "confirmed", "ready"),
+            (snapshot.replace("800자", "700자"), "unknown", "needs_fix"),
+        ]:
+            with self.subTest(posting_text=posting_text is not None, verdict=verdict):
+                supplied = dict(application)
+                if posting_text is not None:
+                    supplied["postingText"] = posting_text
+                submission = self.success(
+                    "committee_review", {**inputs, "application": supplied}
+                )["submission"]
+                self.assertEqual(submission["coverage"]["formatPolicy"], format_status)
+                self.assertEqual(submission["formatVerdict"], verdict)
 
     def test_text_fallback_supports_grounded_before_and_after(self):
         self.assert_grounded_fallback(

@@ -723,7 +723,8 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
               "type": "object",
               "properties": {
                 "requirementId": {"type":"string","minLength":1,"maxLength":100},
-                "quote": {"type":"string","minLength":1,"maxLength":2000}
+                "quote": {"type":"string","minLength":1,"maxLength":2000},
+                "sourceRef": {"type":"object","properties":{"sourceId":{"type":"string","pattern":"^[a-f0-9]{64}$"},"view":{"type":"string","const":"provided_text"},"start":{"type":"integer","minimum":0,"maximum":49999},"end":{"type":"integer","minimum":1,"maximum":50000}},"required":["sourceId","view","start","end"],"additionalProperties":false}
               },
               "required": ["requirementId","quote"],
               "additionalProperties": false
@@ -1119,6 +1120,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
           "questionSetStatus": {"enum":["confirmed","partial","unknown"]},
           "questions": {"type":"array","minItems":0,"maxItems":60,"items":{"$ref":"#/$defs/ApplicationQuestion"}},
           "policy": {"$ref":"#/$defs/ApplicationPolicy"},
+          "postingText": {"type":"string","minLength":1,"maxLength":50000},
           "facts": {"type":"array","minItems":0,"maxItems":40,"items":{"$ref":"#/$defs/Fact"}}
         },
         "required": ["selectedRole","questionSetStatus","questions","policy"],
@@ -1155,7 +1157,8 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
               "type": "object",
               "properties": {
                 "requirementId": {"type":"string","minLength":1,"maxLength":100},
-                "quote": {"type":"string","minLength":1,"maxLength":2000}
+                "quote": {"type":"string","minLength":1,"maxLength":2000},
+                "sourceRef": {"type":"object","properties":{"sourceId":{"type":"string","pattern":"^[a-f0-9]{64}$"},"view":{"type":"string","const":"provided_text"},"start":{"type":"integer","minimum":0,"maximum":49999},"end":{"type":"integer","minimum":1,"maximum":50000}},"required":["sourceId","view","start","end"],"additionalProperties":false}
               },
               "required": ["requirementId","quote"],
               "additionalProperties": false
@@ -1300,6 +1303,150 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
         "type": "object",
         "properties": {
           "verdict": {"enum":["blocked","needs_fix","ready"]},
+          "formatVerdict": {"enum":["blocked","needs_fix","ready"]},
+          "claimCoverage": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "enum": [
+                  "no_claims",
+                  "matched",
+                  "mismatch",
+                  "review_required"
+                ]
+              },
+              "checked": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "matched": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "mismatches": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pending": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "checks": {
+                "type": "array",
+                "maxItems": 3,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "answerId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    "questionId": {
+                      "type": "string",
+                      "pattern": "^q(?:[1-9]|[1-5][0-9]|60)$"
+                    },
+                    "kind": {
+                      "enum": [
+                        "test_count",
+                        "percentage"
+                      ]
+                    },
+                    "claim": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "start": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 11999
+                    },
+                    "end": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 12000
+                    },
+                    "status": {
+                      "enum": [
+                        "matched",
+                        "mismatch",
+                        "review_required"
+                      ]
+                    },
+                    "code": {
+                      "enum": [
+                        null,
+                        "NUMERIC_MISMATCH",
+                        "NUMERIC_EVIDENCE_REQUIRED",
+                        "NUMERIC_SCOPE_AMBIGUOUS"
+                      ]
+                    },
+                    "evidence": {
+                      "type": "array",
+                      "maxItems": 3,
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "factId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 100
+                          },
+                          "quantity": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "page": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 30
+                          }
+                        },
+                        "required": [
+                          "factId",
+                          "quantity"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "replacement": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    }
+                  },
+                  "required": [
+                    "answerId",
+                    "questionId",
+                    "kind",
+                    "claim",
+                    "start",
+                    "end",
+                    "status",
+                    "code",
+                    "evidence"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "omittedChecks": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "status",
+              "checked",
+              "matched",
+              "mismatches",
+              "pending",
+              "checks",
+              "omittedChecks"
+            ],
+            "additionalProperties": false
+          },
           "counts": {
             "type": "object",
             "properties": {
@@ -1326,7 +1473,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
           "checks": {"type":"array","minItems":0,"maxItems":12,"items":{"$ref":"#/$defs/SubmissionCheck"}},
           "reviewedDigest": {"type":"string","pattern":"^[a-f0-9]{64}$"}
         },
-        "required": ["verdict","counts","coverage","checks","reviewedDigest"],
+        "required": ["verdict","counts","coverage","checks","reviewedDigest","formatVerdict","claimCoverage"],
         "additionalProperties": false
       },
       "SubmissionCheck": {

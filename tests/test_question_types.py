@@ -114,9 +114,7 @@ class QuestionTypesTests(unittest.TestCase):
         self.assertEqual(result["questions"][0]["scope"], "unscoped")
 
     def test_shared_detached_length_is_applied_to_each_question(self):
-        result = import_job_posting(
-            {
-                "text": """자격요건
+        text = """자격요건
 - 설계 경험
 자기소개서 문항
 1. [필수] 설계 경험을 써 주세요.
@@ -124,15 +122,18 @@ class QuestionTypesTests(unittest.TestCase):
 2. [선택] 지원 동기를 써 주세요.
 800자 이내 (공백 포함)
 """
-            }
-        )
+        result = import_job_posting({"text": text})
         self.assertEqual([q["required"] for q in result["questions"]], [True, False])
         self.assertEqual(
             [q["limit"]["maxChars"] for q in result["questions"]], [800, 800]
         )
-        self.assertEqual(
-            result["questions"][0]["sources"][-1], result["questions"][1]["sources"][-1]
-        )
+        first, second = (q["sources"][-1] for q in result["questions"])
+        for key in ("requirementId", "quote"):
+            self.assertEqual(first[key], second[key])
+        first_ref, second_ref = first["sourceRef"], second["sourceRef"]
+        self.assertLess(first_ref["end"], second_ref["start"])
+        for source, ref in ((first, first_ref), (second, second_ref)):
+            self.assertEqual(text[ref["start"] : ref["end"]], source["quote"])
         self.assertEqual(len(result["groups"]["questions"]), 3)
 
     def test_missing_questions_and_questions_only_are_distinct(self):

@@ -28,8 +28,32 @@ def _drop_findings(checks, severity, *, kept):
             yield f"/submission/checks/{index}/findings/{len(findings)}"
 
 
+def _drop_repeated_claims(coverage, checks):
+    claims = coverage.get("checks", [])
+    keys = ("questionId", "answerId", "start", "end")
+    numeric_findings = {
+        tuple(finding.get(key) for key in keys)
+        for check in checks
+        if check["id"] == "numeric_evidence"
+        for finding in check["findings"]
+    }
+    # Remove trailing test-count details already reported by the legacy check.
+    # Earlier claim rows keep their JSON Pointer indices and all totals stay intact.
+    while claims:
+        claim = claims[-1]
+        if (
+            claim["kind"] != "test_count"
+            or tuple(claim[key] for key in keys) not in numeric_findings
+        ):
+            break
+        claims.pop()
+        coverage["omittedChecks"] += 1
+        yield f"/submission/claimCoverage/checks/{len(claims)}"
+
+
 def _reductions(review):
-    checks = review.get("submission", {}).get("checks", [])
+    submission = review.get("submission", {})
+    checks = submission.get("checks", [])
     questions = review.get("defenseQuestions", [])
     criteria = [
         (f"/personas/{role}/criteria/{index}", criterion)
@@ -68,18 +92,19 @@ def _reductions(review):
         questions.pop()
         yield f"/defenseQuestions/{len(questions)}"
 
+    yield from _drop_repeated_claims(submission.get("claimCoverage", {}), checks)
+
     for pointer, criterion in reversed(criteria):
         for key in ("fix", "reason"):
             if criterion.get(key):
                 criterion[key] = ""
                 yield f"{pointer}/{key}"
 
-    yield from _drop_findings(checks, "warning", kept=0)
-
     while questions:
         questions.pop()
         yield f"/defenseQuestions/{len(questions)}"
 
+    yield from _drop_findings(checks, "warning", kept=0)
     yield from _drop_findings(checks, "blocking", kept=0)
 
 

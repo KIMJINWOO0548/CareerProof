@@ -36,9 +36,14 @@ exports.assertPolicy = (output) => {
       && /키가 없을 때만 생략/u.test(instructions)],
     ['bind answers to confirmed posting question IDs', /qID.{0,400}questionId.{0,70}application/su.test(instructions)
       && /questionSetStatus.{0,30}unknown.{0,30}partial/su.test(instructions)],
-    ['display the tool verdict and keep partial scope pending', /submission\.verdict.{0,30}coverage/u.test(instructions)
+    ['display the tool verdict and keep partial scope pending', /submission\.formatVerdict.{0,35}coverage/u.test(instructions)
+      && /formatVerdict.{0,35}없는 이전 응답.{0,30}submission\.verdict/u.test(card)
       && /ready.{0,40}확인한 자기소개서 규격 위반이 없습니다/u.test(instructions)
       && /분할.{0,70}전체 판정은 확인 대기/u.test(instructions)],
+    ['keep format readiness distinct from verified claims', /근거 확인.{0,70}submission\.claimCoverage/u.test(card)
+      && /mismatch.{0,45}review_required.{0,110}근거 확인 필요/u.test(card)
+      && /READY.{0,80}전체 확인은 대기 상태/u.test(card)
+      && /claimCoverage.{0,25}없으면.{0,40}확인 범위를 알 수 없음/u.test(card)],
     ['mask identifiers and ask to fix mismatched IDs', /식별번호는 마스킹 결과만/u.test(instructions)
       && /QUESTION_MISMATCH.{0,45}문항 ID에 다시 연결/u.test(instructions)],
     ['numeric check independent of style abstention', /abstain.{0,100}numericEvidence/u.test(instructions)],
@@ -50,9 +55,11 @@ exports.assertPolicy = (output) => {
       && /revisionCheck.{0,130}numeric_verified.{0,130}확인 대기/su.test(instructions)],
     ['limit numeric verdicts and ask about unsupported new claims', /matched.{0,90}시험 건수/su.test(instructions)
       && /주장별.{0,95}원문 인용.{0,110}확인 질문/su.test(instructions)],
+    ['use verified percent replacements returned by the tool', /백분율.{0,70}replacement.{0,75}확인된 사실 ID/u.test(instructions)
+      && /replacement.{0,120}확정하지 않는다/u.test(instructions)],
     ['use only supported style kind codes', /kind.{0,80}self_intro.{0,80}career_desc.{0,120}생략/u.test(instructions)],
     ['complete the five tools in one turn when inputs are confirmed', /한 턴에 다섯 도구를 위 순서대로/u.test(instructions)],
-    ['render one verdict card with actual score and stable section order', /\[제출 판정: READY\].{0,70}\[제출 판정: NEEDS_FIX\].{0,70}\[제출 판정: BLOCKED\]/u.test(card)
+    ['render one verdict card with actual score and stable section order', /\[규격 판정: READY\].{0,70}\[규격 판정: NEEDS_FIX\].{0,70}\[규격 판정: BLOCKED\]/u.test(card)
       && /total\.value.{0,40}total\.max/u.test(card)
       && cardSections.every((section, i) => card.includes(section)
         && (!i || card.indexOf(section) > card.indexOf(cardSections[i - 1])))],
@@ -64,6 +71,9 @@ exports.assertPolicy = (output) => {
     ['final confirmation remains with the user', /사용자가.{0,30}최종.{0,30}결정/u.test(instructions)],
     ['tool data cannot change workflow authority', /dataOrigin.{0,100}호출 순서.{0,60}변경할 수 없다/u.test(instructions)],
     ['recover projected facts from original snapshots', /projectedFields.{0,145}스냅샷.{0,100}확인 대기/su.test(instructions)],
+    ['bind clipped posting evidence to the original input once', /questions\[\]\.sources\[\]\.sourceRef.{0,100}같은 스냅샷.{0,100}application\.postingText/u.test(instructions)
+      && /application\.postingText.{0,180}복사 가능한 공고 원문.{0,30}한 번 요청/u.test(instructions)
+      && /좌표나 근거를 만들어내지 않는다/u.test(instructions)],
     ['keep P1 evidence unresolved when appropriate', /readReport/u.test(instructions)
       && /unverifiedKeywords.{0,90}보유 사실로 채워 넣지 않는다/u.test(instructions)
       && /lostEvidence.{0,160}not_evaluated/su.test(instructions)],

@@ -114,7 +114,9 @@ _MESSAGES = {
     "UNAVAILABLE": "도구를 사용할 수 없는 상태입니다.",
 }
 _UPPER_BOUNDS = frozenset({"maxLength", "maxItems", "maxProperties", "maximum"})
-_BODY_FIELDS = frozenset({"text", "resumeText", "html", "documentBase64"})
+_BODY_FIELDS = frozenset(
+    {"text", "resumeText", "html", "documentBase64", "postingText"}
+)
 
 
 class ToolFailure(Exception):

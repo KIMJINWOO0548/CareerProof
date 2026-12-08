@@ -396,7 +396,7 @@ def question_cards(items):
     """Create cards only from recognized prompt rows and adjacent policy lines."""
     previous_block, previous_card, previous_limit_text = None, None, ""
     cards = []
-    for item, common, numbered, block in items:
+    for item, common, numbered, block, source_ref in items:
         quote = item["text"]
         label = QUESTION_LABEL.match(quote)
         text = quote[label.end() :].strip() if label else quote
@@ -404,6 +404,8 @@ def question_cards(items):
         if required_label:
             text = text[required_label.end() :].strip()
         source = {"requirementId": item["id"], "quote": quote}
+        if source_ref is not None:
+            source["sourceRef"] = source_ref
         prompt = bool(QUESTION_PROMPT.search(text))
         if (
             not numbered
@@ -418,7 +420,11 @@ def question_cards(items):
             if (
                 limit
                 and len(limit["quote"]) <= 2000
-                and source not in previous_card["sources"]
+                and not any(
+                    old["requirementId"] == source["requirementId"]
+                    and old["quote"] == quote
+                    for old in previous_card["sources"]
+                )
             ):
                 previous_limit_text = limit_text
                 previous_card["limit"] = limit

@@ -315,6 +315,25 @@ COUNT_QUALIFIER = re.compile(
     r"[0-9,]+\s*[~∼–—±-]\s*$"
 )
 COUNT_TRAILING_QUALIFIER = re.compile(rf"^(?:{_COUNT_TRAILING})\s*")
+PERCENTAGE_CLAIM = re.compile(
+    r"(?P<amount>(?<![a-z0-9.,])[-+−]?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)[ \t]*"
+    r"(?P<unit>%[ \t]*p|(?:%|퍼센트)[ \t]*포인트|%|퍼센트)(?![a-z0-9])",
+    re.IGNORECASE,
+)
+EXACT_PERCENTAGE = re.compile(r"[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?")
+_PAST_PERCENTAGE_ACTION = r"했습니다|하였습니다|했다|하였다|했음|하였음"
+PERCENTAGE_ACTION = re.compile(
+    r"^(?:[을를]\s*)?(?:"
+    rf"(?P<decreased>줄였(?:습니다|다|음)|낮췄(?:습니다|다|음)|(?:감소|단축|절감)(?:{_PAST_PERCENTAGE_ACTION}))|"
+    rf"(?P<increased>늘렸(?:습니다|다|음)|높였(?:습니다|다|음)|(?:증가|향상)(?:{_PAST_PERCENTAGE_ACTION}))|"
+    rf"(?P<attained>달성(?:{_PAST_PERCENTAGE_ACTION})))"
+    r"[.!?]?$"
+)
+PERCENTAGE_UNCLEAR_SCOPE = re.compile(
+    r"(?:작년|올해|지난해|당해|금년|전년|전월|지난달|최근|이번\s*달|지난\s*분기|이번\s*분기)"
+    r"|(?:\d+\s*(?:월|분기|주차))(?![0-9])"
+    r"|(?:^|\s)(?:예상|목표|추정|예측|계획|예정|약|대략)(?:이|가|을|를|은|는|한|된)?(?![가-힣])"
+)
 _PERIOD_MONTH = r"(?:0?[1-9]|1[0-2])(?![0-9])"
 _PERIOD_DAY = r"(?:0?[1-9]|[12][0-9]|3[01])(?![0-9])"
 _PERIOD_YEAR = r"(?:19|20)[0-9]{2}"
@@ -342,7 +361,7 @@ COUNT_PERIOD_HEADING = re.compile(
 COUNT_PERIOD_HEADING_LEAD = re.compile(
     rf"{_PERIOD_HEADING_PREFIX}{_PERIOD_YEAR}(?:년|(?=[\s./:~-]))"
 )
-COUNT_EVIDENCE_LIMIT = 40
+NUMERIC_EVIDENCE_LIMIT = 40
 # JavaScript's \\b is ASCII-only; Python's \\b treats Hangul as a word character.
 METRIC_NAME = re.compile(r"(?<![a-z0-9])p\d{2}(?:\.\d+)?(?![a-z0-9])", re.IGNORECASE)
 SCOPE_STOP = re.compile(
@@ -814,7 +833,7 @@ def _consistent_period(*periods):
     return next(iter(explicit), ())
 
 
-def _count_sentences(original):
+def _scoped_sentences(original, find_claims):
     normalized, project = normalized_spans(original, compatibility=True)
     heading_period = ()
     body_paragraph = None
@@ -829,12 +848,7 @@ def _count_sentences(original):
             body_paragraph = part["paragraph"]
         elif body_paragraph != part["paragraph"]:
             heading_period = ()
-        test_topic = COUNT_TOPIC.search(sentence)
-        claims = [
-            match
-            for match in COUNT_CLAIM.finditer(sentence)
-            if test_topic or (match["unit"] == "건" and not match["native"])
-        ]
+        claims = find_claims(sentence)
         if not claims and COUNT_PERIOD_HEADING_LEAD.match(sentence):
             heading_period = None
             body_paragraph = None
@@ -847,6 +861,27 @@ def _count_sentences(original):
                 for match in COUNT_PERIOD.finditer(field)
             )
             yield part, claims, project, _consistent_period(heading_period, *inline)
+
+
+def _find_count_claims(sentence):
+    test_topic = COUNT_TOPIC.search(sentence)
+    return [
+        match
+        for match in COUNT_CLAIM.finditer(sentence)
+        if test_topic or (match["unit"] == "건" and not match["native"])
+    ]
+
+
+def _count_sentences(original):
+    return _scoped_sentences(original, _find_count_claims)
+
+
+def _find_percentage_claims(sentence):
+    return list(PERCENTAGE_CLAIM.finditer(sentence))
+
+
+def _percentage_sentences(original):
+    return _scoped_sentences(original, _find_percentage_claims)
 
 
 def _count_scope(sentence, claims):
@@ -880,22 +915,66 @@ def _count_quantity(sentence, claims):
     return None
 
 
-def _index_counts(facts):
+def _percentage_unit(claim):
+    unit = "".join(claim["unit"].lower().split())
+    return "%p" if unit in ("%p", "%포인트", "퍼센트포인트") else "%"
+
+
+def _percentage_scope(sentence, claims):
+    unit = _percentage_unit(claims[0])
+    if any(_percentage_unit(claim) != unit for claim in claims):
+        return None
+    before = COUNT_PERIOD.sub("", sentence[: claims[0].start()]).strip()
+    after = COUNT_PERIOD.sub("", sentence[claims[-1].end() :]).strip()
+    before = COUNT_QUALIFIER.sub("", before).strip()
+    after = COUNT_TRAILING_QUALIFIER.sub("", after).strip()
+    action = PERCENTAGE_ACTION.fullmatch(after)
+    actor = _actor_of(sentence)
+    target = OTHER_SUBJECT.sub("", TEAM_SUBJECT.sub("", SELF_SUBJECT.sub("", before)))
+    if (
+        not action
+        or actor == "mixed"
+        or (SELF_SUBJECT.search(sentence) and TEAM_SUBJECT.search(sentence))
+        or PERCENTAGE_UNCLEAR_SCOPE.search(before)
+        or not re.search(r"[가-힣A-Za-z0-9]{2}", target)
+    ):
+        return None
+    return " ".join(before.split()), action.lastgroup, actor, unit
+
+
+def _percentage_quantity(sentence, claims):
+    if len(claims) != 1:
+        return None
+    (claim,) = claims
+    if (
+        not EXACT_PERCENTAGE.fullmatch(claim["amount"])
+        or COUNT_QUALIFIER.search(sentence[: claim.start()].rstrip())
+        or COUNT_TRAILING_QUALIFIER.match(sentence[claim.end() :].lstrip())
+    ):
+        return None
+    whole, _, fraction = claim["amount"].replace(",", "").partition(".")
+    whole = whole.lstrip("0") or "0"
+    fraction = fraction.rstrip("0")
+    amount = f"{whole}.{fraction}" if fraction else whole
+    return amount + _percentage_unit(claim)
+
+
+def _index_quantities(facts, sentences, scope_of, quantity_of):
     by_scope = {}
-    has_counts = False
+    has_quantities = False
     for fact in sorted(facts, key=lambda item: item["id"]):
         label = unicodedata.normalize("NFKC", fact.get("period", "")).strip()
         stated = COUNT_PERIOD_HEADING.fullmatch(label)
         fact_period = (
             _period_key(stated["value"]) if stated else (None if label else ())
         )
-        for part, claims, project, inline_period in _count_sentences(fact["text"]):
-            has_counts = True
+        for part, claims, project, inline_period in sentences(fact["text"]):
+            has_quantities = True
             sentence = part["text"]
-            scope = _count_scope(sentence, claims)
+            scope = scope_of(sentence, claims)
             if scope is None:
                 continue
-            quantity = _count_quantity(sentence, claims)
+            quantity = quantity_of(sentence, claims)
             entry = None
             if quantity is not None:
                 start, end = project(part["start"], part["end"])
@@ -908,10 +987,10 @@ def _index_counts(facts):
                     entry["page"] = fact["page"]
             period = _consistent_period(fact_period, inline_period)
             by_scope.setdefault(scope, []).append((period, entry))
-    return by_scope, has_counts
+    return by_scope, has_quantities
 
 
-def _count_evidence(sources, period):
+def _quantity_evidence(sources, period):
     evidence = {}
     ambiguous = period is None
     for source_period, entry in sources:
@@ -923,26 +1002,28 @@ def _count_evidence(sources, period):
             ambiguous = True
         else:
             evidence.setdefault((entry["factId"], entry["quantity"]), entry)
-    if len(evidence) > COUNT_EVIDENCE_LIMIT:
+    if len(evidence) > NUMERIC_EVIDENCE_LIMIT:
         raise ToolFailure("OUTPUT_TOO_LARGE")
     return list(evidence.values()), {quantity for _, quantity in evidence}, ambiguous
 
 
-def numeric_evidence(text, facts):
-    draft_counts = list(_count_sentences(text))
-    if not draft_counts:
-        return {"status": "no_claims", "checks": []}
-    by_scope, has_counts = _index_counts(facts)
+def _numeric_checks(text, facts, sentences, scope_of, quantity_of):
+    draft_quantities = list(sentences(text))
+    if not draft_quantities:
+        return []
+    by_scope, has_quantities = _index_quantities(
+        facts, sentences, scope_of, quantity_of
+    )
     checks = []
-    for part, claims, project, period in draft_counts:
+    for part, claims, project, period in draft_quantities:
         sentence = part["text"]
-        scope = _count_scope(sentence, claims)
-        quantity = _count_quantity(sentence, claims)
+        scope = scope_of(sentence, claims)
+        quantity = quantity_of(sentence, claims)
         evidence = []
         quantities = set()
         ambiguous = False
         if quantity is not None:
-            evidence, quantities, ambiguous = _count_evidence(
+            evidence, quantities, ambiguous = _quantity_evidence(
                 by_scope.get(scope, ()), period
             )
         for claim in claims:
@@ -966,18 +1047,51 @@ def numeric_evidence(text, facts):
             else:
                 code = (
                     "NUMERIC_SCOPE_AMBIGUOUS"
-                    if has_counts or quantity is None or scope is None or period != ()
+                    if has_quantities
+                    or quantity is None
+                    or scope is None
+                    or period != ()
                     else "NUMERIC_EVIDENCE_REQUIRED"
                 )
                 row.update(status="review_required", code=code)
             checks.append(row)
+    return checks
+
+
+def _numeric_summary(checks):
     statuses = {check["status"] for check in checks}
     status = next(
-        value
-        for value in ("mismatch", "review_required", "matched")
-        if value in statuses
+        (
+            value
+            for value in ("mismatch", "review_required", "matched")
+            if value in statuses
+        ),
+        "no_claims",
     )
     return {"status": status, "checks": checks}
+
+
+def percentage_evidence(text, facts):
+    verified = [fact for fact in facts if fact.get("verified") is True]
+    return _numeric_summary(
+        _numeric_checks(
+            text,
+            verified,
+            _percentage_sentences,
+            _percentage_scope,
+            _percentage_quantity,
+        )
+    )
+
+
+def numeric_evidence(text, facts, *, include_percentages=True):
+    checks = _numeric_checks(
+        text, facts, _count_sentences, _count_scope, _count_quantity
+    )
+    if include_percentages:
+        checks.extend(percentage_evidence(text, facts)["checks"])
+        checks.sort(key=lambda check: (check["start"], check["end"]))
+    return _numeric_summary(checks)
 
 
 def _draft_digest(text):
@@ -1182,10 +1296,10 @@ def _revision_delta(previous, current, limits):
     return {"primaryUnit": primary, "status": status, **changes}
 
 
-def _number_spans(text, checks):
-    for part, claims, project, period in _count_sentences(text):
+def _quantity_spans(text, checks, sentences, scope_of, quantity_of):
+    for part, claims, project, period in sentences(text):
         sentence = part["text"]
-        quantity = _count_quantity(sentence, claims)
+        quantity = quantity_of(sentence, claims)
         if quantity is None:
             continue
         claim = claims[0]
@@ -1198,12 +1312,24 @@ def _number_spans(text, checks):
         )
         yield (
             (start, end),
-            _count_scope(sentence, claims),
+            scope_of(sentence, claims),
             period,
             quantity,
             ids,
             sentence,
         )
+
+
+def _number_spans(text, checks):
+    spans = list(
+        _quantity_spans(text, checks, _count_sentences, _count_scope, _count_quantity)
+    )
+    spans.extend(
+        _quantity_spans(
+            text, checks, _percentage_sentences, _percentage_scope, _percentage_quantity
+        )
+    )
+    return sorted(spans, key=lambda item: item[0])
 
 
 def _action_sentence(value):

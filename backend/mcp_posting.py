@@ -4,6 +4,7 @@ import base64
 import re
 from collections import Counter
 from datetime import date
+from hashlib import sha256
 from urllib.parse import urlsplit
 
 from .job_posting import (
@@ -257,9 +258,18 @@ def _snapshot_url(arguments):
     return url
 
 
-def _lines(text):
+def _posting_source_id(text):
+    return sha256(
+        b"careerproof-posting:provided_text:v1\0" + text.encode("utf-8")
+    ).hexdigest()
+
+
+def _lines(text, *, source_id=None):
     separated = True
+    offset = 0
     for raw in text.split("\n"):
+        start = offset
+        offset += len(raw) + 1
         row = raw.strip()
         if not row:
             separated = True
@@ -300,8 +310,25 @@ def _lines(text):
             "listed": bool(listed),
             "numbered": bool(listed and listed[0][0].isdigit()),
             "separated": separated,
+            "source_line": (source_id, start, raw) if source_id is not None else None,
         }
         separated = False
+
+
+def _question_source_ref(row, quote):
+    if row["source_line"] is None:
+        return None
+    source_id, line_start, raw = row["source_line"]
+    relative = raw.find(quote)
+    if relative < 0 or raw.find(quote, relative + 1) >= 0:
+        return None
+    start = line_start + relative
+    return {
+        "sourceId": source_id,
+        "view": "provided_text",
+        "start": start,
+        "end": start + len(quote),
+    }
 
 
 def _role_name(text):
@@ -464,6 +491,9 @@ def _read_rows(rows, title="", *, description=False, source_index=0):
                     common_section,
                     row["numbered"],
                     (source_index, block),
+                    _question_source_ref(row, line)
+                    if category == "questions"
+                    else None,
                 )
             )
     return requirements, title_found, organization, deadline, known_roles
@@ -759,7 +789,11 @@ def import_job_posting(arguments: dict) -> dict:
             reject_unsafe_text(text, "arguments.text")
         report_parts.append(text)
         reject_identifiers(text, f"arguments.{field}")
-        rows = list(_lines(text))
+        rows = list(
+            _lines(
+                text, source_id=_posting_source_id(text) if field == "text" else None
+            )
+        )
 
     policy_rows = list(rows)
     rows, row_title, organization, deadline, visible_roles = _read_rows(rows, title)
@@ -799,7 +833,7 @@ def import_job_posting(arguments: dict) -> dict:
             report_parts.append(section_text)
             reject_identifiers(section_text, f"arguments.{field}")
             structured_rows.extend(
-                ("", section, CATEGORIES[section], line, False, False, (1, -1))
+                ("", section, CATEGORIES[section], line, False, False, (1, -1), None)
                 for line in lines
             )
     deadline = _absolute_date(_schema_text(record.get("validThrough"))) or deadline
@@ -807,20 +841,31 @@ def import_job_posting(arguments: dict) -> dict:
     # Either source can make a requirement without an explicit role ambiguous.
     multiple_roles = len(visible_roles.keys() | described_roles.keys()) > 1
     default_role = "" if multiple_roles else next(iter(roles.values()), "")
-    for role, section, category, value, common, numbered, block in structured_rows:
+    for (
+        role,
+        section,
+        category,
+        value,
+        common,
+        numbered,
+        block,
+        source_ref,
+    ) in structured_rows:
         if role:
             role = roles.get(_role_key(role))
             if role is None:
                 continue
         elif not common:
             role = default_role
-        rows.append((role, section, category, value, common, numbered, block))
+        rows.append(
+            (role, section, category, value, common, numbered, block, source_ref)
+        )
 
     groups = {name: [] for name in GROUPS}
     requirements = []
     question_items = []
     seen = {}
-    for role, section, category, value, common, numbered, block in rows:
+    for role, section, category, value, common, numbered, block, source_ref in rows:
         if _placeholder(value) or (
             multiple_roles and not role and not common and category in JOB_CATEGORIES
         ):
@@ -835,7 +880,17 @@ def import_job_posting(arguments: dict) -> dict:
                     common != seen_common or numbered or LIMIT_CONTINUATION.match(value)
                 )
             ):
-                question_items.append((seen_item, common, numbered, block))
+                # Identical numbered prompts may share an ID for the requirement,
+                # while each question still points to its own source occurrence.
+                question_items.append(
+                    (
+                        {**seen_item, "text": value} if source_ref else seen_item,
+                        common,
+                        numbered,
+                        block,
+                        source_ref,
+                    )
+                )
             continue
         if (
             len(requirements) == 60
@@ -856,7 +911,7 @@ def import_job_posting(arguments: dict) -> dict:
         seen[key] = (item, common, block)
         groups[category].append(item_id)
         if category == "questions":
-            question_items.append((item, common, numbered, block))
+            question_items.append((item, common, numbered, block, source_ref))
     if not any(groups[category] for category in JOB_CATEGORIES):
         raise ToolFailure("NO_REQUIREMENTS", f"arguments.{field}")
     warnings = [] if deadline else ["유효한 절대 마감일을 확인하지 못했습니다."]
@@ -880,3 +935,47 @@ def import_job_posting(arguments: dict) -> dict:
         "submissionRules": _submission_rules(policy_rows),
         "readReport": report,
     }
+
+
+def resolve_posting_question_sources(
+    posting_text: str, questions: list[dict]
+) -> dict[str, list[dict]]:
+    """Return full sources only when the text snapshot and parsed question agree."""
+    normalized = normalize_text(posting_text)
+    source_id = _posting_source_id(normalized)
+    anchored = []
+    for question in questions:
+        sources = question.get("sources", [])
+        if sources and all(
+            source.get("sourceRef", {}).get("sourceId") == source_id
+            for source in sources
+        ):
+            anchored.append(question)
+    if not anchored:
+        return {}
+
+    try:
+        parsed = import_job_posting({"text": posting_text})["questions"]
+    except ToolFailure as error:
+        if error.code == "NO_REQUIREMENTS":
+            return {}
+        raise
+    by_id = {question["id"]: question for question in parsed}
+    resolved = {}
+    for question in anchored:
+        canonical = by_id.get(question["id"])
+        if canonical is None or any(
+            question[key] != canonical[key] for key in ("role", "scope")
+        ):
+            continue
+        supplied = [
+            (source["requirementId"], source["sourceRef"])
+            for source in question["sources"]
+        ]
+        original = [
+            (source["requirementId"], source.get("sourceRef"))
+            for source in canonical["sources"]
+        ]
+        if supplied == original:
+            resolved[question["id"]] = canonical["sources"]
+    return resolved

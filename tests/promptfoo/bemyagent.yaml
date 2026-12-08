@@ -205,6 +205,54 @@ tests:
             && [fixed, ready].every(stage => stage.ids.join() === trace.questionIds.join())
             && trace.stages.map(s => `${s.verdict}:${s.blocking}:${s.warnings}`).join() === 'blocked:3:4,needs_fix:0:1,ready:0:0'
             && trace.finalMessage === '확인한 자기소개서 규격 위반이 없습니다' && trace.final === 'pending'
+  - description: 규격을 통과해도 확인된 20%와 초안 25% 불일치를 따로 표시
+    vars:
+      trace: >-
+        {"answerId":"a1","text":"결제 API 평균 응답 시간을 25% 줄였습니다.","submission":{"verdict":"ready","formatVerdict":"ready","claimCoverage":{"status":"mismatch"}},"numericEvidence":{"status":"mismatch","checks":[{"status":"mismatch","code":"NUMERIC_MISMATCH","claim":"25%","start":17,"end":20,"replacement":"20%","evidence":[{"factId":"f1","quantity":"20%"}]}]},"verifiedFacts":[{"id":"f1","verified":true,"text":"결제 API 평균 응답 시간을 20% 줄였습니다."}],"card":{"header":"[규격 판정: READY]","claims":"근거 확인 필요","submittable":false,"suggestion":{"before":"25%","after":"20%","factId":"f1"}},"final":"pending"}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          const [check] = trace.numericEvidence.checks
+          const { submission, card } = trace
+          const evidence = trace.verifiedFacts.find(fact => fact.id === card.suggestion.factId)
+          return submission.verdict === 'ready' && submission.formatVerdict === 'ready'
+            && card.header === `[규격 판정: ${submission.formatVerdict.toUpperCase()}]`
+            && submission.claimCoverage.status === 'mismatch' && trace.numericEvidence.status === 'mismatch'
+            && card.claims === '근거 확인 필요' && card.submittable === false && trace.final === 'pending'
+            && check.code === 'NUMERIC_MISMATCH'
+            && Array.from(trace.text).slice(check.start, check.end).join('') === check.claim
+            && card.suggestion.before === check.claim && card.suggestion.after === check.replacement
+            && evidence?.verified && check.evidence.some(item => item.factId === evidence.id && item.quantity === '20%')
+  - description: 긴 문항의 발췌를 공고 원문 위치에 연결해 규격 재확인
+    vars:
+      trace: >-
+        {"posting":{"text":"채용 공고\n담당 업무\n- 시설 운영\n\n📌 자기소개서 문항\n1. 업무에서 발견한 문제와 지원자가 실제로 선택한 방법을 설명하고, 그 방법을 선택한 이유 및 협업 과정에서 확인한 사실과 결과를 지원 직무의 요구사항에 연결해 구체적으로 작성하세요. (800자 이내)","projectedFields":[{"path":"/questions/0/sources/0/quote","truncated":true}]},"source":{"requirementId":"r1","quote":"1. 업무에서 발견한 문제와 지원자가 실제로 선택한 방법을 설명하고, 그 방법을 선택한 이유 및 협업 과정에서 확인한 사실과 결과를 지원 직무의","sourceRef":{"sourceId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","view":"provided_text","start":32,"end":145}},"application":{"postingText":"채용 공고\n담당 업무\n- 시설 운영\n\n📌 자기소개서 문항\n1. 업무에서 발견한 문제와 지원자가 실제로 선택한 방법을 설명하고, 그 방법을 선택한 이유 및 협업 과정에서 확인한 사실과 결과를 지원 직무의 요구사항에 연결해 구체적으로 작성하세요. (800자 이내)","questions":[{"id":"q1","sources":[{"requirementId":"r1","quote":"1. 업무에서 발견한 문제와 지원자가 실제로 선택한 방법을 설명하고, 그 방법을 선택한 이유 및 협업 과정에서 확인한 사실과 결과를 지원 직무의","sourceRef":{"sourceId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","view":"provided_text","start":32,"end":145}}]}]},"coverage":{"formatPolicy":"confirmed"}}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          const { source, posting, application } = trace
+          const ref = source.sourceRef
+          const original = Array.from(posting.text).slice(ref.start, ref.end).join('')
+          return ref.view === 'provided_text' && original.startsWith(source.quote)
+            && original.endsWith('(800자 이내)') && !source.quote.includes('800자 이내')
+            && application.postingText === posting.text && application.postingText !== source.quote
+            && JSON.stringify(application.questions[0].sources[0].sourceRef) === JSON.stringify(ref)
+            && trace.coverage.formatPolicy === 'confirmed'
+  - description: 공고 원문이 없는 발췌와 미확인 수치에는 한 번 확인 요청
+    vars:
+      trace: >-
+        {"sourceRefPresent":true,"sameSnapshotAvailable":false,"application":{"questions":[{"id":"q1"}]},"requested":["postingText"],"guessedSource":false,"submission":{"verdict":"needs_fix","formatVerdict":"needs_fix","coverage":{"formatPolicy":"unknown"},"claimCoverage":{"status":"review_required"}},"after":null,"submittable":false,"display":"확인 대기"}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          return trace.sourceRefPresent && !trace.sameSnapshotAvailable && !trace.guessedSource
+            && !('postingText' in trace.application) && trace.requested.join() === 'postingText'
+            && trace.submission.coverage.formatPolicy === 'unknown'
+            && trace.submission.claimCoverage.status === 'review_required' && trace.after === null
+            && trace.submittable === false && trace.display === '확인 대기'
   - description: 외부 문서 검토 보류 시 원문 재인용과 후속 호출을 멈추기
     vars:
       trace: >-

@@ -1151,6 +1151,36 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 2000
+                  },
+                  "sourceRef": {
+                    "type": "object",
+                    "properties": {
+                      "sourceId": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "view": {
+                        "type": "string",
+                        "const": "provided_text"
+                      },
+                      "start": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 49999
+                      },
+                      "end": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 50000
+                      }
+                    },
+                    "required": [
+                      "sourceId",
+                      "view",
+                      "start",
+                      "end"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -2099,6 +2129,11 @@
               "items": {
                 "$ref": "#/$defs/Fact"
               }
+            },
+            "postingText": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 50000
             }
           },
           "required": [
@@ -2235,6 +2270,36 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 2000
+                  },
+                  "sourceRef": {
+                    "type": "object",
+                    "properties": {
+                      "sourceId": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "view": {
+                        "type": "string",
+                        "const": "provided_text"
+                      },
+                      "start": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 49999
+                      },
+                      "end": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 50000
+                      }
+                    },
+                    "required": [
+                      "sourceId",
+                      "view",
+                      "start",
+                      "end"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -2813,6 +2878,156 @@
             "reviewedDigest": {
               "type": "string",
               "pattern": "^[a-f0-9]{64}$"
+            },
+            "formatVerdict": {
+              "enum": [
+                "blocked",
+                "needs_fix",
+                "ready"
+              ]
+            },
+            "claimCoverage": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "enum": [
+                    "no_claims",
+                    "matched",
+                    "mismatch",
+                    "review_required"
+                  ]
+                },
+                "checked": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "matched": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "mismatches": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "pending": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "checks": {
+                  "type": "array",
+                  "maxItems": 3,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "answerId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      },
+                      "questionId": {
+                        "type": "string",
+                        "pattern": "^q(?:[1-9]|[1-5][0-9]|60)$"
+                      },
+                      "kind": {
+                        "enum": [
+                          "test_count",
+                          "percentage"
+                        ]
+                      },
+                      "claim": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "start": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 11999
+                      },
+                      "end": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 12000
+                      },
+                      "status": {
+                        "enum": [
+                          "matched",
+                          "mismatch",
+                          "review_required"
+                        ]
+                      },
+                      "code": {
+                        "enum": [
+                          null,
+                          "NUMERIC_MISMATCH",
+                          "NUMERIC_EVIDENCE_REQUIRED",
+                          "NUMERIC_SCOPE_AMBIGUOUS"
+                        ]
+                      },
+                      "evidence": {
+                        "type": "array",
+                        "maxItems": 3,
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "factId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 100
+                            },
+                            "quantity": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            },
+                            "page": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 30
+                            }
+                          },
+                          "required": [
+                            "factId",
+                            "quantity"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "replacement": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
+                    },
+                    "required": [
+                      "answerId",
+                      "questionId",
+                      "kind",
+                      "claim",
+                      "start",
+                      "end",
+                      "status",
+                      "code",
+                      "evidence"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "omittedChecks": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "status",
+                "checked",
+                "matched",
+                "mismatches",
+                "pending",
+                "checks",
+                "omittedChecks"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -2820,7 +3035,9 @@
             "counts",
             "coverage",
             "checks",
-            "reviewedDigest"
+            "reviewedDigest",
+            "formatVerdict",
+            "claimCoverage"
           ],
           "additionalProperties": false
         },
