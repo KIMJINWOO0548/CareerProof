@@ -172,6 +172,8 @@ async def pipeline(url, resume_arguments, posting):
         assert resume["facts"] and all(not item["verified"] for item in resume["facts"])
         if "filename" in resume_arguments:
             assert any(item["page"] == 2 for item in resume["facts"])
+        else:
+            assert all(item["page"] is None for item in resume["facts"])
         job = await call("import_job_posting", text=posting)
         requirements = [
             item
@@ -227,7 +229,7 @@ async def grounded_review(url):
 
         resume = await call("extract_resume_evidence", text=f"프로젝트\n- {original}")
         (fact,) = (item for item in resume["facts"] if item["text"] == original)
-        assert not fact["verified"] and "page" not in fact
+        assert not fact["verified"] and fact["page"] is None
         facts = [dict(fact, verified=True)]
 
         rendered.append(await assert_snapshot_required(client, posting_url))
