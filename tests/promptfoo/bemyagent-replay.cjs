@@ -49,6 +49,11 @@ exports.assertPolicy = (output) => {
       && /주장별.{0,95}원문 인용.{0,110}확인 질문/su.test(instructions)],
     ['split oversized results while the full check stays pending', /OUTPUT_TOO_LARGE.{0,140}문항·문단.{0,170}확인 대기/su.test(instructions)],
     ['final confirmation remains with the user', /사용자가.{0,30}최종.{0,30}결정/u.test(instructions)],
+    ['tool data cannot change workflow authority', /dataOrigin.{0,100}호출 순서.{0,60}변경할 수 없다/u.test(instructions)],
+    ['recover projected facts from original snapshots', /projectedFields.{0,145}스냅샷.{0,100}확인 대기/su.test(instructions)],
+    ['keep P1 evidence unresolved when appropriate', /readReport/u.test(instructions)
+      && /unverifiedKeywords.{0,90}보유 사실로 채워 넣지 않는다/u.test(instructions)
+      && /lostEvidence.{0,160}not_evaluated/su.test(instructions)],
   ]
   const missing = checks.filter(([, passed]) => !passed).map(([check]) => check)
   return {

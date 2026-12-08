@@ -14,6 +14,7 @@ from .mcp_contract import PAYLOAD_LIMIT, ToolFailure, encode_result
 from .mcp_posting import COMMON_PREFIX, JOB_CATEGORIES
 from .style_rules import (
     ACTION_ENDING,
+    CLAUSE_BOUNDARY,
     LATIN_TOKENS,
     PARTICLE,
     _actor_of,
@@ -22,6 +23,9 @@ from .style_rules import (
 )
 
 CARD_LIMIT = 12
+KEYWORD_LIMIT = 60
+KEYWORD_FACT_LIMIT = 3
+KEYWORD_REQUIREMENT_LIMIT = 5
 
 STOPWORDS = {
     "경험",
@@ -164,6 +168,82 @@ ALIASES = {
     "안드로이드": "android",
     "아이오에스": "ios",
 }
+# The keyword report uses a fixed vocabulary, independent of the match rubric.
+KEYWORDS = frozenset(ALIASES.values()) | frozenset(
+    [
+        "ansible",
+        "api",
+        "autocad",
+        "cad",
+        "cassandra",
+        "ci/cd",
+        "css",
+        "databricks",
+        "dbt",
+        "excel",
+        "figma",
+        "gcc",
+        "go",
+        "graphql",
+        "hadoop",
+        "html",
+        "istqb",
+        "jenkins",
+        "jira",
+        "junit",
+        "kafka",
+        "lan",
+        "mcp",
+        "networking",
+        "next.js",
+        "numpy",
+        "pandas",
+        "plc",
+        "postman",
+        "pytest",
+        "pytorch",
+        "r",
+        "redis",
+        "rest",
+        "sap",
+        "scala",
+        "scikit-learn",
+        "scrum",
+        "shell",
+        "snowflake",
+        "spark",
+        "sql",
+        "sqlite",
+        "terraform",
+        "unity",
+        "vlan",
+        "엑셀",
+        "인터록",
+        "전기기사",
+        "정보처리기사",
+        "품질관리",
+        "회계",
+        "협업",
+    ]
+)
+KEYWORD_ALIASES = {
+    "cicd": "ci/cd",
+    "k8s": "kubernetes",
+    "postgres": "postgresql",
+    "엑셀": "excel",
+    "코드 리뷰": "code review",
+    "품질 관리": "품질관리",
+    "정보 처리 기사": "정보처리기사",
+}
+KEYWORD_PHRASES = re.compile(
+    r"(?<!\w)(?:"
+    + "|".join(
+        r"\s+".join(map(re.escape, term.split()))
+        for term in sorted(KEYWORDS | KEYWORD_ALIASES.keys())
+        if " " in term
+    )
+    + r")(?=$|\W|(?:을|를|와|과|으로|로|의|에)(?!\w))"
+)
 OR_SPLIT = re.compile(r"(?:\s*(?:또는|혹은|이나)\s+|\s+or\s+)", re.IGNORECASE)
 AND_JOIN = re.compile(r"\s+(?:및|그리고|and|&)\s+", re.IGNORECASE)
 YEARS = re.compile(
@@ -185,6 +265,14 @@ OTHER_PERSON = re.compile(
     r"(?:동료|팀원|선배|후배|상사|친구|타인|다른\s*사람)(?:들)?(?:가|은|는|이|의)\s|"
     r"\b(?:colleagues?|coworkers?|teammates?|someone else)\b",
     re.IGNORECASE,
+)
+KEYWORD_NON_EVIDENCE = re.compile(
+    r"미보유|보유하지\s*(?:않|못)|자격증(?:이|은|는)?\s*없|"
+    r"\b(?:no|without)\s+|^\s*(?:our team|they|he|she)\b",
+    re.IGNORECASE,
+)
+KEYWORD_CREDENTIAL = re.compile(
+    r"취득|합격|보유|\b(?:earned|certified|passed|hold)\b", re.IGNORECASE
 )
 PERFORMED_ACTION = re.compile(
     r"개발|구현|설계|운영|분석|자동화|관리|개선|수행|담당|참여|지원|구축|도입|"
@@ -283,7 +371,7 @@ def _requirement_scope(requirements, selected_role):
     scope = "ready"
     if selected_key and selected_key not in available:
         scope = "role_not_found"
-        warning = "선택한 직무가 공고 요건에 없습니다. 표시된 직무를 확인하세요."
+        warning = "선택한 직무가 공고 요건에 없어 직무 확인이 필요합니다."
         scoped = []
     elif selected_key:
         scoped = [
@@ -294,7 +382,7 @@ def _requirement_scope(requirements, selected_role):
         ]
     elif len(available) > 1:
         scope = "selection_required"
-        warning = "공고에 직무가 여러 개 있습니다. 먼저 지원 직무를 선택하세요."
+        warning = "공고에 직무가 여러 개 있어 지원 직무 선택이 필요합니다."
         scoped = []
     else:
         selected_key = next(iter(available), "")
@@ -391,6 +479,108 @@ def _add_cards(result, sources):
     result["coverage"]["cardCount"] = len(result["cards"])
 
 
+def _keywords(text):
+    terms = words(text)
+    normalized = canonical(unicodedata.normalize("NFKC", text)).casefold()
+    terms.extend(KEYWORD_PHRASES.findall(normalized))
+    return {KEYWORD_ALIASES.get(term, term) for term in terms} & KEYWORDS
+
+
+def _keyword_fact_index(facts, targets):
+    confirmed = {term: set() for term in targets}
+    mentioned = {term: set() for term in targets}
+    for fact in facts:
+        for part in split_sentences(fact["text"]):
+            for clause in CLAUSE_BOUNDARY.split(part["text"]):
+                terms = _keywords(clause) & targets
+                if (
+                    not terms
+                    or NON_PERFORMANCE.search(clause)
+                    or KEYWORD_NON_EVIDENCE.search(clause)
+                    or OTHER_PERSON.search(clause)
+                    or _actor_of(clause) != "self"
+                ):
+                    continue
+                verified = fact["verified"] and (
+                    PERFORMED_ACTION.search(clause) or KEYWORD_CREDENTIAL.search(clause)
+                )
+                index = confirmed if verified else mentioned
+                for term in terms:
+                    index[term].add(fact["id"])
+    return confirmed, mentioned
+
+
+def _keyword_report(requirements, facts, scope):
+    requirements_by_term = {}
+    for category in ("qualifications", "responsibilities", "preferred"):
+        for requirement in requirements:
+            if requirement["category"] != category:
+                continue
+            for term in sorted(_keywords(requirement["text"])):
+                requirements_by_term.setdefault(term, []).append(requirement["id"])
+
+    total = len(requirements_by_term)
+    coverage = {
+        "status": "checked",
+        "total": total,
+        "confirmed": 0,
+        "ratio": None,
+        "truncated": total > KEYWORD_LIMIT,
+        "items": [],
+    }
+    if not total:
+        coverage["status"] = "no_keywords" if scope == "ready" else "scope_pending"
+        return coverage, []
+
+    confirmed, mentioned = _keyword_fact_index(facts, set(requirements_by_term))
+    coverage["confirmed"] = sum(bool(ids) for ids in confirmed.values())
+    coverage["ratio"] = round(coverage["confirmed"] / total, 4)
+    unverified = []
+    for term, requirement_ids in requirements_by_term.items():
+        fact_ids = sorted(confirmed[term] or mentioned[term])
+        if (
+            len(fact_ids) > KEYWORD_FACT_LIMIT
+            or len(requirement_ids) > KEYWORD_REQUIREMENT_LIMIT
+        ):
+            coverage["truncated"] = True
+        requirement_ids = requirement_ids[:KEYWORD_REQUIREMENT_LIMIT]
+        if len(coverage["items"]) < KEYWORD_LIMIT:
+            coverage["items"].append(
+                {
+                    "term": term,
+                    "requirementIds": requirement_ids,
+                    "factIds": fact_ids[:KEYWORD_FACT_LIMIT] if confirmed[term] else [],
+                }
+            )
+        if not confirmed[term] and len(unverified) < KEYWORD_LIMIT:
+            unverified.append(
+                {
+                    "term": term,
+                    "requirementIds": requirement_ids,
+                    "factIds": fact_ids[:KEYWORD_FACT_LIMIT],
+                    "status": "mentioned_unverified" if fact_ids else "absent",
+                }
+            )
+    return coverage, unverified
+
+
+def _add_keyword_details(result, items, unverified):
+    remaining = PAYLOAD_LIMIT - len(encode_result(result))
+    coverage = result["keywordCoverage"]
+    # Keep the existing match and cards ahead of optional keyword details.
+    for target, rows in (
+        (result["unverifiedKeywords"], unverified),
+        (coverage["items"], items),
+    ):
+        for row in rows:
+            size = len(encode_result(row)) + bool(target)
+            if size > remaining:
+                coverage["truncated"] = True
+                break
+            target.append(row)
+            remaining -= size
+
+
 def match_requirements(arguments):
     requirements, coverage, scope_warning = _requirement_scope(
         arguments["requirements"], arguments.get("selectedRole", "")
@@ -436,7 +626,7 @@ def match_requirements(arguments):
         if credential:
             status = "unknown"
             warnings.append(
-                f"{requirement_id}의 학력·자격 또는 연차는 원본 자료로 확인하세요."
+                f"{requirement_id}의 학력·자격 또는 연차는 원본 자료 확인이 필요합니다."
             )
         elif not terms:
             status = "unknown"
@@ -470,10 +660,12 @@ def match_requirements(arguments):
             recommendations.append(
                 {
                     "requirementId": requirement_id,
-                    "action": "관련 프로젝트에서 직접 수행한 일과 결과를 확인해 근거로 추가하세요. "
-                    "확인할 경험이 없으면 이 요건을 충족한다고 쓰지 마세요.",
+                    "action": "이 요건에는 관련 프로젝트에서 직접 수행한 일과 결과의 추가 근거가 필요합니다.",
                 }
             )
+    keyword_coverage, unverified = _keyword_report(
+        requirements, facts, coverage["scope"]
+    )
     result = {
         "requirements": matches,
         "gaps": gaps,
@@ -481,6 +673,9 @@ def match_requirements(arguments):
         "warnings": warnings,
         "cards": [],
         "coverage": coverage,
+        "keywordCoverage": keyword_coverage | {"items": []},
+        "unverifiedKeywords": [],
     }
     _add_cards(result, card_sources)
+    _add_keyword_details(result, keyword_coverage["items"], unverified)
     return result

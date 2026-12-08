@@ -89,7 +89,7 @@ jobs:
           python scripts/mcp_smoke.py --golden tests/fixtures/mcp/expected.json
           docker run -d --name careerproof-mcp-offline --network none --read-only --cap-drop ALL --security-opt no-new-privileges --memory 512m --cpus 2 \
             --mount "type=bind,source=$GITHUB_WORKSPACE/scripts/mcp_smoke.py,target=/review/scripts/mcp_smoke.py,readonly" \
-            --mount "type=bind,source=$GITHUB_WORKSPACE/tests/fixtures/mcp,target=/review/tests/fixtures/mcp,readonly" careerproof-mcp:verify
+            --mount "type=bind,source=$GITHUB_WORKSPACE/tests/fixtures,target=/review/tests/fixtures,readonly" careerproof-mcp:verify
           for attempt in $(seq 1 30); do
             if docker exec careerproof-mcp-offline python -c 'import urllib.request as u; u.urlopen("http://127.0.0.1:8000/health", timeout=1).close()'; then
               break

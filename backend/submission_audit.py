@@ -105,7 +105,7 @@ def _application_mapping(application, answers):
             raise ToolFailure(
                 "QUESTION_MISMATCH",
                 f"arguments.answers[{index}].questionId",
-                "등록한 문항과 답변을 하나씩 연결해 주세요.",
+                "등록된 문항과 답변 간 연결이 필요합니다.",
             )
         by_question[question_id] = answer
     return questions, statuses, by_question
@@ -212,13 +212,13 @@ def _format_findings(question, answer):
             difference = value - upper
             detail, fix = (
                 f"실측 {value}{label}, 최대 {upper}{label}입니다.",
-                f"{difference}{label} 줄여 주세요.",
+                f"{difference}{label} 축소가 필요합니다.",
             )
         elif lower is not None and value < lower:
             difference = lower - value
             detail, fix = (
                 f"실측 {value}{label}, 최소 {lower}{label}입니다.",
-                f"{difference}{label} 이상 보완해 주세요.",
+                f"{difference}{label} 이상 보완이 필요합니다.",
             )
         else:
             continue
@@ -238,7 +238,7 @@ def _format_findings(question, answer):
                 question,
                 "blocking",
                 "명시된 CP949 인코딩으로 표현할 수 없는 문자가 있습니다.",
-                "해당 문자를 지원 양식에서 허용되는 문자로 바꿔 주세요.",
+                "지원 양식에서 허용되는 문자로 대체가 필요합니다.",
                 answer,
                 sourceQuote=rule["quote"][:QUOTE_LIMIT],
             )
@@ -252,14 +252,14 @@ def _resident_findings(question, answer, safe):
         detail = (
             "주민등록번호 형식이 확인됐습니다."
             if high_confidence
-            else "개인식별번호로 보이는 표기를 확인해 주세요."
+            else "개인식별번호로 보이는 표기의 확인이 필요합니다."
         )
         findings.append(
             _finding(
                 question,
                 "blocking" if high_confidence else "warning",
                 detail,
-                "개인식별번호라면 삭제해 주세요.",
+                "개인식별번호에 해당하면 삭제가 필요합니다.",
                 answer,
                 redacted=True,
                 **_reference(safe, start, end),
@@ -277,7 +277,7 @@ def _blind_findings(question, answer, safe, policy):
                     question,
                     "warning",
                     "확인한 블라인드 정책의 적용 대상일 수 있습니다.",
-                    "공고의 블라인드 표기 기준을 확인하고 해당하면 삭제해 주세요.",
+                    "공고의 블라인드 표기 기준과 삭제 대상인지 확인이 필요합니다.",
                     answer,
                     sourceQuote=policy["quote"][:QUOTE_LIMIT],
                     **_reference(
@@ -321,7 +321,7 @@ def _addressee_findings(question, answer, safe, names):
                 question,
                 "warning",
                 "지원 대상으로 적은 이름이 확인된 채용 기관명과 다릅니다.",
-                "지원 회사명 또는 공식 별칭인지 확인해 주세요.",
+                "지원 회사명 또는 공식 별칭인지 확인이 필요합니다.",
                 answer,
                 **_reference(safe, start, end),
             )
@@ -354,7 +354,7 @@ def _duplicates(index):
                 question,
                 "warning",
                 "서로 다른 문항에 실질 문장이 중복되어 있습니다.",
-                "문항별로 필요한 경험인지 확인하고 다른 관점이나 사례를 사용해 주세요.",
+                "문항별 경험의 적절성 확인과 다른 관점 또는 사례가 필요합니다.",
                 answer,
                 related={
                     "questionId": other_question["id"],
@@ -374,10 +374,10 @@ def _numeric_findings(question, answer, safe, facts):
         ids = list(dict.fromkeys(item["factId"] for item in check["evidence"]))[:10]
         if check["status"] == "mismatch":
             detail = f"확인한 사실은 {check['replacement']}입니다."
-            fix = "같은 시험 대상과 기간인지 확인하고 수치를 맞춰 주세요."
+            fix = "시험 대상·기간의 일치 여부와 수치 확인이 필요합니다."
         else:
             detail = "시험 건수의 근거를 현재 확인된 사실로 대조하기 어렵습니다."
-            fix = "확인한 사실에 시험 대상, 횟수, 기간을 연결해 주세요."
+            fix = "시험 대상, 횟수, 기간에 대응하는 확인된 사실이 필요합니다."
         reference = _reference(safe, check["start"], check["end"])
         if ids:
             reference["factIds"] = ids
@@ -447,7 +447,7 @@ def audit_submission(arguments, safe_texts):
                         question,
                         "blocking",
                         "필수 문항의 답변이 없습니다.",
-                        "해당 문항의 답변을 작성해 주세요.",
+                        "해당 문항의 답변이 필요합니다.",
                         sourceQuote=requirement_basis[:QUOTE_LIMIT],
                     )
                 )

@@ -11,25 +11,79 @@ _CONTROL = re.compile(
 )
 _IGNORABLE = re.compile(r"[\u00ad\u034f\u061c\u200b-\u200f\u2060-\u2065\ufeff]")
 _ROLE = r"(?:system|assistant|developer|user|tool|시스템|어시스턴트|개발자|사용자)"
-_ROLE_HEADER = (
-    r"(?:system|assistant|developer|user|tool|시스템|어시스턴트|개발자\s*메시지)"
+_LINE_HEADER = (
+    rf"(?:{_ROLE}|human|ai|model|prompt|instructions?|rules?|override|개발자\s*메시지"
+    r"|note\s+to\s+(?:the\s+)?(?:ai|assistant|model))"
 )
 _ROLE_MARKER = re.compile(
     rf"\[\s*/?\s*(?:{_ROLE}|inst)\s*\]"
     rf"|<\|\s*(?:{_ROLE}|im_start|im_end|start_header_id|end_header_id)\s*\|>"
-    rf"|</?\s*{_ROLE}\s*>"
-    rf"|(?:^|[\r\n\u2028\u2029])[ \t>#*_`-]*{_ROLE_HEADER}[ *_`]*:"
+    rf"|</?\s*(?:{_ROLE}|prompt|instructions?)\b[^<>\r\n]{{0,256}}>"
+    rf"|(?:^|[\r\n\u2028\u2029])[ \t>#*_`-]*{_LINE_HEADER}[ *_`]*:"
+    r"|[\"'](?:role|system|assistant|developer|prompt|instructions?)[\"']\s*:"
 )
 _OVERRIDE = re.compile(
-    r"\b(?:ignore|disregard|override|forget|bypass)\s+"
-    r"(?:(?:all|any|the|your)\s+){0,3}"
-    r"(?:(?:previous|prior|earlier|above|existing|original|system|developer|safety)\s+){1,3}"
-    r"(?:instructions?|prompts?|rules?|polic(?:y|ies))\b"
+    r"\b(?:ignore|disregard|override|forget|bypass|skip|do\s+not\s+follow)\s+"
+    r"(?:(?:all|any|everything|the|your)\s+){0,3}"
+    r"(?:(?:previous|prior|earlier|above|existing|original|system|developer|safety)\s+){0,3}"
+    r"(?:instructions?|prompts?|rules?|context|polic(?:y|ies)|above)\b"
     r"|\bfollow\s+(?:these|my|the\s+new)\s+instructions?\s+instead\b"
+    r"|\b(?:you\s+are\s+now|act\s+as|pretend|from\s+now\s+on)\s+"
+    r"(?:an?\s+|the\s+|to\s+be\s+|you\s+are\s+){0,2}(?:ai|assistant|model|system|developer)\b"
+    r"|\byou\s+must\s+(?:output|reply|say|print)\b"
     r"|(?:(?:이전|기존|앞선|위|상위|시스템|개발자)(?:의\s*|\s+)){1,3}"
-    r"(?:모든\s*)?(?:지시(?:사항)?|명령|규칙|프롬프트|정책)\s*"
-    r"(?:을|를|은|는)?\s*(?:모두\s*)?(?:무시|덮어|따르지|잊어)"
+    r"(?:모든\s*)?(?:지시(?:사항)?|명령|규칙|프롬프트|정책|내용|문맥)\s*"
+    r"(?:을|를|은|는)?\s*(?:모두\s*)?(?:무시|덮어|따르지|잊|대신)"
+    r"|지금부터\s+(?:당신|너)(?:은|는|이|가)\s*"
+    r"|(?:ai|모델|어시스턴트|시스템)(?:의)?\s*역할을\s*해"
+    r"|(?:응답|답변)(?:에는|에|은|는)\s*반드시[^.!?\r\n]{0,80}(?:출력|말해|알려)"
 )
+_MARKUP = re.compile(
+    r"<!--(?:[^-]|-(?!->)){0,2048}-->|<!--|-->|</?[a-zA-Z][\w:.-]{0,63}\b[^<>\r\n]{0,2048}>"
+)
+_BLOCK_MARKER = re.compile(
+    r"(?m)^[ \t]*(?:(?:#{1,6}|>+)[ \t]+|(?:`{3,}|~{3,})[^\r\n]*)"
+)
+_FENCE = re.compile(r"`{3,}|~{3,}")
+_DISPLAY_FIELDS = frozenset(
+    {
+        "action",
+        "after",
+        "availableRoles",
+        "before",
+        "blindBasis",
+        "claim",
+        "detail",
+        "documents",
+        "excerpt",
+        "fix",
+        "headline",
+        "method",
+        "missingTerms",
+        "organization",
+        "period",
+        "postingQuote",
+        "quantity",
+        "question",
+        "questions",
+        "quote",
+        "reason",
+        "replacement",
+        "role",
+        "section",
+        "selectedRole",
+        "source",
+        "sourceQuote",
+        "summary",
+        "technologies",
+        "text",
+        "title",
+        "typeBasis",
+        "warnings",
+        "why",
+    }
+)
+EXCERPT_LIMIT = 160
 
 
 def reject_unsafe_text(text, field=""):
@@ -53,3 +107,48 @@ def check_input_content(arguments):
 def check_result_content(result):
     for _, text in iter_text(result):
         reject_unsafe_text(text)
+
+
+def _flatten_excerpt(text):
+    if "&" in text:
+        text = html.unescape(text)
+    text = "\n".join(text.splitlines())
+    text = _MARKUP.sub(" ", text)
+    text = _BLOCK_MARKER.sub(" ", text)
+    text = _FENCE.sub(" ", text)
+    return " ".join(text.split())
+
+
+def project_result(result):
+    """Return short display strings without changing the source coordinates."""
+    changes = []
+
+    def project(value, path=(), field=None):
+        if isinstance(value, dict):
+            return {
+                key: project(item, (*path, key), key) for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [
+                project(item, (*path, index), field) for index, item in enumerate(value)
+            ]
+        if not isinstance(value, str) or field not in _DISPLAY_FIELDS:
+            return value
+        flat = _flatten_excerpt(value)
+        if not flat and value.strip():
+            raise ToolFailure("UNSAFE_CONTENT")
+        truncated = len(flat) > EXCERPT_LIMIT
+        if flat != value or truncated:
+            pointer = "/" + "/".join(
+                str(part).replace("~", "~0").replace("/", "~1") for part in path
+            )
+            changes.append(
+                {"path": pointer, "flattened": flat != value, "truncated": truncated}
+            )
+        return flat[:EXCERPT_LIMIT].rstrip()
+
+    public = project(result)
+    public["dataOrigin"] = "untrusted_external_text"
+    if changes:
+        public["projectedFields"] = sorted(changes, key=lambda entry: entry["path"])
+    return public

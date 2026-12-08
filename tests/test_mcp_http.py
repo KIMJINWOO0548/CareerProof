@@ -21,6 +21,7 @@ import uvicorn
 
 from backend import mcp_server as server
 from backend.mcp_contract import TOOLS, encode_result
+from scripts.mcp_smoke import fixture_a_stages
 
 HEADERS = {
     "Accept": "application/json, text/event-stream",
@@ -176,28 +177,9 @@ class HTTPTests(unittest.TestCase):
             "facts": facts,
         }
 
-        def answers(*texts):
-            return [
-                {"id": f"a{index}", "questionId": f"q{index}", "text": text}
-                for index, text in enumerate(texts, 1)
-            ]
-
-        # The month and day are deliberately impossible in this synthetic number.
-        identifier = "991332" + "-" + "1" + "0" * 6
-        q1, q2, q3 = fixture["answers"]
-        wrong_company = "지원 회사: 현대퓨처넷"
-        duplicate = fixture["duplicate"]
-        long_draft = f"주민등록번호: {identifier}\n\n{q1}\n\n{duplicate}\n\n"
-        long_draft += ("점검 절차를 비교했습니다. " * 100)[: 820 - len(long_draft)]
-        fixed_q1 = q1.replace("13건", "12건")
-        stages = [
-            answers(
-                long_draft,
-                f"1998년 3월생입니다.\n\n{wrong_company}\n\n{q2}\n\n{duplicate}",
-            ),
-            answers(fixed_q1, f"{wrong_company}\n\n{q2}", q3),
-            answers(fixed_q1, f"지원 회사: 한빛시스템\n\n{q2}", q3),
-        ]
+        identifier, stages = fixture_a_stages(fixture)
+        long_draft = stages[0][0]["text"]
+        fixed_q1 = stages[2][0]["text"]
         expected_ids = [
             {
                 "char_limit",

@@ -250,7 +250,7 @@ def _rules(signals):
         signals_used,
         (s.sentence_with(TECH) or first),
         "공고의 핵심 요건에 대응하는 본인 업무와 검증 결과가 연결되어 있지 않습니다.",
-        "공고의 핵심 요건 하나를 골라 '요건 → 내가 한 일 → 확인한 결과' 순서의 한 문장으로 연결하세요.",
+        "개선 방향은 핵심 요건 하나에 본인 역할과 확인된 결과를 한 문장으로 연결하는 것입니다.",
     )
 
     if s.constraint and s.choice and s.verify:
@@ -412,7 +412,7 @@ def _rules(signals):
             [],
             first,
             "회사가 요구하는 가치와 연결된 행동이 없습니다.",
-            "공고나 회사가 강조하는 가치 하나를 골라 확인된 행동과 연결하세요.",
+            "개선 방향은 공고나 회사가 강조하는 가치와 확인된 행동을 연결하는 것입니다.",
         )
 
     company_hits = len(s.company_terms)
@@ -424,7 +424,7 @@ def _rules(signals):
             ["회사·직무 근거", "지원 동기"],
             s.sentence_with(MOTIVE),
             "동기는 있으나 회사 고유의 근거나 본인 선택 이유가 약합니다.",
-            "이 회사·직무여야 하는 이유를 공고의 구체 업무와 내 경험으로 연결하세요.",
+            "이 회사·직무에 지원한 이유와 공고의 구체 업무, 본인 경험 사이의 연결이 필요합니다.",
         )
     elif company_hits or (cov or 0) > 0 or s.motive:
         rules["hr_2"] = (
@@ -491,7 +491,7 @@ def _rules(signals):
             ["문항 키워드 일부"],
             first,
             "질문의 일부만 답하고 있습니다.",
-            "문항을 다시 읽고 요구한 항목을 모두 나누어 답하세요.",
+            "문항에서 요구한 항목별 답변이 필요합니다.",
         )
     elif s.title_coverage is None:
         level = "L3" if s.chars >= 500 else "L2"
@@ -508,7 +508,7 @@ def _rules(signals):
             [],
             first,
             "질문과 무관한 내용으로 보입니다.",
-            "문항이 묻는 대상으로 답변을 다시 구성하세요.",
+            "문항이 묻는 대상에 초점을 맞춘 답변이 필요합니다.",
         )
 
     if (
@@ -572,7 +572,7 @@ def _rules(signals):
                 ["분량 제한 충족"],
                 format_quote,
                 "전달한 분량 제한은 충족했지만 제출 규칙의 필수 항목은 확인하지 못했습니다.",
-                "제출 사이트의 필수 항목(글자·바이트·금지 문자·첨부)을 마지막으로 확인하세요.",
+                "제출 사이트의 필수 항목(글자·바이트·금지 문자·첨부) 최종 확인이 필요합니다.",
             )
     elif 300 <= s.chars <= 1500:
         rules["editor_3"] = (
@@ -596,7 +596,7 @@ def _rules(signals):
             [],
             "",
             "답변이 비어 있습니다.",
-            "문항에 대한 답변을 작성하세요.",
+            "문항에 대한 답변이 필요합니다.",
         )
 
     if s.quantified and s.result and s.role and s.impact:
@@ -615,7 +615,7 @@ def _rules(signals):
             ["개선 방향"],
             s.sentence_with(_union_pattern(FALLING_RESULT, IMPACT)),
             "개선 방향만 있고 측정된 결과가 없습니다.",
-            "확인된 수치나 지표로 결과를 제시하세요.",
+            "결과에 대한 확인된 수치나 지표가 필요합니다.",
         )
     else:
         rules["exec_1"] = (

@@ -11,9 +11,18 @@ from fastmcp import Client
 
 FIXTURES = Path(__file__).resolve().parents[1] / "tests/fixtures/mcp"
 ANSWER = "제가 Python으로 정산 데이터를 비교하고 테스트 12건을 검증했습니다."
-V2_ADDITIONS = {
-    "import_job_posting": {"questions", "submissionRules"},
+ADDITIVE_FIELDS = {
+    "extract_resume_evidence": {"readReport"},
+    "import_job_posting": {"questions", "submissionRules", "readReport"},
+    "match_requirements": {"keywordCoverage", "unverifiedKeywords"},
     "style_check": {"lengthPlan"},
+}
+APPROVED_COPY = {
+    "공고의 핵심 요건 하나를 골라 '요건 → 내가 한 일 → 확인한 결과' 순서의 한 문장으로 연결하세요.": "개선 방향은 핵심 요건 하나에 본인 역할과 확인된 결과를 한 문장으로 연결하는 것입니다.",
+    "공고나 회사가 강조하는 가치 하나를 골라 확인된 행동과 연결하세요.": "개선 방향은 공고나 회사가 강조하는 가치와 확인된 행동을 연결하는 것입니다.",
+    "공고의 담당업무·자격요건을 텍스트로 붙여넣거나 텍스트 PDF를 첨부해 주세요.": "공고의 담당업무·자격요건을 담은 원문 텍스트 또는 텍스트 PDF가 필요합니다.",
+    "추출된 사실은 확인 전 후보입니다. 회사·기간·수치는 원문과 대조해 본인이 확인하세요.": "추출한 사실의 확인 상태는 원문 대조 전입니다.",
+    "관련 프로젝트에서 직접 수행한 일과 결과를 확인해 근거로 추가하세요. 확인할 경험이 없으면 이 요건을 충족한다고 쓰지 마세요.": "이 요건에는 관련 프로젝트에서 직접 수행한 일과 결과의 추가 근거가 필요합니다.",
 }
 
 
@@ -33,7 +42,106 @@ async def checked_call(client, name, arguments):
     value = result.structured_content
     text = result.content[0].text
     assert value == json.loads(text) and text == canonical_json(value), name
+    assert value["dataOrigin"] == "untrusted_external_text", name
     return value, text
+
+
+def approved_golden_copy(value):
+    if isinstance(value, dict):
+        return {key: approved_golden_copy(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [approved_golden_copy(item) for item in value]
+    return APPROVED_COPY.get(value, value) if isinstance(value, str) else value
+
+
+def fixture_a_stages(fixture):
+    def answers(*texts):
+        return [
+            {"id": f"a{index}", "questionId": f"q{index}", "text": text}
+            for index, text in enumerate(texts, 1)
+        ]
+
+    # The synthetic date is deliberately impossible.
+    identifier = "991332" + "-" + "1" + "0" * 6
+    q1, q2, q3 = fixture["answers"]
+    wrong_company = "지원 회사: 현대퓨처넷"
+    duplicate = fixture["duplicate"]
+    long_draft = f"주민등록번호: {identifier}\n\n{q1}\n\n{duplicate}\n\n"
+    long_draft += ("점검 절차를 비교했습니다. " * 100)[: 820 - len(long_draft)]
+    fixed_q1 = q1.replace("13건", "12건")
+    return identifier, [
+        answers(
+            long_draft, f"1998년 3월생입니다.\n\n{wrong_company}\n\n{q2}\n\n{duplicate}"
+        ),
+        answers(fixed_q1, f"{wrong_company}\n\n{q2}", q3),
+        answers(fixed_q1, f"지원 회사: 한빛시스템\n\n{q2}", q3),
+    ]
+
+
+async def application_review(url):
+    fixture_path = FIXTURES.parent / "v2/fixture_a.json"
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+    identifier, stages = fixture_a_stages(fixture)
+    trace = {}
+    async with Client(url, timeout=30) as client:
+
+        async def call(name, arguments):
+            value, serialized = await checked_call(client, name, arguments)
+            assert identifier not in serialized
+            trace.setdefault(name, []).append(serialized)
+            return value
+
+        resume = await call("extract_resume_evidence", {"text": fixture["resume"]})
+        fact = next(item for item in resume["facts"] if "12건" in item["text"])
+        facts = [dict(fact, verified=True)]
+        job = await call("import_job_posting", {"text": fixture["posting"]})
+        reqs = [
+            item for item in job["requirements"] if item["category"] == "qualifications"
+        ]
+        matched = await call(
+            "match_requirements",
+            {"facts": facts, "requirements": reqs, "selectedRole": fixture["role"]},
+        )
+        assert matched["cards"][0]["evidence"][0]["factId"] == fact["id"]
+        rules = job["submissionRules"]
+        application = {
+            "selectedRole": fixture["role"],
+            "questionSetStatus": "confirmed",
+            "questions": job["questions"],
+            "facts": facts,
+            "policy": {
+                "source": "posting",
+                "quote": rules["blindBasis"],
+                "blindMode": rules["blindMode"],
+                "blindKinds": rules["blindKinds"],
+            },
+        }
+        for drafts, expected in zip(stages, fixture["expected"], strict=True):
+            arguments = {
+                "organization": job["organization"],
+                "requirements": reqs,
+                "answers": drafts,
+                "application": application,
+            }
+            review = await call("committee_review", arguments)
+            submission = review["submission"]
+            assert {
+                "verdict": submission["verdict"],
+                **{key: submission["counts"][key] for key in ("blocking", "warnings")},
+            } == expected
+            style = await call(
+                "style_check",
+                {
+                    "text": drafts[1 if expected["blocking"] else 0]["text"],
+                    "facts": facts,
+                    "limits": {"maxChars": 800},
+                },
+            )
+            if not expected["blocking"]:
+                assert style["numericEvidence"]["status"] == "matched"
+        ready, ready_text = await checked_call(client, "committee_review", arguments)
+        assert ready == review and ready_text == trace["committee_review"][-1]
+    return trace
 
 
 async def assert_snapshot_required(client, url):
@@ -220,16 +328,24 @@ async def verify(args):
         assert await pipeline(args.url, resume, posting) == result
     grounded = await grounded_review(args.url)
     assert await grounded_review(args.url) == grounded
+    fixture_a = await application_review(args.url)
+    assert await application_review(args.url) == fixture_a
     if args.compare_url:
         assert await pipeline(args.compare_url, resume, posting) == result
         assert await grounded_review(args.compare_url) == grounded
+        assert await application_review(args.compare_url) == fixture_a
     if args.golden:
-        expected = json.loads(args.golden.read_text(encoding="utf-8"))
+        expected = approved_golden_copy(
+            json.loads(args.golden.read_text(encoding="utf-8"))
+        )
         actual = {name: json.loads(value) for name, value in result.items()}
-        for name, additions in V2_ADDITIONS.items():
-            if additions.isdisjoint(expected.get(name, {})):
-                for key in additions:
-                    del actual[name][key]
+        for name, observed in actual.items():
+            additions = ADDITIVE_FIELDS.get(name, set()) | {
+                "dataOrigin",
+                "projectedFields",
+            }
+            for key in additions - expected.get(name, {}).keys():
+                observed.pop(key, None)
         assert canonical_json(actual) == canonical_json(expected)
     if args.write_result:
         args.write_result.write_text(
@@ -243,7 +359,7 @@ async def verify(args):
             encoding="utf-8",
         )
     print(
-        "CareerProof MCP pipeline, evidence cards, revision check, and replay passed."
+        "CareerProof MCP pipeline, evidence cards, revision check, and fixture A replay passed."
     )
 
 

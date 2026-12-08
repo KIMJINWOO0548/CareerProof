@@ -27,20 +27,20 @@ _OUTPUT_VALIDATORS = {
     tool["name"]: Draft202012Validator(tool["outputSchema"]) for tool in TOOLS
 }
 _MESSAGES = {
-    "INVALID_ARGUMENT": "필드 형식과 필수 입력을 확인해 주세요.",
-    "LIMIT_EXCEEDED": "처리 한도를 넘었습니다. 입력을 나누어 주세요.",
+    "INVALID_ARGUMENT": "필드 형식 또는 필수 입력이 계약과 다릅니다.",
+    "LIMIT_EXCEEDED": "처리 한도를 넘었습니다. 입력 분할이 필요합니다.",
     "DUPLICATE_ID": "한 목록에 같은 ID를 두 번 넣을 수 없습니다.",
-    "INVALID_FILE": "첨부 파일의 형식과 내용을 확인해 주세요.",
-    "ENCRYPTED_FILE": "암호가 없는 파일이나 원문 텍스트를 보내 주세요.",
-    "NO_TEXT": "추출할 문자를 찾지 못했습니다. 원문 텍스트를 보내 주세요.",
-    "SNAPSHOT_REQUIRED": "공고의 담당업무·자격요건을 텍스트로 붙여넣거나 텍스트 PDF를 첨부해 주세요.",
-    "NO_REQUIREMENTS": "섹션 제목을 포함한 공고 원문을 보내 주세요.",
-    "NO_FACTS": "비교할 사실이 없습니다. 이력서 원문 또는 사실 후보를 보완해 주세요.",
-    "QUESTION_MISMATCH": "초안의 답변 ID와 선택한 문항 ID를 다시 연결해 주세요.",
-    "UNSAFE_CONTENT": "입력 내용의 검토를 보류했습니다. 해당 입력을 확인하고 정리한 본문을 보내 주세요.",
-    "OUTPUT_TOO_LARGE": "응답 한도를 넘었습니다. 입력을 나누어 주세요.",
-    "TIMEOUT": "처리 시간이 초과되었습니다. 같은 입력으로 한 번 다시 시도해 주세요.",
-    "UNAVAILABLE": "도구를 실행할 수 없습니다. 잠시 후 한 번 다시 시도해 주세요.",
+    "INVALID_FILE": "첨부 파일의 형식과 내용이 일치하지 않거나 지원 범위를 벗어났습니다.",
+    "ENCRYPTED_FILE": "암호가 없는 파일 또는 원문 텍스트가 필요합니다.",
+    "NO_TEXT": "추출할 문자를 찾지 못했습니다. 원문 텍스트가 필요합니다.",
+    "SNAPSHOT_REQUIRED": "공고의 담당업무·자격요건을 담은 원문 텍스트 또는 텍스트 PDF가 필요합니다.",
+    "NO_REQUIREMENTS": "섹션 제목을 포함한 공고 원문이 필요합니다.",
+    "NO_FACTS": "비교할 사실이 없습니다. 이력서 원문 또는 사실 후보가 필요합니다.",
+    "QUESTION_MISMATCH": "초안의 답변 ID와 선택한 문항 ID가 연결되지 않았습니다.",
+    "UNSAFE_CONTENT": "자료의 검토를 보류했습니다. 확인을 마친 본문이 필요합니다.",
+    "OUTPUT_TOO_LARGE": "응답 한도를 넘었습니다. 입력 분할이 필요합니다.",
+    "TIMEOUT": "처리 시간이 초과되었습니다.",
+    "UNAVAILABLE": "도구를 사용할 수 없는 상태입니다.",
 }
 _UPPER_BOUNDS = frozenset({"maxLength", "maxItems", "maxProperties", "maximum"})
 _BODY_FIELDS = frozenset({"text", "resumeText", "html", "documentBase64"})

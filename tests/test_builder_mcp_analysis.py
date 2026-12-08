@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import patch
 
+from backend.mcp_content_guard import project_result
 from backend.mcp_contract import ToolFailure, validate_input, validate_result
 from backend.requirement_match import match_requirements
 from backend.rubric_review import ROLES, committee_review
@@ -106,7 +107,7 @@ class MatchingTests(unittest.TestCase):
         )
         self.assertEqual(extracted, embedded)
         self.assertEqual("partial", embedded["requirements"][0]["status"])
-        validate_result("match_requirements", embedded)
+        validate_result("match_requirements", project_result(embedded))
 
     def test_verified_mention_alone_is_partial(self):
         result = match_requirements(
@@ -159,7 +160,7 @@ class ReviewTests(unittest.TestCase):
         with patch("backend.rubric_review._rules", return_value=l2_rules):
             result = committee_review({"answers": [{"id": "a", "text": "답변."}]})
         self.assertEqual({"value": 40, "max": 100}, result["total"])
-        validate_result("committee_review", result)
+        validate_result("committee_review", project_result(result))
 
     def test_limits_apply_to_each_answer(self):
         result = committee_review(
@@ -186,7 +187,7 @@ class ReviewTests(unittest.TestCase):
             for i, length in enumerate((12000, 12000, 12000, 3994, 1, 1, 1, 1, 1, 1))
         ]
         validate_input(name, {"answers": answers})
-        validate_result(name, committee_review({"answers": answers}))
+        validate_result(name, project_result(committee_review({"answers": answers})))
         oversized = [
             [{"id": str(i), "text": "한"} for i in range(11)],
             [{"id": "a", "text": "한" * 12001}],
@@ -243,7 +244,7 @@ class StyleTests(unittest.TestCase):
             "facts": [fact("Python 개발", f"f{i}") for i in range(40)],
         }
         validate_input(name, arguments)
-        validate_result(name, style_check(arguments))
+        validate_result(name, project_result(style_check(arguments)))
         for update in (
             {"text": arguments["text"] + "한"},
             {"facts": [*arguments["facts"], fact("Java 개발", "f40")]},
@@ -258,14 +259,14 @@ class NumericEvidenceTests(unittest.TestCase):
 
     def check(self, text, *facts):
         result = style_check({"text": text, "facts": list(facts)})
-        validate_result("style_check", result)
+        validate_result("style_check", project_result(result))
         return result["numericEvidence"]
 
     def test_verified_count_correction_survives_short_draft_abstention(self):
         source = fact(self.SOURCE, "f12") | {"page": 1}
         draft = self.SOURCE.replace("12건", "13건")
         result = style_check({"text": draft, "facts": [source]})
-        validate_result("style_check", result)
+        validate_result("style_check", project_result(result))
         self.assertTrue(result["abstain"])
         self.assertEqual([], result["highlights"])
         numeric = result["numericEvidence"]

@@ -6,6 +6,9 @@ import subprocess
 import threading
 import zipfile
 import zlib
+from collections import Counter, defaultdict
+from itertools import pairwise
+from math import isfinite
 from pathlib import PurePosixPath
 from xml.etree import ElementTree
 
@@ -18,6 +21,8 @@ TEXT_LIMIT = 100_000
 PDF_PAGE_LIMIT = 30
 PDF_BBOX_LIMIT = 10 * 1024**2
 PDF_MIN_WORD_SIDE = 2.0  # Points at Poppler's default 72 dpi.
+PDF_THIN_TEXT_CHARS = 20
+PDF_COLUMN_GAP = re.compile(r"\S {4,}\S")
 ZIP_MEMBER_LIMIT = 1_000
 ZIP_EXPANSION_LIMIT = 20 * 1024**2
 DOCUMENT_FIELD = "arguments.documentBase64"
@@ -76,7 +81,23 @@ def _poppler(command, content, stdout_limit):
     return status, output["stdout"], output["stderr"]
 
 
-def _check_pdf_text_geometry(content):
+def _geometry_signals(rows):
+    aligned = Counter()
+    for words in rows.values():
+        words.sort()
+        # A wide gap recurring in separate rows is consistent with a column.
+        aligned.update(
+            {
+                round(left / 6)
+                for (_, right), (left, _) in pairwise(words)
+                if left - right >= 24
+            }
+        )
+    columns = sum(count >= 3 for count in aligned.values())
+    return {"columns": bool(columns), "table": columns >= 2}
+
+
+def _check_pdf_text_geometry(content, geometry=None):
     """Hold PDFs with substantive text in unusually small word boxes."""
     status, bounds, _ = _poppler(
         ["pdftotext", "-enc", "UTF-8", "-bbox", "-", "-"], content, PDF_BBOX_LIMIT
@@ -85,26 +106,38 @@ def _check_pdf_text_geometry(content):
         raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD)
     try:
         page = 1
+        rows = defaultdict(list)
         for _, node in ElementTree.iterparse(io.BytesIO(bounds), events=("end",)):
             tag = node.tag.rsplit("}", 1)[-1]
             if tag == "page":
+                if geometry is not None and rows:
+                    geometry[page] = _geometry_signals(rows)
+                    rows.clear()
                 page += 1
-            elif tag == "word" and sum(char.isalnum() for char in node.text or "") >= 3:
+            elif tag == "word":
+                substantive = sum(char.isalnum() for char in node.text or "") >= 3
+                if not substantive and geometry is None:
+                    node.clear()
+                    continue
                 left, top, right, bottom = (
                     float(node.attrib[key]) for key in ("xMin", "yMin", "xMax", "yMax")
                 )
-                if min(right - left, bottom - top) < PDF_MIN_WORD_SIDE:
+                if not all(map(isfinite, (left, top, right, bottom))):
+                    raise ValueError
+                if substantive and min(right - left, bottom - top) < PDF_MIN_WORD_SIDE:
                     raise ToolFailure(
                         "UNSAFE_CONTENT",
                         DOCUMENT_FIELD,
-                        f"PDF {page}쪽에 판독하기 어려운 글자가 있습니다. 확인한 원문을 보내 주세요.",
+                        f"PDF {page}쪽에 판독하기 어려운 글자가 있습니다. 확인 가능한 원문이 필요합니다.",
                     )
+                if geometry is not None:
+                    rows[round(top / 3)].append((left, right))
             node.clear()
     except (ElementTree.ParseError, KeyError, ValueError):
         raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD) from None
 
 
-def _pdf_pages(content, *, layout=False):
+def _pdf_pages(content, *, layout=False, geometry=None):
     status, metadata, errors = _poppler(["pdfinfo", "-"], content, 32_768)
     if b"incorrect password" in errors.lower() or re.search(
         rb"^Encrypted:[ \t]+yes\b", metadata, re.MULTILINE
@@ -135,7 +168,7 @@ def _pdf_pages(content, *, layout=False):
     if len(pages) != page_count:
         raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD)
     if any(page.strip() for page in pages):
-        _check_pdf_text_geometry(content)
+        _check_pdf_text_geometry(content, geometry)
     return list(enumerate(pages, 1))
 
 
@@ -253,7 +286,7 @@ def _xml_pages(content, kind):
 
 
 def read_pages(
-    filename: str, content: bytes, *, pdf_layout: bool = False
+    filename: str, content: bytes, *, pdf_layout: bool = False, geometry=None
 ) -> list[tuple[int | None, str]]:
     if (
         not filename
@@ -270,7 +303,7 @@ def read_pages(
         raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD)
 
     if kind == ".pdf" and content.startswith(b"%PDF-"):
-        pages = _pdf_pages(content, layout=pdf_layout)
+        pages = _pdf_pages(content, layout=pdf_layout, geometry=geometry)
     elif kind in {".docx", ".hwpx"} and content.startswith(b"PK\x03\x04"):
         pages = _xml_pages(content, kind)
     elif kind == ".txt" and not content.startswith((b"%PDF-", b"PK\x03\x04")):
@@ -297,3 +330,104 @@ def read_pages(
     reject_unsafe_text(extracted, DOCUMENT_FIELD)
     reject_identifiers(extracted, DOCUMENT_FIELD)
     return pages
+
+
+def _read_signal(value):
+    if value is None:
+        return "not_evaluated"
+    return "suspected" if value else "not_detected"
+
+
+def _combined_signal(signals):
+    if "suspected" in signals:
+        return "suspected"
+    if signals and all(signal == "not_detected" for signal in signals):
+        return "not_detected"
+    return "not_evaluated"
+
+
+def _glyph_ratio(replacements, nonblank):
+    return round(replacements / nonblank, 6) if nonblank else None
+
+
+def read_report(
+    source_kind,
+    pages,
+    *,
+    geometry=None,
+    omitted=(),
+    partial=(),
+    parsed=None,
+    html_table=None,
+):
+    """Report what the parser received and which PDF pages reached the engine."""
+    geometry = geometry or {}
+    entries, warnings = [], []
+    extracted = nonblank = replacements = parsed_pages = 0
+    for page, text in pages:
+        chars = sum(not char.isspace() for char in text)
+        glyphs = text.count("\ufffd")
+        extracted += len(text)
+        nonblank += chars
+        replacements += glyphs
+        if page is None:
+            continue
+
+        columns = page in omitted or geometry.get(page, {}).get("columns")
+        layout = {
+            "columns": _read_signal(columns),
+            "table": _read_signal(geometry.get(page, {}).get("table")),
+        }
+        scan = _read_signal(chars < PDF_THIN_TEXT_CHARS)
+        if not chars:
+            status = "no_text"
+            warnings.append({"code": "NO_TEXT_LAYER", "page": page})
+        elif page in omitted:
+            status = "layout_uncertain"
+        else:
+            if parsed is None or page in parsed:
+                parsed_pages += 1
+            status = (
+                "partial"
+                if page in partial
+                else "layout_uncertain"
+                if columns
+                else "read"
+            )
+        if page in omitted or page in partial:
+            warnings.append({"code": "EXTRACTION_PARTIAL", "page": page})
+        elif status == "layout_uncertain":
+            warnings.append({"code": "LAYOUT_UNCERTAIN", "page": page})
+        if chars and scan == "suspected":
+            warnings.append({"code": "THIN_TEXT_LAYER", "page": page})
+        if glyphs and glyphs * 20 >= chars:
+            warnings.append({"code": "REPLACEMENT_GLYPHS", "page": page})
+        entries.append(
+            {
+                "page": page,
+                "extractedChars": len(text),
+                "replacementGlyphRatio": _glyph_ratio(glyphs, chars),
+                "layout": layout,
+                "scan": scan,
+                "status": status,
+            }
+        )
+    if replacements and replacements * 20 >= nonblank:
+        warnings.append({"code": "REPLACEMENT_GLYPHS"})
+    summary_layout = {
+        kind: _combined_signal([entry["layout"][kind] for entry in entries])
+        for kind in ("columns", "table")
+    }
+    if html_table is not None:
+        summary_layout["table"] = _read_signal(html_table)
+    return {
+        "sourceKind": source_kind,
+        "pageCount": len(entries) if source_kind == "pdf" else None,
+        "extractedChars": extracted,
+        "parsedPageCount": parsed_pages if source_kind == "pdf" else None,
+        "replacementGlyphRatio": _glyph_ratio(replacements, nonblank),
+        "layout": summary_layout,
+        "scan": _combined_signal([entry["scan"] for entry in entries]),
+        "pages": entries,
+        "warnings": warnings,
+    }

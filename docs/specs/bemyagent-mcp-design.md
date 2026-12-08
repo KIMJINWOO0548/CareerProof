@@ -89,7 +89,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
 ```json
 {
   "name": "extract_resume_evidence",
-  "description": "이력서 원문 또는 첨부 문서에서 사실 후보와 출처를 추출합니다. 회사·기간·수치는 지원자가 확인한 뒤 사용하세요.",
+  "description": "이력서 원문 또는 첨부 문서에서 사실 후보와 출처를 추출합니다. 사실 후보의 초기 상태는 미확인입니다.",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -107,6 +107,232 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
+      "dataOrigin": {
+        "type": "string",
+        "const": "untrusted_external_text"
+      },
+      "projectedFields": {
+        "type": "array",
+        "maxItems": 4096,
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "flattened": {
+              "type": "boolean"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "path",
+            "flattened",
+            "truncated"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "readReport": {
+        "type": "object",
+        "properties": {
+          "sourceKind": {
+            "enum": [
+              "text",
+              "html",
+              "pdf",
+              "txt",
+              "docx",
+              "hwpx"
+            ],
+            "type": "string"
+          },
+          "pageCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 30
+          },
+          "extractedChars": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "parsedPageCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 30
+          },
+          "replacementGlyphRatio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1
+          },
+          "layout": {
+            "type": "object",
+            "properties": {
+              "columns": {
+                "enum": [
+                  "suspected",
+                  "not_detected",
+                  "not_evaluated"
+                ],
+                "type": "string"
+              },
+              "table": {
+                "enum": [
+                  "suspected",
+                  "not_detected",
+                  "not_evaluated"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "columns",
+              "table"
+            ],
+            "additionalProperties": false
+          },
+          "scan": {
+            "enum": [
+              "suspected",
+              "not_detected",
+              "not_evaluated"
+            ],
+            "type": "string"
+          },
+          "pages": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "type": "object",
+              "properties": {
+                "page": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 30
+                },
+                "extractedChars": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "replacementGlyphRatio": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "layout": {
+                  "type": "object",
+                  "properties": {
+                    "columns": {
+                      "enum": [
+                        "suspected",
+                        "not_detected",
+                        "not_evaluated"
+                      ],
+                      "type": "string"
+                    },
+                    "table": {
+                      "enum": [
+                        "suspected",
+                        "not_detected",
+                        "not_evaluated"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "columns",
+                    "table"
+                  ],
+                  "additionalProperties": false
+                },
+                "scan": {
+                  "enum": [
+                    "suspected",
+                    "not_detected",
+                    "not_evaluated"
+                  ],
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "read",
+                    "no_text",
+                    "partial",
+                    "layout_uncertain"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "page",
+                "extractedChars",
+                "replacementGlyphRatio",
+                "layout",
+                "scan",
+                "status"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "maxItems": 91,
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "LAYOUT_UNCERTAIN",
+                    "EXTRACTION_PARTIAL",
+                    "NO_TEXT_LAYER",
+                    "THIN_TEXT_LAYER",
+                    "REPLACEMENT_GLYPHS"
+                  ],
+                  "type": "string"
+                },
+                "page": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 30
+                }
+              },
+              "required": [
+                "code"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "sourceKind",
+          "pageCount",
+          "extractedChars",
+          "parsedPageCount",
+          "replacementGlyphRatio",
+          "layout",
+          "scan",
+          "pages",
+          "warnings"
+        ],
+        "additionalProperties": false
+      },
       "profile": {
         "type": "object",
         "properties": {"headline":{"type":"string","minLength":0,"maxLength":200},"summary":{"type":"string","minLength":0,"maxLength":4000}},
@@ -132,7 +358,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "facts": {"type":"array","minItems":0,"maxItems":120,"items":{"$ref":"#/$defs/Candidate"}},
       "warnings": {"$ref":"#/$defs/Warnings"}
     },
-    "required": ["profile","entries","facts","warnings"],
+    "required": ["profile","entries","facts","warnings","dataOrigin","readReport"],
     "additionalProperties": false,
     "$defs": {
       "FactSection": {"type":"string","enum":["summary","experience","education","projects","skills","other"]},
@@ -187,6 +413,232 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
+      "dataOrigin": {
+        "type": "string",
+        "const": "untrusted_external_text"
+      },
+      "projectedFields": {
+        "type": "array",
+        "maxItems": 4096,
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "flattened": {
+              "type": "boolean"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "path",
+            "flattened",
+            "truncated"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "readReport": {
+        "type": "object",
+        "properties": {
+          "sourceKind": {
+            "enum": [
+              "text",
+              "html",
+              "pdf",
+              "txt",
+              "docx",
+              "hwpx"
+            ],
+            "type": "string"
+          },
+          "pageCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 30
+          },
+          "extractedChars": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "parsedPageCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 30
+          },
+          "replacementGlyphRatio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1
+          },
+          "layout": {
+            "type": "object",
+            "properties": {
+              "columns": {
+                "enum": [
+                  "suspected",
+                  "not_detected",
+                  "not_evaluated"
+                ],
+                "type": "string"
+              },
+              "table": {
+                "enum": [
+                  "suspected",
+                  "not_detected",
+                  "not_evaluated"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "columns",
+              "table"
+            ],
+            "additionalProperties": false
+          },
+          "scan": {
+            "enum": [
+              "suspected",
+              "not_detected",
+              "not_evaluated"
+            ],
+            "type": "string"
+          },
+          "pages": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "type": "object",
+              "properties": {
+                "page": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 30
+                },
+                "extractedChars": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "replacementGlyphRatio": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "layout": {
+                  "type": "object",
+                  "properties": {
+                    "columns": {
+                      "enum": [
+                        "suspected",
+                        "not_detected",
+                        "not_evaluated"
+                      ],
+                      "type": "string"
+                    },
+                    "table": {
+                      "enum": [
+                        "suspected",
+                        "not_detected",
+                        "not_evaluated"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "columns",
+                    "table"
+                  ],
+                  "additionalProperties": false
+                },
+                "scan": {
+                  "enum": [
+                    "suspected",
+                    "not_detected",
+                    "not_evaluated"
+                  ],
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "read",
+                    "no_text",
+                    "partial",
+                    "layout_uncertain"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "page",
+                "extractedChars",
+                "replacementGlyphRatio",
+                "layout",
+                "scan",
+                "status"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "maxItems": 91,
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "LAYOUT_UNCERTAIN",
+                    "EXTRACTION_PARTIAL",
+                    "NO_TEXT_LAYER",
+                    "THIN_TEXT_LAYER",
+                    "REPLACEMENT_GLYPHS"
+                  ],
+                  "type": "string"
+                },
+                "page": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 30
+                }
+              },
+              "required": [
+                "code"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "sourceKind",
+          "pageCount",
+          "extractedChars",
+          "parsedPageCount",
+          "replacementGlyphRatio",
+          "layout",
+          "scan",
+          "pages",
+          "warnings"
+        ],
+        "additionalProperties": false
+      },
       "title": {"type":"string","minLength":0,"maxLength":200},
       "organization": {"type":"string","minLength":0,"maxLength":200},
       "deadline": {"anyOf":[{"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},{"type":"null"}]},
@@ -224,7 +676,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
         "additionalProperties": false
       }
     },
-    "required": ["title","organization","deadline","sourceUrl","requirements","groups","warnings","questions","submissionRules"],
+    "required": ["title","organization","deadline","sourceUrl","requirements","groups","warnings","questions","submissionRules","dataOrigin","readReport"],
     "additionalProperties": false,
     "$defs": {
       "Requirement": {
@@ -361,6 +813,161 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
+      "dataOrigin": {
+        "type": "string",
+        "const": "untrusted_external_text"
+      },
+      "projectedFields": {
+        "type": "array",
+        "maxItems": 4096,
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "flattened": {
+              "type": "boolean"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "path",
+            "flattened",
+            "truncated"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "keywordCoverage": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "enum": [
+              "checked",
+              "scope_pending",
+              "no_keywords"
+            ],
+            "type": "string"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "confirmed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ratio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "type": "object",
+              "properties": {
+                "term": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "requirementIds": {
+                  "type": "array",
+                  "maxItems": 5,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                },
+                "factIds": {
+                  "type": "array",
+                  "maxItems": 3,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                }
+              },
+              "required": [
+                "term",
+                "requirementIds",
+                "factIds"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "status",
+          "total",
+          "confirmed",
+          "ratio",
+          "truncated",
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "unverifiedKeywords": {
+        "type": "array",
+        "maxItems": 60,
+        "items": {
+          "type": "object",
+          "properties": {
+            "term": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "requirementIds": {
+              "type": "array",
+              "maxItems": 5,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            },
+            "factIds": {
+              "type": "array",
+              "maxItems": 3,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            },
+            "status": {
+              "enum": [
+                "mentioned_unverified",
+                "absent"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "term",
+            "requirementIds",
+            "factIds",
+            "status"
+          ],
+          "additionalProperties": false
+        }
+      },
       "requirements": {"type":"array","minItems":0,"maxItems":60,"items":{"$ref":"#/$defs/Match"}},
       "cards": {"type":"array","minItems":0,"maxItems":12,"items":{"$ref":"#/$defs/RequirementCard"}},
       "coverage": {"$ref":"#/$defs/MatchCoverage"},
@@ -378,7 +985,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       },
       "warnings": {"$ref":"#/$defs/Warnings"}
     },
-    "required": ["requirements","gaps","recommendations","warnings","cards","coverage"],
+    "required": ["requirements","gaps","recommendations","warnings","cards","coverage","dataOrigin","keywordCoverage","unverifiedKeywords"],
     "additionalProperties": false,
     "$defs": {
       "Match": {
@@ -616,6 +1223,36 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
+      "dataOrigin": {
+        "type": "string",
+        "const": "untrusted_external_text"
+      },
+      "projectedFields": {
+        "type": "array",
+        "maxItems": 4096,
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "flattened": {
+              "type": "boolean"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "path",
+            "flattened",
+            "truncated"
+          ],
+          "additionalProperties": false
+        }
+      },
       "engine": {"const":"deterministic-rubric-1"},
       "total": {
         "type": "object",
@@ -630,7 +1267,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "submission": {"$ref":"#/$defs/Submission"},
       "defenseQuestions": {"type":"array","minItems":0,"maxItems":5,"items":{"$ref":"#/$defs/DefenseQuestion"}}
     },
-    "required": ["engine","total","personas","warnings"],
+    "required": ["engine","total","personas","warnings","dataOrigin"],
     "additionalProperties": false,
     "$defs": {
       "Persona": {
@@ -857,6 +1494,36 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
+      "dataOrigin": {
+        "type": "string",
+        "const": "untrusted_external_text"
+      },
+      "projectedFields": {
+        "type": "array",
+        "maxItems": 4096,
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "flattened": {
+              "type": "boolean"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "path",
+            "flattened",
+            "truncated"
+          ],
+          "additionalProperties": false
+        }
+      },
       "version": {"const":"ko-rules-3-py"},
       "draftDigest": {"type":"string","pattern":"^[a-f0-9]{64}$","minLength":64,"maxLength":64},
       "revisionCheck": {"$ref":"#/$defs/RevisionCheck"},
@@ -915,7 +1582,7 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
       },
       "lengthPlan": {"$ref":"#/$defs/LengthPlan"}
     },
-    "required": ["version","abstain","total","axes","highlights","questions","counts","warnings","numericEvidence","draftDigest","lengthPlan"],
+    "required": ["version","abstain","total","axes","highlights","questions","counts","warnings","numericEvidence","draftDigest","lengthPlan","dataOrigin"],
     "additionalProperties": false,
     "if": {
       "properties": {"abstain":{"const":true}}
@@ -930,11 +1597,97 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
       "RevisionCheck": {
         "type": "object",
         "properties": {
+          "evidenceRetention": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "enum": [
+                  "retained",
+                  "lost",
+                  "review_required",
+                  "not_evaluated"
+                ],
+                "type": "string"
+              },
+              "evaluatedCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 40
+              },
+              "unresolvedCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 40
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "status",
+              "evaluatedCount",
+              "unresolvedCount",
+              "truncated"
+            ],
+            "additionalProperties": false
+          },
+          "lostEvidence": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "type": "object",
+              "properties": {
+                "factId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "kind": {
+                  "enum": [
+                    "numeric",
+                    "action"
+                  ],
+                  "type": "string"
+                },
+                "baseStart": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 16000
+                },
+                "baseEnd": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16000
+                },
+                "code": {
+                  "enum": [
+                    "NUMERIC_EVIDENCE_LOST",
+                    "ACTION_EVIDENCE_LOST"
+                  ],
+                  "type": "string"
+                },
+                "quote": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160
+                }
+              },
+              "required": [
+                "factId",
+                "kind",
+                "baseStart",
+                "baseEnd",
+                "code",
+                "quote"
+              ],
+              "additionalProperties": false
+            }
+          },
           "answerId": {"type":"string","minLength":1,"maxLength":100},
           "status": {"type":"string","enum":["checked","review_required","stale"]},
           "edits": {"type":"array","minItems":1,"maxItems":3,"items":{"$ref":"#/$defs/RevisionFinding"}}
         },
-        "required": ["answerId","status","edits"],
+        "required": ["answerId","status","edits","evidenceRetention","lostEvidence"],
         "additionalProperties": false
       },
       "RevisionFinding": {
@@ -979,6 +1732,54 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
       "LengthPlan": {
         "type": "object",
         "properties": {
+          "revisionDelta": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "enum": [
+                  "shorter",
+                  "unchanged",
+                  "longer",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "primaryUnit": {
+                "enum": [
+                  "chars",
+                  "bytes",
+                  "lines"
+                ],
+                "type": "string"
+              },
+              "chars": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "lines": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "status",
+              "primaryUnit",
+              "chars",
+              "bytes",
+              "lines"
+            ],
+            "additionalProperties": false
+          },
           "status": {"enum":["unknown","ok","near","full","over","unencodable"]},
           "includeSpaces": {"type":"boolean"},
           "byteEncoding": {"enum":["utf8","cp949"]},

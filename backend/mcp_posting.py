@@ -15,7 +15,13 @@ from .job_posting import (
 )
 from .mcp_content_guard import reject_unsafe_text
 from .mcp_contract import ToolFailure, normalize_text
-from .mcp_documents import DOCUMENT_FIELD, FILE_LIMIT, read_pages
+from .mcp_documents import (
+    DOCUMENT_FIELD,
+    FILE_LIMIT,
+    PDF_COLUMN_GAP,
+    read_pages,
+    read_report,
+)
 from .mcp_privacy import reject_identifiers
 from .question_types import (
     LIMIT_CONTINUATION,
@@ -86,8 +92,7 @@ LIST_MARK = re.compile(r"^(?:[-*]\s+|[•·▪●ㆍ○📋✅✔◆◇▶]+\s*|
 BRACKETS = re.compile(r"^(?:\[([^\]]+)]|【([^】]+)】)(?:\s*[:：]?\s*(.*))$")
 PAGE_COUNTER = re.compile(r"(?:page\s+)?\d{1,2}\s*(?:/|of)\s*\d{1,2}", re.IGNORECASE)
 SOURCE_LABEL = re.compile(r"^(?:source|출처)\s*[:：]", re.IGNORECASE)
-PDF_COLUMN_GAP = re.compile(r"\S {4,}\S")
-PDF_LAYOUT_WARNING = "일부 PDF 항목의 줄·열 경계를 확인할 수 없습니다. 해당 직무의 공고 본문을 복사해 주세요."
+PDF_LAYOUT_WARNING = "일부 PDF 항목의 줄·열 경계가 불확실합니다. 복사 가능한 공고 본문으로 보완할 수 있습니다."
 BLIND_LABEL = r"블라인드\s*(?:채용|전형)"
 BLIND_POLICY = re.compile(
     rf"^(?:(?:본|이번)\s*채용(?:은|에서는)?\s*)?{BLIND_LABEL}\s*(?:에서|을|를|이|은|는)?\s*(.*)$"
@@ -519,6 +524,10 @@ def _hidden_presentation(attributes):
 
 
 class _SnapshotMarkup(PostingMarkup):
+    def __init__(self, markup):
+        self.has_visible_table = False
+        super().__init__(markup)
+
     def handle_starttag(self, tag, attrs):
         if tag == "meta":
             return
@@ -533,6 +542,8 @@ class _SnapshotMarkup(PostingMarkup):
             # A hidden script never contributes a JobPosting record.
             attributes.pop("type", None)
             attributes["hidden"] = None
+        elif tag == "table" and not self.skip:
+            self.has_visible_table = True
         super().handle_starttag(tag, attributes.items())
 
 
@@ -599,21 +610,24 @@ def _pdf_rows(arguments):
             raise ValueError
     except ValueError:
         raise ToolFailure("INVALID_FILE", DOCUMENT_FIELD) from None
-    pages = read_pages(filename, content, pdf_layout=True)
+    geometry = {}
+    pages = read_pages(filename, content, pdf_layout=True, geometry=geometry)
     if sum(len(page) for _, page in pages) + len(pages) - 1 > TEXT_LIMIT:
         raise ToolFailure("LIMIT_EXCEEDED", DOCUMENT_FIELD)
 
-    pages = [page.split("\n") for _, page in pages]
+    page_lines = [(page, text.split("\n")) for page, text in pages]
     repeated_edges = Counter(
         edge
-        for lines in pages
+        for _, lines in page_lines
         if len(lines) >= 3
         for edge in {lines[0].strip(), lines[-1].strip()}
         if edge and len(edge) <= 120 and not LIST_MARK.match(edge)
     )
     rows = []
+    omitted, partial, parsed = set(), set(), set()
     uncertain = False
-    for lines in pages:
+    for page, lines in page_lines:
+        had_text = any(line.strip() for line in lines)
         lines = [
             line.rstrip()
             for index, line in enumerate(lines)
@@ -629,16 +643,34 @@ def _pdf_rows(arguments):
         ]
         if any(PDF_COLUMN_GAP.search(line) for line in lines):
             rows.append(None)
+            omitted.add(page)
             uncertain = True
             continue
         joined, clipped = _pdf_list_lines(lines)
         text = "\n".join(joined)
         reject_identifiers(text, DOCUMENT_FIELD)
-        rows.extend(_lines(text))
+        text_rows = list(_lines(text))
+        if text_rows:
+            parsed.add(page)
+            rows.extend(text_rows)
+        elif had_text:
+            partial.add(page)
         if clipped:
             rows.append(None)
+            partial.add(page)
             uncertain = True
-    return rows, uncertain
+    return (
+        rows,
+        uncertain,
+        read_report(
+            "pdf",
+            pages,
+            geometry=geometry,
+            omitted=omitted,
+            partial=partial,
+            parsed=parsed,
+        ),
+    )
 
 
 def _submission_rules(rows):
@@ -701,8 +733,10 @@ def import_job_posting(arguments: dict) -> dict:
     record = {}
     title = ""
     uncertain = False
+    report_parts = []
+    html_table = None
     if field == "documentBase64":
-        rows, uncertain = _pdf_rows(arguments)
+        rows, uncertain, report = _pdf_rows(arguments)
     else:
         raw = arguments[field]
         if len(raw) > (1_000_000 if field == "html" else TEXT_LIMIT) or (
@@ -712,6 +746,7 @@ def import_job_posting(arguments: dict) -> dict:
         text = normalize_text(raw)
         if field == "html":
             markup = _markup(text)
+            html_table = markup.has_visible_table
             structured = structured_postings(markup.schemas)
             if len(structured) > 1:
                 raise ToolFailure("INVALID_ARGUMENT", f"arguments.{field}")
@@ -722,6 +757,7 @@ def import_job_posting(arguments: dict) -> dict:
             text = "\n".join(markup.role_lines())
         else:
             reject_unsafe_text(text, "arguments.text")
+        report_parts.append(text)
         reject_identifiers(text, f"arguments.{field}")
         rows = list(_lines(text))
 
@@ -740,7 +776,10 @@ def import_job_posting(arguments: dict) -> dict:
         if not isinstance(value, str):
             continue
         if key == "description":
-            description = "\n".join(_markup(normalize_text(value)).role_lines())
+            description_markup = _markup(normalize_text(value))
+            html_table = bool(html_table or description_markup.has_visible_table)
+            description = "\n".join(description_markup.role_lines())
+            report_parts.append(description)
             reject_identifiers(description, f"arguments.{field}")
             description_rows = list(_lines(description))
             policy_rows.extend(description_rows)
@@ -753,8 +792,12 @@ def import_job_posting(arguments: dict) -> dict:
             deadline = deadline or description_date
         elif key in STRUCTURED_FIELDS:
             section = STRUCTURED_FIELDS[key]
-            lines = _markup(normalize_text(value)).lines()
-            reject_identifiers("\n".join(lines), f"arguments.{field}")
+            section_markup = _markup(normalize_text(value))
+            html_table = bool(html_table or section_markup.has_visible_table)
+            lines = section_markup.lines()
+            section_text = "\n".join(lines)
+            report_parts.append(section_text)
+            reject_identifiers(section_text, f"arguments.{field}")
             structured_rows.extend(
                 ("", section, CATEGORIES[section], line, False, False, (1, -1))
                 for line in lines
@@ -822,6 +865,9 @@ def import_job_posting(arguments: dict) -> dict:
     questions = question_cards(question_items)
     if len(questions) > 60:
         raise ToolFailure("LIMIT_EXCEEDED", f"arguments.{field}")
+    if field != "documentBase64":
+        source_text = "\n".join(dict.fromkeys(part for part in report_parts if part))
+        report = read_report(field, [(None, source_text)], html_table=html_table)
     return {
         "title": arguments.get("title", title or row_title)[:200],
         "organization": arguments.get("organization", organization)[:200],
@@ -832,4 +878,5 @@ def import_job_posting(arguments: dict) -> dict:
         "warnings": warnings,
         "questions": questions,
         "submissionRules": _submission_rules(policy_rows),
+        "readReport": report,
     }

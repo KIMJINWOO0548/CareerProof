@@ -13,6 +13,25 @@ from backend.mcp_contract import (
 
 
 class ContractTests(unittest.TestCase):
+    def test_public_metadata_uses_function_descriptions(self):
+        def descriptions(node):
+            if isinstance(node, dict):
+                for key, child in node.items():
+                    if key in {"description", "title"} and isinstance(child, str):
+                        yield child
+                    else:
+                        yield from descriptions(child)
+            elif isinstance(node, list):
+                for child in node:
+                    yield from descriptions(child)
+
+        for tool in TOOLS:
+            with self.subTest(tool=tool["name"]):
+                for text in descriptions(tool):
+                    self.assertNotRegex(
+                        text, r"하세요|해 주세요|하십시오|반드시|주의|권고"
+                    )
+
     def test_catalog_matches_reviewed_schema(self):
         design = (
             Path(__file__).resolve().parents[1] / "docs/specs/bemyagent-mcp-design.md"

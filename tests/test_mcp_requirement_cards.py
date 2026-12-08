@@ -1,5 +1,6 @@
 import unittest
 
+from backend.mcp_content_guard import project_result
 from backend.mcp_contract import PAYLOAD_LIMIT, encode_result, validate_result
 from backend.mcp_posting import import_job_posting
 from backend.requirement_match import match_requirements
@@ -36,7 +37,7 @@ class RequirementCardTests(unittest.TestCase):
         self.assertEqual(second["factId"], candidate["id"])
         self.assertIs(second["verified"], False)
         self.assertNotIn("page", second)
-        validate_result("match_requirements", result)
+        validate_result("match_requirements", project_result(result))
 
     def test_prioritizes_actionable_cards_and_excludes_context_and_questions(self):
         rows = [
@@ -82,7 +83,7 @@ class RequirementCardTests(unittest.TestCase):
         self.assertEqual(pending["coverage"]["scope"], "selection_required")
         self.assertEqual(pending["coverage"]["availableRoles"], ["Backend", "Frontend"])
         self.assertEqual(pending["coverage"]["evaluatedCount"], 0)
-        validate_result("match_requirements", pending)
+        validate_result("match_requirements", project_result(pending))
         ready = self.match(rows, selectedRole="  Ｆrontend  ")
         self.assertEqual(ready["coverage"]["selectedRole"], "Frontend")
         self.assertEqual(ready["coverage"]["evaluatedCount"], 2)

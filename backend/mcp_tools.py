@@ -1,9 +1,15 @@
 """Deterministic builder tool dispatch."""
 
 from . import fact_ledger, mcp_posting, requirement_match, rubric_review, style_rules
-from .mcp_content_guard import check_input_content, check_result_content
-from .mcp_contract import validate_input, validate_result, verify_contract
-from .mcp_privacy import check_input_privacy
+from .mcp_content_guard import check_input_content, check_result_content, project_result
+from .mcp_contract import (
+    encode_result,
+    iter_text,
+    validate_input,
+    validate_result,
+    verify_contract,
+)
+from .mcp_privacy import check_input_privacy, reject_identifiers
 
 _HANDLERS = {
     "extract_resume_evidence": fact_ledger.extract_resume_evidence,
@@ -19,9 +25,17 @@ def call_tool(name, arguments):
     check_input_content(arguments)
     check_input_privacy(name, arguments)
     value = _HANDLERS[name](arguments)
-    validate_result(name, value)
     check_result_content(value)
-    return value
+    for _, text in iter_text(value):
+        reject_identifiers(text)
+    # Keep the existing per-call work budget even when display excerpts get shorter.
+    encode_result(value)
+    public = project_result(value)
+    check_result_content(public)
+    for _, text in iter_text(public):
+        reject_identifiers(text)
+    validate_result(name, public)
+    return public
 
 
 def verify_assets():

@@ -4,9 +4,16 @@ import base64
 import hashlib
 import re
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 
 from .mcp_contract import ToolFailure, normalize_text
-from .mcp_documents import DOCUMENT_FIELD, FILE_LIMIT, TEXT_LIMIT, read_pages
+from .mcp_documents import (
+    DOCUMENT_FIELD,
+    FILE_LIMIT,
+    TEXT_LIMIT,
+    read_pages,
+    read_report,
+)
 from .style_rules import latin_words, split_sentences
 
 FACT_LIMIT = 120
@@ -184,6 +191,7 @@ def _technologies(text):
 
 def extract_resume_evidence(arguments: dict) -> dict:
     warnings = []
+    geometry = {}
     if "text" in arguments:
         raw = arguments["text"]
         if len(raw) > TEXT_LIMIT:
@@ -194,6 +202,7 @@ def extract_resume_evidence(arguments: dict) -> dict:
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         pages = [(None, text)]
         origin, input_field = "이력서", "arguments.text"
+        source_kind = "text"
     else:
         origin = arguments["filename"]
         input_field = DOCUMENT_FIELD
@@ -206,7 +215,8 @@ def extract_resume_evidence(arguments: dict) -> dict:
                 raise ValueError
         except ValueError:
             raise ToolFailure("INVALID_FILE", input_field) from None
-        pages = read_pages(origin, content)
+        pages = read_pages(origin, content, geometry=geometry)
+        source_kind = PurePosixPath(origin).suffix[1:].lower()
         digest = hashlib.sha256(content).hexdigest()
         blank = ", ".join(
             str(page) for page, text in pages if page is not None and not text
@@ -261,16 +271,13 @@ def extract_resume_evidence(arguments: dict) -> dict:
                 }
             )
     if not facts:
-        warnings.append(
-            "사실 후보를 만들지 못했습니다. 경력, 프로젝트, 기술 등의 섹션과 원문을 보강해 주세요."
-        )
+        warnings.append("경력, 프로젝트, 기술 등에서 추출된 사실 후보가 없습니다.")
     else:
-        warnings.append(
-            "추출된 사실은 확인 전 후보입니다. 회사·기간·수치는 원문과 대조해 본인이 확인하세요."
-        )
+        warnings.append("추출한 사실의 확인 상태는 원문 대조 전입니다.")
     return {
         "profile": profile,
         "entries": entries,
         "facts": facts,
         "warnings": warnings,
+        "readReport": read_report(source_kind, pages, geometry=geometry),
     }

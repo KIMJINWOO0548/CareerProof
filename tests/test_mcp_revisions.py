@@ -53,8 +53,9 @@ class RevisionTests(unittest.TestCase):
         candidate = base.replace("１３건", "12건")
         result = style_check(revision_args(base, candidate, [edit]))
         self.assertEqual(result["draftDigest"], digest(candidate))
+        check = result["revisionCheck"]
         self.assertEqual(
-            result["revisionCheck"],
+            {key: check[key] for key in ("answerId", "status", "edits")},
             {
                 "answerId": "a1",
                 "status": "checked",
@@ -70,6 +71,8 @@ class RevisionTests(unittest.TestCase):
                 ],
             },
         )
+        self.assertEqual(check["evidenceRetention"]["status"], "not_evaluated")
+        self.assertEqual(check["lostEvidence"], [])
 
     def test_a_stale_or_misrecomposed_draft_never_verifies_an_edit(self):
         edit = replacement(ORIGINAL, "13건", "12건")

@@ -48,7 +48,7 @@ def mask_identifiers(text):
 def reject_identifiers(text, field=""):
     if resident_id_findings(text):
         raise ToolFailure(
-            "INVALID_ARGUMENT", field, "개인식별번호를 가린 원문을 보내 주세요."
+            "INVALID_ARGUMENT", field, "개인식별번호를 가린 원문이 필요합니다."
         )
 
 

@@ -1,7 +1,7 @@
 [
   {
     "name": "extract_resume_evidence",
-    "description": "이력서 원문 또는 첨부 문서에서 사실 후보와 출처를 추출합니다. 회사·기간·수치는 지원자가 확인한 뒤 사용하세요.",
+    "description": "이력서 원문 또는 첨부 문서에서 사실 후보와 출처를 추출합니다. 사실 후보의 초기 상태는 미확인입니다.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -118,13 +118,241 @@
         },
         "warnings": {
           "$ref": "#/$defs/Warnings"
+        },
+        "dataOrigin": {
+          "type": "string",
+          "const": "untrusted_external_text"
+        },
+        "projectedFields": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "flattened": {
+                "type": "boolean"
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path",
+              "flattened",
+              "truncated"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "readReport": {
+          "type": "object",
+          "properties": {
+            "sourceKind": {
+              "enum": [
+                "text",
+                "html",
+                "pdf",
+                "txt",
+                "docx",
+                "hwpx"
+              ],
+              "type": "string"
+            },
+            "pageCount": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 30
+            },
+            "extractedChars": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "parsedPageCount": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 30
+            },
+            "replacementGlyphRatio": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 1
+            },
+            "layout": {
+              "type": "object",
+              "properties": {
+                "columns": {
+                  "enum": [
+                    "suspected",
+                    "not_detected",
+                    "not_evaluated"
+                  ],
+                  "type": "string"
+                },
+                "table": {
+                  "enum": [
+                    "suspected",
+                    "not_detected",
+                    "not_evaluated"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "columns",
+                "table"
+              ],
+              "additionalProperties": false
+            },
+            "scan": {
+              "enum": [
+                "suspected",
+                "not_detected",
+                "not_evaluated"
+              ],
+              "type": "string"
+            },
+            "pages": {
+              "type": "array",
+              "maxItems": 30,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "page": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 30
+                  },
+                  "extractedChars": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "replacementGlyphRatio": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "layout": {
+                    "type": "object",
+                    "properties": {
+                      "columns": {
+                        "enum": [
+                          "suspected",
+                          "not_detected",
+                          "not_evaluated"
+                        ],
+                        "type": "string"
+                      },
+                      "table": {
+                        "enum": [
+                          "suspected",
+                          "not_detected",
+                          "not_evaluated"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "columns",
+                      "table"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "scan": {
+                    "enum": [
+                      "suspected",
+                      "not_detected",
+                      "not_evaluated"
+                    ],
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "read",
+                      "no_text",
+                      "partial",
+                      "layout_uncertain"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "page",
+                  "extractedChars",
+                  "replacementGlyphRatio",
+                  "layout",
+                  "scan",
+                  "status"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "warnings": {
+              "type": "array",
+              "maxItems": 91,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "LAYOUT_UNCERTAIN",
+                      "EXTRACTION_PARTIAL",
+                      "NO_TEXT_LAYER",
+                      "THIN_TEXT_LAYER",
+                      "REPLACEMENT_GLYPHS"
+                    ],
+                    "type": "string"
+                  },
+                  "page": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 30
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "sourceKind",
+            "pageCount",
+            "extractedChars",
+            "parsedPageCount",
+            "replacementGlyphRatio",
+            "layout",
+            "scan",
+            "pages",
+            "warnings"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
         "profile",
         "entries",
         "facts",
-        "warnings"
+        "warnings",
+        "dataOrigin",
+        "readReport"
       ],
       "additionalProperties": false,
       "$defs": {
@@ -500,6 +728,232 @@
             "method"
           ],
           "additionalProperties": false
+        },
+        "dataOrigin": {
+          "type": "string",
+          "const": "untrusted_external_text"
+        },
+        "projectedFields": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "flattened": {
+                "type": "boolean"
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path",
+              "flattened",
+              "truncated"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "readReport": {
+          "type": "object",
+          "properties": {
+            "sourceKind": {
+              "enum": [
+                "text",
+                "html",
+                "pdf",
+                "txt",
+                "docx",
+                "hwpx"
+              ],
+              "type": "string"
+            },
+            "pageCount": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 30
+            },
+            "extractedChars": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "parsedPageCount": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 30
+            },
+            "replacementGlyphRatio": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 1
+            },
+            "layout": {
+              "type": "object",
+              "properties": {
+                "columns": {
+                  "enum": [
+                    "suspected",
+                    "not_detected",
+                    "not_evaluated"
+                  ],
+                  "type": "string"
+                },
+                "table": {
+                  "enum": [
+                    "suspected",
+                    "not_detected",
+                    "not_evaluated"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "columns",
+                "table"
+              ],
+              "additionalProperties": false
+            },
+            "scan": {
+              "enum": [
+                "suspected",
+                "not_detected",
+                "not_evaluated"
+              ],
+              "type": "string"
+            },
+            "pages": {
+              "type": "array",
+              "maxItems": 30,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "page": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 30
+                  },
+                  "extractedChars": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "replacementGlyphRatio": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "layout": {
+                    "type": "object",
+                    "properties": {
+                      "columns": {
+                        "enum": [
+                          "suspected",
+                          "not_detected",
+                          "not_evaluated"
+                        ],
+                        "type": "string"
+                      },
+                      "table": {
+                        "enum": [
+                          "suspected",
+                          "not_detected",
+                          "not_evaluated"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "columns",
+                      "table"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "scan": {
+                    "enum": [
+                      "suspected",
+                      "not_detected",
+                      "not_evaluated"
+                    ],
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "read",
+                      "no_text",
+                      "partial",
+                      "layout_uncertain"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "page",
+                  "extractedChars",
+                  "replacementGlyphRatio",
+                  "layout",
+                  "scan",
+                  "status"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "warnings": {
+              "type": "array",
+              "maxItems": 91,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "LAYOUT_UNCERTAIN",
+                      "EXTRACTION_PARTIAL",
+                      "NO_TEXT_LAYER",
+                      "THIN_TEXT_LAYER",
+                      "REPLACEMENT_GLYPHS"
+                    ],
+                    "type": "string"
+                  },
+                  "page": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 30
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "sourceKind",
+            "pageCount",
+            "extractedChars",
+            "parsedPageCount",
+            "replacementGlyphRatio",
+            "layout",
+            "scan",
+            "pages",
+            "warnings"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -511,7 +965,9 @@
         "groups",
         "warnings",
         "questions",
-        "submissionRules"
+        "submissionRules",
+        "dataOrigin",
+        "readReport"
       ],
       "additionalProperties": false,
       "$defs": {
@@ -1041,6 +1497,161 @@
         },
         "warnings": {
           "$ref": "#/$defs/Warnings"
+        },
+        "dataOrigin": {
+          "type": "string",
+          "const": "untrusted_external_text"
+        },
+        "projectedFields": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "flattened": {
+                "type": "boolean"
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path",
+              "flattened",
+              "truncated"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "keywordCoverage": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "checked",
+                "scope_pending",
+                "no_keywords"
+              ],
+              "type": "string"
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "confirmed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "ratio": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 1
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "items": {
+              "type": "array",
+              "maxItems": 60,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "term": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "requirementIds": {
+                    "type": "array",
+                    "maxItems": 5,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    }
+                  },
+                  "factIds": {
+                    "type": "array",
+                    "maxItems": 3,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    }
+                  }
+                },
+                "required": [
+                  "term",
+                  "requirementIds",
+                  "factIds"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "status",
+            "total",
+            "confirmed",
+            "ratio",
+            "truncated",
+            "items"
+          ],
+          "additionalProperties": false
+        },
+        "unverifiedKeywords": {
+          "type": "array",
+          "maxItems": 60,
+          "items": {
+            "type": "object",
+            "properties": {
+              "term": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "requirementIds": {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                }
+              },
+              "factIds": {
+                "type": "array",
+                "maxItems": 3,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                }
+              },
+              "status": {
+                "enum": [
+                  "mentioned_unverified",
+                  "absent"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "requirementIds",
+              "factIds",
+              "status"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
@@ -1049,7 +1660,10 @@
         "recommendations",
         "warnings",
         "cards",
-        "coverage"
+        "coverage",
+        "dataOrigin",
+        "keywordCoverage",
+        "unverifiedKeywords"
       ],
       "additionalProperties": false,
       "$defs": {
@@ -1942,13 +2556,44 @@
           "items": {
             "$ref": "#/$defs/DefenseQuestion"
           }
+        },
+        "dataOrigin": {
+          "type": "string",
+          "const": "untrusted_external_text"
+        },
+        "projectedFields": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "flattened": {
+                "type": "boolean"
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path",
+              "flattened",
+              "truncated"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
         "engine",
         "total",
         "personas",
-        "warnings"
+        "warnings",
+        "dataOrigin"
       ],
       "additionalProperties": false,
       "$defs": {
@@ -2927,6 +3572,36 @@
         },
         "lengthPlan": {
           "$ref": "#/$defs/LengthPlan"
+        },
+        "dataOrigin": {
+          "type": "string",
+          "const": "untrusted_external_text"
+        },
+        "projectedFields": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "flattened": {
+                "type": "boolean"
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path",
+              "flattened",
+              "truncated"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
@@ -2940,7 +3615,8 @@
         "warnings",
         "numericEvidence",
         "draftDigest",
-        "lengthPlan"
+        "lengthPlan",
+        "dataOrigin"
       ],
       "additionalProperties": false,
       "if": {
@@ -2997,12 +3673,100 @@
               "items": {
                 "$ref": "#/$defs/RevisionFinding"
               }
+            },
+            "evidenceRetention": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "enum": [
+                    "retained",
+                    "lost",
+                    "review_required",
+                    "not_evaluated"
+                  ],
+                  "type": "string"
+                },
+                "evaluatedCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40
+                },
+                "unresolvedCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40
+                },
+                "truncated": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "status",
+                "evaluatedCount",
+                "unresolvedCount",
+                "truncated"
+              ],
+              "additionalProperties": false
+            },
+            "lostEvidence": {
+              "type": "array",
+              "maxItems": 40,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "factId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "kind": {
+                    "enum": [
+                      "numeric",
+                      "action"
+                    ],
+                    "type": "string"
+                  },
+                  "baseStart": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 16000
+                  },
+                  "baseEnd": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16000
+                  },
+                  "code": {
+                    "enum": [
+                      "NUMERIC_EVIDENCE_LOST",
+                      "ACTION_EVIDENCE_LOST"
+                    ],
+                    "type": "string"
+                  },
+                  "quote": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  }
+                },
+                "required": [
+                  "factId",
+                  "kind",
+                  "baseStart",
+                  "baseEnd",
+                  "code",
+                  "quote"
+                ],
+                "additionalProperties": false
+              }
             }
           },
           "required": [
             "answerId",
             "status",
-            "edits"
+            "edits",
+            "evidenceRetention",
+            "lostEvidence"
           ],
           "additionalProperties": false
         },
@@ -3324,6 +4088,54 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "revisionDelta": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "enum": [
+                    "shorter",
+                    "unchanged",
+                    "longer",
+                    "unknown"
+                  ],
+                  "type": "string"
+                },
+                "primaryUnit": {
+                  "enum": [
+                    "chars",
+                    "bytes",
+                    "lines"
+                  ],
+                  "type": "string"
+                },
+                "chars": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "bytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "lines": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "status",
+                "primaryUnit",
+                "chars",
+                "bytes",
+                "lines"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [

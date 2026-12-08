@@ -703,7 +703,7 @@ def score_text(text, kind="self_intro", facts=None):
                 part["start"] + match.start(),
                 part["start"] + match.end(),
                 "cliche_phrase",
-                "자주 쓰이는 표현입니다. 연결되는 행동이나 근거를 확인하세요.",
+                "자주 쓰이는 표현이며 연결되는 행동이나 근거의 확인이 필요합니다.",
             )
             cliche_hits.add(index)
         through = list(THROUGH_PHRASE.finditer(part["text"])) if part["prose"] else []
@@ -1091,7 +1091,7 @@ def _check_revision(text, revision, supplied_facts, verified, candidate_evidence
         result["edits"] = [
             _revision_edit_result(edit, "review_required", stale_code) for edit in edits
         ]
-        return result
+        return result, None
     for index, edit in enumerate(revision["edits"]):
         if edit["before"] == edit["after"]:
             raise ToolFailure(
@@ -1134,10 +1134,16 @@ def _check_revision(text, revision, supplied_facts, verified, candidate_evidence
         if status == "review_required":
             result["status"] = status
         result["edits"].append(_revision_edit_result(edit, status, code))
-    return result
+    return result, original_checks
 
 
 _LENGTH_UNITS = (("chars", "maxChars"), ("bytes", "maxBytes"), ("lines", "maxLines"))
+_RETENTION_LIMIT = 40
+_COMPLETED_ACTION = re.compile(r"(?:했|하였|냈|맡았)(?:습니다|어요|다|음)[.!?。]?$")
+_RETENTION_ACTIONS = (
+    *SPECIFICITY[0][1],
+    re.compile(r"검증|시험|검사|점검|테스트|운영|배포|구축|제작|검토|대응|수행"),
+)
 _TRIM_INTRO = "경험을 설명하기 전에 인사말만 하는 문장입니다."
 _TRIM_PROMISE = "구체적 행동이나 결과가 없는 관용적 다짐입니다."
 _TRIM_PHRASES = {
@@ -1148,6 +1154,184 @@ _TRIM_PHRASES = {
     "귀사의 발전에 기여하겠습니다": _TRIM_PROMISE,
 }
 _TRIM_LINE_END = re.compile(r"[ \t]*(?:\n|$)")
+
+
+def _revision_delta(previous, current, limits):
+    primary = next(
+        (unit for unit, field in _LENGTH_UNITS if limits.get(field) is not None),
+        "chars",
+    )
+    changes = {
+        unit: current[unit] - previous[unit]
+        if previous is not None
+        and previous[unit] is not None
+        and current[unit] is not None
+        else None
+        for unit, _ in _LENGTH_UNITS
+    }
+    delta = changes[primary]
+    status = (
+        "unknown"
+        if delta is None
+        else "shorter"
+        if delta < 0
+        else "longer"
+        if delta > 0
+        else "unchanged"
+    )
+    return {"primaryUnit": primary, "status": status, **changes}
+
+
+def _number_spans(text, checks):
+    for part, claims, project, period in _count_sentences(text):
+        sentence = part["text"]
+        quantity = _count_quantity(sentence, claims)
+        if quantity is None:
+            continue
+        claim = claims[0]
+        start, end = project(part["start"] + claim.start(), part["start"] + claim.end())
+        check = checks[(start, end)]
+        ids = (
+            {item["factId"] for item in check["evidence"]}
+            if check["status"] == "matched"
+            else set()
+        )
+        yield (
+            (start, end),
+            _count_scope(sentence, claims),
+            period,
+            quantity,
+            ids,
+            sentence,
+        )
+
+
+def _action_sentence(value):
+    return canonical(value).rstrip(".!?。！？")
+
+
+def _action_sources(facts):
+    sources = {}
+    for fact in facts:
+        for part in split_sentences(fact["text"]):
+            sentence = _action_sentence(part["text"])
+            if (
+                _COMPLETED_ACTION.search(sentence)
+                and _actor_of(sentence) == "self"
+                and any(cue.search(sentence) for cue in _RETENTION_ACTIONS)
+            ):
+                sources.setdefault(sentence, set()).add(fact["id"])
+    return sources
+
+
+def _evidence_topics(sentence):
+    return {
+        term
+        for term in content_cues(sentence)
+        if not SCOPE_STOP.fullmatch(term)
+        and not COUNT_TOPIC.fullmatch(term)
+        and not any(cue.fullmatch(term) for cue in _RETENTION_ACTIONS)
+    }
+
+
+def _retention_check(base, candidate, prior_checks, current_checks, facts):
+    sources = _action_sources(facts)
+    candidate_parts = split_sentences(candidate)
+    candidate_sentences = {_action_sentence(part["text"]) for part in candidate_parts}
+    candidate_topics = set().union(
+        *(
+            _evidence_topics(part["text"])
+            for part in candidate_parts
+            if _actor_of(part["text"]) == "self"
+        )
+    )
+    confirmed_counts = {}
+    ambiguous_counts = {}
+    for _, scope, period, quantity, ids, sentence in _number_spans(
+        candidate, current_checks
+    ):
+        if ids:
+            confirmed_counts.setdefault((scope, period, quantity), set()).update(ids)
+        else:
+            ambiguous_counts.setdefault(quantity, []).append(
+                (scope, period, _evidence_topics(sentence))
+            )
+
+    checks = {}
+    numeric_starts = []
+    for span, scope, period, quantity, ids, sentence in _number_spans(
+        base, prior_checks
+    ):
+        if not ids:
+            continue
+        numeric_starts.append(span[0])
+        claim = (scope, period, quantity)
+        pending = [
+            fact_id for fact_id in ids if ("numeric", fact_id, *claim) not in checks
+        ]
+        if not pending:
+            continue
+        confirmed = confirmed_counts.get(claim, ())
+        topics = _evidence_topics(sentence)
+        uncertain = any(
+            (period == new_period or not period or not new_period)
+            and (scope == new_scope or bool(topics & new_topics))
+            for new_scope, new_period, new_topics in ambiguous_counts.get(quantity, ())
+        )
+        for fact_id in pending:
+            checks[("numeric", fact_id, *claim)] = (
+                span,
+                fact_id in confirmed,
+                uncertain,
+            )
+
+    for part in split_sentences(base):
+        sentence = _action_sentence(part["text"])
+        ids = sources.get(sentence, ())
+        start, end = part["start"], part["end"]
+        index = bisect_left(numeric_starts, start)
+        if not ids or (index < len(numeric_starts) and numeric_starts[index] < end):
+            continue
+        retained = sentence in candidate_sentences
+        uncertain = bool(_evidence_topics(sentence) & candidate_topics)
+        for fact_id in ids:
+            checks.setdefault(
+                ("action", fact_id, sentence), ((start, end), retained, uncertain)
+            )
+
+    ordered = sorted(checks.items(), key=lambda item: (item[1][0], item[0][1]))
+    truncated = len(ordered) > _RETENTION_LIMIT
+    evaluated = ordered[:_RETENTION_LIMIT]
+    lost = []
+    unresolved = 0
+    for (kind, fact_id, *_), ((start, end), retained, uncertain) in evaluated:
+        if retained:
+            continue
+        if uncertain:
+            unresolved += 1
+            continue
+        lost.append(
+            {
+                "factId": fact_id,
+                "kind": kind,
+                "baseStart": start,
+                "baseEnd": end,
+                "code": f"{kind.upper()}_EVIDENCE_LOST",
+                "quote": base[start:end],
+            }
+        )
+    if lost:
+        status = "lost"
+    elif unresolved or truncated:
+        status = "review_required"
+    else:
+        status = "retained" if evaluated else "not_evaluated"
+    return {
+        "status": status,
+        "evaluatedCount": len(evaluated),
+        "unresolvedCount": unresolved,
+        "truncated": truncated,
+    }, lost
 
 
 def _trim_span(text, start, end):
@@ -1263,7 +1447,28 @@ def style_check(arguments):
         "warnings": warnings,
     }
     if "revision" in arguments:
-        output["revisionCheck"] = _check_revision(
-            text, arguments["revision"], arguments.get("facts", []), facts, numeric
+        revision = arguments["revision"]
+        check, prior_checks = _check_revision(
+            text, revision, arguments.get("facts", []), facts, numeric
         )
+        base = revision["baseText"]
+        previous = count_text(base, limits) if prior_checks is not None else None
+        delta = _revision_delta(previous, counts, limits)
+        retention = {
+            "status": "not_evaluated",
+            "evaluatedCount": 0,
+            "unresolvedCount": 0,
+            "truncated": False,
+        }
+        lost = []
+        if delta["status"] == "shorter" and facts:
+            current_checks = {
+                (entry["start"], entry["end"]): entry for entry in numeric["checks"]
+            }
+            retention, lost = _retention_check(
+                base, text, prior_checks, current_checks, facts
+            )
+        check.update(evidenceRetention=retention, lostEvidence=lost)
+        output["revisionCheck"] = check
+        output["lengthPlan"]["revisionDelta"] = delta
     return output

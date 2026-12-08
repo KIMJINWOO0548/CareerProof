@@ -455,10 +455,12 @@ class PostingTests(InputTests):
             "url": url
         }
         result = import_job_posting(arguments)
-        self.assertEqual(
-            result,
-            import_job_posting({"text": f"{first_page}\n{second_page}", "url": url}),
+        text_result = import_job_posting(
+            {"text": f"{first_page}\n{second_page}", "url": url}
         )
+        self.assertEqual(result.pop("readReport")["sourceKind"], "pdf")
+        self.assertEqual(text_result.pop("readReport")["sourceKind"], "text")
+        self.assertEqual(result, text_result)
         self.assertEqual(result["sourceUrl"], url)
         self.assert_code(
             "NO_TEXT", import_job_posting, attachment("posting.pdf", pdf([""]))

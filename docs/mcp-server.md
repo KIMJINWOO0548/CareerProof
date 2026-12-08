@@ -34,6 +34,8 @@ v2 합성 테스트는 다섯 도구를 실제 로컬 HTTP로 호출한다. 픽�
 
 2026-12-06 v0.2.0 검수 반려에 대응해 MCP는 입력·추출 결과·최종 출력의 알려진 지시 주입 신호를 검사한다. `UNSAFE_CONTENT`면 신뢰할 수 있는 원문을 다시 받아 해당 단계부터 실행한다. PDF는 Poppler의 단어 좌표로 극소 글자를 보류하며, 실제 표시 색상과 겹침 여부는 빌더에서 별도로 검증한다. 배포 인수 때 Agent의 도구 결과 검사 Guardrail 적용 여부와 새 릴리즈의 AI 안전성 검사 결과를 확인한다. [반려된 릴리즈](https://builder.be-myagent.ai/resources/mcp-servers/hosted/3d646bdd-0ae9-49d3-a0c6-753548c08e07/releases/465c05d7-28e3-4545-a439-dc9929ce270e)
 
+`v0.2.2` 후보 응답은 `dataOrigin`과 변환된 발췌의 `projectedFields`를 반환한다. 표시 발췌는 최대 160자이며 초안 좌표와 digest는 원문 기준이다. 빌더는 원문과 재연결한 사실·요건만 후속 도구에 전달한다. `readReport`, `keywordCoverage`·`unverifiedKeywords`, `revisionCheck.lostEvidence`는 별도로 표시한다. [안전성 보완 및 P1 설계](specs/bemyagent-mcp-safety-design.md)
+
 ### Playground 인수
 
 한 번의 요청에 업로드 승인을 받은 이력서 사본, 공개 공고 상세 URL, 검토할 문항과 초안을 넣는다. 사용자가 직접 원문에서 대조한 사실을 명확히 지정한 경우 그 사실만 확인된 근거로 전달한다. 공고 본문을 읽지 못하면 같은 대화의 다음 메시지에 복사 본문이나 브라우저 인쇄 PDF를 보낸다. 기존 공고 URL과 확인된 사실 ID를 사용해 `import_job_posting`부터 이어 간다. 첨부 PDF에서 정확한 원문만 받을 수 있으면 `text`를 사용한다. 원본 쪽 정보가 없으면 `page`를 생략한다.
