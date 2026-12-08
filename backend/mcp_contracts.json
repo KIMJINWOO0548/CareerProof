@@ -544,7 +544,8 @@
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "default": null
             },
             "verified": {
               "type": "boolean"
@@ -572,7 +573,6 @@
             "id",
             "text",
             "source",
-            "page",
             "verified",
             "section",
             "period",
@@ -1150,7 +1150,8 @@
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "default": null
             },
             "verified": {
               "type": "boolean"
@@ -1178,7 +1179,6 @@
             "id",
             "text",
             "source",
-            "page",
             "verified",
             "section",
             "period",

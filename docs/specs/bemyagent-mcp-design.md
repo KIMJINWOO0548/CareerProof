@@ -248,13 +248,13 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
           "id": {"type":"string","minLength":1,"maxLength":100},
           "text": {"type":"string","minLength":1,"maxLength":4000},
           "source": {"type":"string","minLength":1,"maxLength":500},
-          "page": {"anyOf":[{"type":"integer","minimum":1,"maximum":30},{"type":"null"}]},
+          "page": {"anyOf":[{"type":"integer","minimum":1,"maximum":30},{"type":"null"}],"default":null},
           "verified": {"type":"boolean"},
           "section": {"$ref":"#/$defs/FactSection"},
           "period": {"type":"string","minLength":0,"maxLength":120},
           "technologies": {"type":"array","minItems":0,"maxItems":30,"items":{"type":"string","minLength":1,"maxLength":60}}
         },
-        "required": ["id","text","source","page","verified","section","period","technologies"],
+        "required": ["id","text","source","verified","section","period","technologies"],
         "additionalProperties": false
       },
       "Requirement": {
@@ -453,13 +453,13 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
           "id": {"type":"string","minLength":1,"maxLength":100},
           "text": {"type":"string","minLength":1,"maxLength":4000},
           "source": {"type":"string","minLength":1,"maxLength":500},
-          "page": {"anyOf":[{"type":"integer","minimum":1,"maximum":30},{"type":"null"}]},
+          "page": {"anyOf":[{"type":"integer","minimum":1,"maximum":30},{"type":"null"}],"default":null},
           "verified": {"type":"boolean"},
           "section": {"$ref":"#/$defs/FactSection"},
           "period": {"type":"string","minLength":0,"maxLength":120},
           "technologies": {"type":"array","minItems":0,"maxItems":30,"items":{"type":"string","minLength":1,"maxLength":60}}
         },
-        "required": ["id","text","source","page","verified","section","period","technologies"],
+        "required": ["id","text","source","verified","section","period","technologies"],
         "additionalProperties": false
       },
       "Limits": {
