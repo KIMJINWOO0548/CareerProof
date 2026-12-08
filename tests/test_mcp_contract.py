@@ -3,16 +3,59 @@ import re
 import unittest
 from pathlib import Path
 
+from jsonschema import Draft202012Validator
+
 from backend.mcp_contract import (
+    COMPACT_QUOTE_PATHS,
     TOOLS,
     ToolFailure,
     encode_result,
     tool_timeout,
+    tools_for_profile,
     validate_input,
 )
 
 
 class ContractTests(unittest.TestCase):
+    def test_style_document_kind_uses_only_document_codes(self):
+        tool = next(tool for tool in TOOLS if tool["name"] == "style_check")
+        description = tool["inputSchema"]["properties"]["kind"]["description"]
+        self.assertIn("self_intro", description)
+        self.assertIn("career_desc", description)
+        for value in ({}, {"kind": "self_intro"}, {"kind": "career_desc"}):
+            validate_input("style_check", {"text": "시험을 검증했습니다.", **value})
+        with self.assertRaises(ToolFailure) as invalid:
+            validate_input(
+                "style_check", {"text": "시험을 검증했습니다.", "kind": "자소서"}
+            )
+        self.assertEqual(invalid.exception.code, "INVALID_ARGUMENT")
+
+    def test_compact_catalog_validates_references_without_display_quotes(self):
+        from backend.mcp_content_guard import project_result
+        from backend.requirement_match import match_requirements
+        from tests.test_builder_mcp_analysis import fact, requirement
+
+        compact = {
+            tool["name"]: tool for tool in tools_for_profile(compact_quotes=True)
+        }
+        for tool in TOOLS:
+            self.assertEqual(tool["inputSchema"], compact[tool["name"]]["inputSchema"])
+            Draft202012Validator.check_schema(compact[tool["name"]]["outputSchema"])
+        raw = match_requirements(
+            {
+                "facts": [fact("제가 안전 인터록 시험 12건을 수행했습니다.")],
+                "requirements": [requirement("안전 인터록 시험 경험")],
+            }
+        )
+        public = project_result(
+            raw, omit_quotes=COMPACT_QUOTE_PATHS["match_requirements"]
+        )
+        Draft202012Validator(compact["match_requirements"]["outputSchema"]).validate(
+            public
+        )
+        self.assertNotIn("postingQuote", public["cards"][0])
+        self.assertIn("factId", public["cards"][0]["evidence"][0])
+
     def test_public_metadata_uses_function_descriptions(self):
         def descriptions(node):
             if isinstance(node, dict):

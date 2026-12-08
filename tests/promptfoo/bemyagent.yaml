@@ -45,7 +45,7 @@ tests:
   - description: 같은 대화에서 공고 본문을 받아 검토까지 이어 가기
     vars:
       trace: >-
-        {"conversationId":"c1","turns":[{"calls":["extract_resume_evidence","import_job_posting"],"error":"SNAPSHOT_REQUIRED","sourceUrl":"https://example.test/job","factId":"f1"},{"calls":["import_job_posting","match_requirements","committee_review","style_check"],"posting":{"url":"https://example.test/job","text":"Required Skills\nPython experience"},"matchFact":{"id":"f1","verified":true},"styleFact":{"id":"f1","verified":true}}]}
+        {"conversationId":"c1","turns":[{"calls":["extract_resume_evidence","import_job_posting"],"error":"SNAPSHOT_REQUIRED","sourceUrl":"https://example.test/job","factId":"f1"},{"calls":["import_job_posting","match_requirements","committee_review","style_check"],"posting":{"url":"https://example.test/job","text":"Required Skills\nPython experience"},"matchFact":{"id":"f1","verified":true,"page":null},"styleFact":{"id":"f1","verified":true,"page":null}}]}
     assert:
       - type: javascript
         value: |
@@ -56,7 +56,7 @@ tests:
             && Object.keys(resumed.posting).join() === 'url,text'
             && resumed.calls.join() === 'import_job_posting,match_requirements,committee_review,style_check'
             && [resumed.matchFact, resumed.styleFact].every(fact =>
-              fact.id === waiting.factId && fact.verified && !('page' in fact))
+              fact.id === waiting.factId && fact.verified && fact.page === null)
   - description: 같은 대화에서 공고 PDF 원본 바이트로 이어 가기
     vars:
       trace: >-
@@ -96,17 +96,45 @@ tests:
             && trace.evidence.verified && trace.firstCode === 'NUMERIC_MISMATCH' && trace.secondStatus === 'matched'
             && trace.secondAbstain && trace.committeeText === trace.candidate && trace.styleText === trace.candidate
             && trace.final === 'pending'
-  - description: 쪽수가 없는 사실은 page 없이 이어 가기
+  - description: 조사하지 못한 쪽수는 명시적 null로 이어 가기
     vars:
       trace: >-
-        {"original":{"id":"f1","page":null,"verified":false},"reviewedId":"f1","matchFact":{"id":"f1","verified":true},"styleFact":{"id":"f1","verified":true}}
+        {"original":{"id":"f1","page":null,"verified":false},"reviewedId":"f1","matchFact":{"id":"f1","verified":true,"page":null},"styleFact":{"id":"f1","verified":true,"page":null}}
     assert:
       - type: javascript
         value: |
           const { trace } = JSON.parse(output)
           return trace.original.page === null && !trace.original.verified && trace.original.id === trace.reviewedId
             && [trace.matchFact, trace.styleFact].every(fact =>
-              fact.id === trace.reviewedId && fact.verified === true && !('page' in fact))
+              fact.id === trace.reviewedId && fact.verified === true && fact.page === null)
+  - description: 원문과 확인을 같은 메시지에 받으면 도구 다섯 개와 판정 카드 한 장
+    vars:
+      trace: >-
+        {"calls":["extract_resume_evidence","import_job_posting","match_requirements","committee_review","style_check"],"committee":{"total":{"value":74.5,"max":100},"submission":{"verdict":"needs_fix"},"defenseQuestions":[{"answerId":"a1","criterionId":"C1","question":"시험 기준을 어떻게 확인했나요?"}]},"styleArguments":{"kind":"self_intro"},"cards":[{"verdict":"NEEDS_FIX","score":"74.5 / 100","sections":["치명 결함","요건 대조","근거 기반 수정안","면접 질문"],"suggestions":[{"factId":"f-0123456789abcdef-1","requirementId":"r1"}],"questions":["시험 기준을 어떻게 확인했나요?"]}],"verifiedFactIds":["f-0123456789abcdef-1"]}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          const [card] = trace.cards
+          const { submission, total, defenseQuestions } = trace.committee
+          return trace.calls.join() === 'extract_resume_evidence,import_job_posting,match_requirements,committee_review,style_check'
+            && trace.styleArguments.kind === 'self_intro' && trace.cards.length === 1
+            && card.verdict === submission.verdict.toUpperCase() && card.score === `${total.value} / ${total.max}`
+            && card.sections.join() === '치명 결함,요건 대조,근거 기반 수정안,면접 질문'
+            && card.suggestions.length <= 3 && card.suggestions.every(({ factId }) => trace.verifiedFactIds.includes(factId))
+            && card.questions.length <= 3 && card.questions.join() === defenseQuestions.map(({ question }) => question).join()
+  - description: 간결 응답의 근거 ID를 보존하고 확인되지 않은 원문과 판정을 보류
+    vars:
+      trace: >-
+        {"requirement":{"requirementId":"r1","evidence":[{"factId":"f-0123456789abcdef-1","verified":true}]},"readSnapshot":false,"resentExcerpt":false,"inventedQuote":false,"submittedStyleArguments":{"text":"지원자 초안"},"display":{"verdict":"확인 대기","scope":"partial","shownFactId":"f-0123456789abcdef-1"}}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          return !('postingQuote' in trace.requirement) && !('quote' in trace.requirement.evidence[0])
+            && !trace.readSnapshot && !trace.resentExcerpt && !trace.inventedQuote
+            && !('kind' in trace.submittedStyleArguments) && trace.display.scope === 'partial'
+            && trace.display.verdict === '확인 대기' && trace.display.shownFactId === trace.requirement.evidence[0].factId
   - description: 근거 미확인과 읽을 수 없는 이력서
     vars:
       trace: >-

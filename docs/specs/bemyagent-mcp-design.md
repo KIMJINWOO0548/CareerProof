@@ -1415,7 +1415,7 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
     "type": "object",
     "properties": {
       "text": {"type":"string","minLength":1,"maxLength":16000},
-      "kind": {"type":"string","enum":["self_intro","career_desc"]},
+      "kind": {"type":"string","description":"문서 유형 코드. self_intro는 자기소개서, career_desc는 경력기술서입니다. 생략 시 기본값은 self_intro입니다.","enum":["self_intro","career_desc"]},
       "facts": {"type":"array","minItems":0,"maxItems":40,"items":{"$ref":"#/$defs/Fact"}},
       "limits": {"$ref":"#/$defs/Limits"},
       "revision": {"$ref":"#/$defs/Revision"}

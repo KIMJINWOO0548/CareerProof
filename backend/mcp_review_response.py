@@ -1,0 +1,106 @@
+"""Bound the public MCP committee response without changing a review decision."""
+
+from copy import deepcopy
+
+from .mcp_contract import ToolFailure, encode_result
+
+REVIEW_MAX_CHARS = 5500
+
+
+def _fits(review):
+    try:
+        return len(encode_result(review).decode("utf-8")) <= REVIEW_MAX_CHARS
+    except ToolFailure as error:
+        if error.code != "OUTPUT_TOO_LARGE":
+            raise
+        return False
+
+
+def _drop_findings(checks, severity, *, kept):
+    # Each check is already ordered by severity and question. Drop from the end
+    # so that any retained JSON Pointer still identifies the same finding.
+    for index in reversed(range(len(checks))):
+        check = checks[index]
+        findings = check["findings"]
+        while len(findings) > kept and findings[-1]["severity"] == severity:
+            findings.pop()
+            check["omittedFindings"] += 1
+            yield f"/submission/checks/{index}/findings/{len(findings)}"
+
+
+def _reductions(review):
+    checks = review.get("submission", {}).get("checks", [])
+    questions = review.get("defenseQuestions", [])
+    criteria = [
+        (f"/personas/{role}/criteria/{index}", criterion)
+        for role, persona in enumerate(review["personas"])
+        for index, criterion in enumerate(persona["criteria"])
+    ]
+    criteria.sort(key=lambda entry: (entry[1]["level"], -entry[1]["weight"]))
+    quoted = {
+        (finding.get("answerId"), finding.get("quote"))
+        for check in checks
+        for finding in check["findings"]
+    }
+    quoted.update(
+        (question["answerId"], question.get("quote")) for question in questions
+    )
+    for pointer, criterion in criteria:
+        quote = criterion.get("quote")
+        if not quote:
+            continue
+        reference = (criterion["answerId"], quote)
+        if reference in quoted:
+            criterion["quote"] = ""
+            yield f"{pointer}/quote"
+        else:
+            quoted.add(reference)
+
+    # Retain actionable findings and interview questions ahead of extra rubric quotes.
+    for pointer, criterion in reversed(criteria):
+        if criterion.get("quote"):
+            criterion["quote"] = ""
+            yield f"{pointer}/quote"
+
+    yield from _drop_findings(checks, "warning", kept=1)
+
+    while len(questions) > 3:
+        questions.pop()
+        yield f"/defenseQuestions/{len(questions)}"
+
+    for pointer, criterion in reversed(criteria):
+        for key in ("fix", "reason"):
+            if criterion.get(key):
+                criterion[key] = ""
+                yield f"{pointer}/{key}"
+
+    yield from _drop_findings(checks, "warning", kept=0)
+
+    while questions:
+        questions.pop()
+        yield f"/defenseQuestions/{len(questions)}"
+
+    yield from _drop_findings(checks, "blocking", kept=0)
+
+
+def fit_review_response(result):
+    """Keep the canonical public result at or below the Builder character budget."""
+    if _fits(result):
+        return result
+
+    review = deepcopy(result)
+    for pointer in _reductions(review):
+        if "projectedFields" in review:
+            changes = [
+                change
+                for change in review["projectedFields"]
+                if change["path"] != pointer
+                and not change["path"].startswith(f"{pointer}/")
+            ]
+            if changes:
+                review["projectedFields"] = changes
+            else:
+                del review["projectedFields"]
+        if _fits(review):
+            return review
+    raise ToolFailure("OUTPUT_TOO_LARGE")

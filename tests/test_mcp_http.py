@@ -21,6 +21,7 @@ import uvicorn
 
 from backend import mcp_server as server
 from backend.mcp_contract import TOOLS, encode_result
+from backend.mcp_review_response import REVIEW_MAX_CHARS
 from scripts.mcp_smoke import fixture_a_stages
 
 HEADERS = {
@@ -210,6 +211,9 @@ class HTTPTests(unittest.TestCase):
                     log.removeHandler(handler)
             else:
                 response = self.success("committee_review", arguments)
+            self.assertLessEqual(
+                len(encode_result(response).decode("utf-8")), REVIEW_MAX_CHARS
+            )
             submission = response["submission"]
             counts = submission["counts"]
             self.assertEqual(

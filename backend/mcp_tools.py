@@ -3,6 +3,8 @@
 from . import fact_ledger, mcp_posting, requirement_match, rubric_review, style_rules
 from .mcp_content_guard import check_input_content, check_result_content, project_result
 from .mcp_contract import (
+    COMPACT_QUOTE_PATHS,
+    COMPACT_QUOTES,
     encode_result,
     iter_text,
     validate_input,
@@ -10,6 +12,7 @@ from .mcp_contract import (
     verify_contract,
 )
 from .mcp_privacy import check_input_privacy, reject_identifiers
+from .mcp_review_response import fit_review_response
 
 _HANDLERS = {
     "extract_resume_evidence": fact_ledger.extract_resume_evidence,
@@ -30,7 +33,10 @@ def call_tool(name, arguments):
         reject_identifiers(text)
     # Keep the existing per-call work budget even when display excerpts get shorter.
     encode_result(value)
-    public = project_result(value)
+    omit_quotes = COMPACT_QUOTE_PATHS.get(name, ()) if COMPACT_QUOTES else ()
+    public = project_result(value, omit_quotes=omit_quotes)
+    if name == "committee_review":
+        public = fit_review_response(public)
     check_result_content(public)
     for _, text in iter_text(public):
         reject_identifiers(text)

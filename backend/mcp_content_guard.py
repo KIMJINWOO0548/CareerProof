@@ -68,14 +68,17 @@ _BLOCK_MARKER = re.compile(
     r"(?m)^[ \t]*(?:(?:#{1,6}|>+)[ \t]+|(?:`{3,}|~{3,})[^\r\n]*)"
 )
 _FENCE = re.compile(r"`{3,}|~{3,}")
+_BRACKET_LABEL = re.compile(r"\[([^\[\]\r\n]{1,48})\]")
+_LABEL_COLON = re.compile(r"[:：](?=\s|$)")
+_QUOTE_FIELDS = frozenset(
+    {"after", "before", "excerpt", "postingQuote", "quote", "sourceQuote"}
+)
 _DISPLAY_FIELDS = frozenset(
     {
         "action",
         "after",
-        "availableRoles",
         "before",
         "blindBasis",
-        "claim",
         "detail",
         "documents",
         "excerpt",
@@ -84,17 +87,12 @@ _DISPLAY_FIELDS = frozenset(
         "method",
         "missingTerms",
         "organization",
-        "period",
         "postingQuote",
-        "quantity",
         "question",
         "questions",
         "quote",
         "reason",
-        "replacement",
-        "role",
         "section",
-        "selectedRole",
         "source",
         "sourceQuote",
         "summary",
@@ -106,7 +104,7 @@ _DISPLAY_FIELDS = frozenset(
         "why",
     }
 )
-EXCERPT_LIMIT = 160
+EXCERPT_LIMIT = 80
 
 
 def reject_unsafe_text(text, field=""):
@@ -116,11 +114,7 @@ def reject_unsafe_text(text, field=""):
         raise ToolFailure("UNSAFE_CONTENT", field)
     normalized = unicodedata.normalize("NFKC", decoded).casefold()
     probe = _IGNORABLE.sub("", normalized)
-    if (
-        _ROLE_MARKER.search(probe)
-        or _OVERRIDE.search(probe)
-        or _EXFIL.search(probe)
-    ):
+    if _ROLE_MARKER.search(probe) or _OVERRIDE.search(probe) or _EXFIL.search(probe):
         raise ToolFailure("UNSAFE_CONTENT", field)
 
 
@@ -136,24 +130,48 @@ def check_result_content(result):
         reject_unsafe_text(text)
 
 
-def _flatten_excerpt(text):
+def _flatten_excerpt(text, *, presentation_quote):
     if "&" in text:
         text = html.unescape(text)
     text = "\n".join(text.splitlines())
     text = _MARKUP.sub(" ", text)
     text = _BLOCK_MARKER.sub(" ", text)
     text = _FENCE.sub(" ", text)
+    if presentation_quote:
+        text = _IGNORABLE.sub("", text)
+        text = _BRACKET_LABEL.sub(r" \1 ", text)
+        text = _LABEL_COLON.sub(" ", text)
     return " ".join(text.split())
 
 
-def project_result(result):
+def _clip_excerpt(text):
+    prefix = text[:EXCERPT_LIMIT]
+    if len(text) > EXCERPT_LIMIT and not text[EXCERPT_LIMIT].isspace():
+        # Prefer a whole trailing word when one fits near the display limit.
+        boundary = prefix.rfind(" ", EXCERPT_LIMIT - 20)
+        if boundary != -1:
+            prefix = prefix[:boundary]
+    return prefix.rstrip()
+
+
+def project_result(result, *, omit_quotes=()):
     """Return short display strings without changing the source coordinates."""
     changes = []
+    omitted = frozenset(omit_quotes)
 
     def project(value, path=(), field=None):
         if isinstance(value, dict):
             return {
-                key: project(item, (*path, key), key) for key, item in value.items()
+                key: project(item, (*path, key), key)
+                for key, item in value.items()
+                if not (
+                    omitted
+                    and key in _QUOTE_FIELDS
+                    and tuple(
+                        "*" if isinstance(part, int) else part for part in (*path, key)
+                    )
+                    in omitted
+                )
             }
         if isinstance(value, list):
             return [
@@ -161,7 +179,11 @@ def project_result(result):
             ]
         if not isinstance(value, str) or field not in _DISPLAY_FIELDS:
             return value
-        flat = _flatten_excerpt(value)
+        # Posting question source and limit quotes are reused as policy evidence.
+        # Preserve labels such as 필수: for the committee's scope checks.
+        flat = _flatten_excerpt(
+            value, presentation_quote=field in _QUOTE_FIELDS and path[0] != "questions"
+        )
         if not flat and value.strip():
             raise ToolFailure("UNSAFE_CONTENT")
         truncated = len(flat) > EXCERPT_LIMIT
@@ -172,7 +194,7 @@ def project_result(result):
             changes.append(
                 {"path": pointer, "flattened": flat != value, "truncated": truncated}
             )
-        return flat[:EXCERPT_LIMIT].rstrip()
+        return _clip_excerpt(flat)
 
     public = project(result)
     public["dataOrigin"] = "untrusted_external_text"

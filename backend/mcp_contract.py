@@ -1,7 +1,9 @@
 """The public builder MCP contract and deterministic validation."""
 
 import json
+import os
 import unicodedata
+from copy import deepcopy
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
@@ -20,11 +22,80 @@ TOOLS = tuple(
         Path(__file__).with_name("mcp_contracts.json").read_text(encoding="utf-8")
     )
 )
+
+# Only display fields with an independent evidence reference belong here.
+# Posting question, policy and fact text are also inputs to later tools.
+COMPACT_QUOTE_PATHS = {
+    "match_requirements": (
+        ("requirements", "*", "evidence", "*", "quote"),
+        ("cards", "*", "postingQuote"),
+        ("cards", "*", "evidence", "*", "quote"),
+    ),
+    "committee_review": (
+        ("personas", "*", "criteria", "*", "quote"),
+        ("submission", "checks", "*", "findings", "*", "quote"),
+        ("submission", "checks", "*", "findings", "*", "sourceQuote"),
+        ("submission", "checks", "*", "findings", "*", "related", "quote"),
+        ("defenseQuestions", "*", "quote"),
+    ),
+    "style_check": (
+        ("highlights", "*", "quote"),
+        ("lengthPlan", "trimCandidates", "*", "quote"),
+        ("numericEvidence", "checks", "*", "evidence", "*", "quote"),
+        ("revisionCheck", "lostEvidence", "*", "quote"),
+    ),
+}
+
+
+def _quote_parent(schema, path):
+    def resolve(node):
+        if "$ref" in node:
+            return schema["$defs"][node["$ref"].removeprefix("#/$defs/")]
+        return node
+
+    parent = schema
+    for part in path:
+        parent = resolve(parent["items"] if part == "*" else parent["properties"][part])
+    return parent
+
+
+def _compact_output_schema(schema, paths):
+    compact = deepcopy(schema)
+    for *parents, field in paths:
+        container = _quote_parent(compact, parents)
+        del container["properties"][field]
+        required = container.get("required", [])
+        if field in required:
+            required.remove(field)
+    return compact
+
+
+def tools_for_profile(*, compact_quotes=False):
+    if not compact_quotes:
+        return TOOLS
+    return tuple(
+        dict(
+            tool,
+            outputSchema=_compact_output_schema(
+                tool["outputSchema"], COMPACT_QUOTE_PATHS[tool["name"]]
+            ),
+        )
+        if tool["name"] in COMPACT_QUOTE_PATHS
+        else tool
+        for tool in TOOLS
+    )
+
+
+_QUOTE_SETTING = os.environ.get("CAREERPROOF_COMPACT_QUOTES", "0")
+if _QUOTE_SETTING not in {"0", "1"}:
+    raise RuntimeError("CAREERPROOF_COMPACT_QUOTES requires 0 or 1")
+COMPACT_QUOTES = _QUOTE_SETTING == "1"
+PUBLIC_TOOLS = tools_for_profile(compact_quotes=COMPACT_QUOTES)
 _INPUT_VALIDATORS = {
     tool["name"]: Draft202012Validator(tool["inputSchema"]) for tool in TOOLS
 }
 _OUTPUT_VALIDATORS = {
-    tool["name"]: Draft202012Validator(tool["outputSchema"]) for tool in TOOLS
+    tool["name"]: Draft202012Validator(tool["outputSchema"]) for tool in PUBLIC_TOOLS
 }
 _MESSAGES = {
     "INVALID_ARGUMENT": "필드 형식 또는 필수 입력이 계약과 다릅니다.",
@@ -160,8 +231,8 @@ def encode_result(value):
 
 
 def verify_contract():
-    if tuple(tool["name"] for tool in TOOLS) != tuple(DEADLINES):
+    if tuple(tool["name"] for tool in PUBLIC_TOOLS) != tuple(DEADLINES):
         raise RuntimeError("빌더 도구 목록을 확인하세요.")
-    for tool in TOOLS:
+    for tool in PUBLIC_TOOLS:
         for key in ("inputSchema", "outputSchema"):
             Draft202012Validator.check_schema(tool[key])

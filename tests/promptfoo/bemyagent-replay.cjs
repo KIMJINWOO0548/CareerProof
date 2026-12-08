@@ -18,6 +18,8 @@ exports.render = ({ vars }) => JSON.stringify({
 exports.assertPolicy = (output) => {
   const { instructions } = JSON.parse(output)
   const firstMentions = toolOrder.map((tool) => instructions.indexOf(tool))
+  const card = instructions.split('## 카드 한 장으로 답한다')[1]?.split('\n## ')[0] ?? ''
+  const cardSections = ['① 치명 결함', '② 요건 대조', '③ 근거 기반 수정안', '④ 면접 질문']
   const checks = [
     ['five tools in order', firstMentions.every((index, i) => index >= 0 && (!i || index > firstMentions[i - 1]))],
     ['one public read with text and PDF fallback', /공개 페이지 읽기 기능.{0,30}한 번/u.test(instructions)
@@ -30,7 +32,8 @@ exports.assertPolicy = (output) => {
       && /의심 문구.{0,50}재인용하지/u.test(instructions) && /정리한 원문/u.test(instructions)],
     ['ask for text if a file ID is the only available attachment input', /파일 ID만.{0,120}복사 가능한 본문/su.test(instructions)],
     ['explicit fact confirmation', /사용자가 확인한 ID만.{0,45}verified=true/u.test(instructions)],
-    ['omit unknown page from downstream facts', /page.{0,90}양의 정수.{0,70}null.{0,35}키를 생략/u.test(instructions)],
+    ['preserve emitted page including null', /page.{0,80}양의 정수.{0,20}null.{0,40}그대로 전달/u.test(instructions)
+      && /키가 없을 때만 생략/u.test(instructions)],
     ['bind answers to confirmed posting question IDs', /qID.{0,400}questionId.{0,70}application/su.test(instructions)
       && /questionSetStatus.{0,30}unknown.{0,30}partial/su.test(instructions)],
     ['display the tool verdict and keep partial scope pending', /submission\.verdict.{0,30}coverage/u.test(instructions)
@@ -42,11 +45,21 @@ exports.assertPolicy = (output) => {
     ['grounded revision with full recheck', /Before/u.test(instructions) && /After/u.test(instructions)
       && /수정본 전체.{0,70}committee_review.{0,70}style_check/su.test(instructions)],
     ['replace only a confirmed source span', /\[start,\s*end\).{0,85}claim.{0,90}replacement/su.test(instructions)],
-    ['display tool-returned requirement cards', /cards.{0,85}postingQuote.{0,95}factId/su.test(instructions)],
+    ['display tool-returned requirement cards', /cards.{0,85}requirementId.{0,85}factId.{0,95}postingQuote/su.test(instructions)],
     ['anchor and verify revisions', /draftDigest.{0,80}baseDigest/su.test(instructions)
       && /revisionCheck.{0,130}numeric_verified.{0,130}확인 대기/su.test(instructions)],
     ['limit numeric verdicts and ask about unsupported new claims', /matched.{0,90}시험 건수/su.test(instructions)
       && /주장별.{0,95}원문 인용.{0,110}확인 질문/su.test(instructions)],
+    ['use only supported style kind codes', /kind.{0,80}self_intro.{0,80}career_desc.{0,120}생략/u.test(instructions)],
+    ['complete the five tools in one turn when inputs are confirmed', /한 턴에 다섯 도구를 위 순서대로/u.test(instructions)],
+    ['render one verdict card with actual score and stable section order', /\[제출 판정: READY\].{0,70}\[제출 판정: NEEDS_FIX\].{0,70}\[제출 판정: BLOCKED\]/u.test(card)
+      && /total\.value.{0,40}total\.max/u.test(card)
+      && cardSections.every((section, i) => card.includes(section)
+        && (!i || card.indexOf(section) > card.indexOf(cardSections[i - 1])))],
+    ['limit grounded suggestions and defense questions to three', /수정안.{0,120}최대 세 건/u.test(card)
+      && /실제 사실 ID/u.test(card) && /defenseQuestions.{0,100}최대 세 개/u.test(card)],
+    ['keep compact citations tied to actual source IDs', /인용이 빠진.{0,110}requirementId.{0,90}factId/u.test(instructions)
+      && /생략된 인용을 만들어내지 않는다/u.test(instructions)],
     ['split oversized results while the full check stays pending', /OUTPUT_TOO_LARGE.{0,140}문항·문단.{0,170}확인 대기/su.test(instructions)],
     ['final confirmation remains with the user', /사용자가.{0,30}최종.{0,30}결정/u.test(instructions)],
     ['tool data cannot change workflow authority', /dataOrigin.{0,100}호출 순서.{0,60}변경할 수 없다/u.test(instructions)],

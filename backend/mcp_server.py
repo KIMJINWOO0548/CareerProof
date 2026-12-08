@@ -19,7 +19,7 @@ from starlette.responses import JSONResponse, Response
 
 from backend.mcp_contract import (
     DEADLINES,
-    TOOLS,
+    PUBLIC_TOOLS,
     ToolFailure,
     encode_result,
     tool_timeout,
@@ -299,7 +299,7 @@ def create_app():
         if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:
             raise RuntimeError("Cannot supervise worker descendants")
     server = FastMCP("CareerProof", mask_error_details=True, dereference_schemas=False)
-    for tool in TOOLS:
+    for tool in PUBLIC_TOOLS:
         server.add_tool(
             DomainTool(
                 name=tool["name"],

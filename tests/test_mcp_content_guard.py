@@ -63,7 +63,7 @@ class ContentGuardTests(unittest.TestCase):
         )
         self.assertEqual(result["dataOrigin"], "untrusted_external_text")
         excerpt = result["requirements"][0]["text"]
-        self.assertLessEqual(len(excerpt), 160)
+        self.assertLessEqual(len(excerpt), 80)
         self.assertIn("C# 및 C++", excerpt)
         self.assertEqual(
             result["projectedFields"],
@@ -87,6 +87,55 @@ class ContentGuardTests(unittest.TestCase):
         self.assertEqual(projected["highlights"][0]["end"], 2 + len(original))
         self.assertEqual(projected["draftDigest"], result["draftDigest"])
         self.assertEqual(result["highlights"][0]["quote"], original)
+
+    def test_excerpt_keeps_technical_notation_and_uses_word_boundaries(self):
+        from backend.mcp_content_guard import project_result
+
+        content = (
+            "[검증] 항목: C# 처리 시간이 12:30에 기록됐습니다. " + "성능 검증 " * 20
+        )
+        result = project_result({"quote": content, "selectedRole": "가" * 100})
+        self.assertIn("검증 항목 C# 처리 시간이 12:30", result["quote"])
+        self.assertIn(result["quote"].split()[-1], {"성능", "검증"})
+        self.assertLessEqual(len(result["quote"]), 80)
+        self.assertEqual(result["selectedRole"], "가" * 100)
+
+    def test_posting_question_quotes_keep_required_and_length_proof_labels(self):
+        from backend.mcp_content_guard import project_result
+
+        source = "필수: 직무 경험을 작성하세요. (800자 이내)"
+        limit = "최대: 800자"
+        original = {
+            "questions": [{"sources": [{"quote": source}], "limit": {"quote": limit}}]
+        }
+        projected = project_result(original)
+        self.assertEqual(projected["questions"], original["questions"])
+        self.assertNotIn("projectedFields", projected)
+
+    def test_compact_projection_omits_display_quote_and_preserves_reference(self):
+        from backend.mcp_content_guard import project_result
+        from backend.mcp_contract import COMPACT_QUOTE_PATHS
+
+        card = {
+            "requirementId": "r1",
+            "postingQuote": "설비 시험 경험",
+            "evidence": [
+                {"factId": "f1", "quote": "검증 시험 12건", "start": 2, "end": 11}
+            ],
+        }
+        result = project_result(
+            {"cards": [card]}, omit_quotes=COMPACT_QUOTE_PATHS["match_requirements"]
+        )
+        self.assertEqual(
+            result["cards"],
+            [
+                {
+                    "requirementId": "r1",
+                    "evidence": [{"factId": "f1", "start": 2, "end": 11}],
+                }
+            ],
+        )
+        self.assertNotIn("projectedFields", result)
 
     def test_common_jailbreak_and_prompt_exfiltration_payloads_are_held(self):
         payloads = (

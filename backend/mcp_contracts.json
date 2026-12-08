@@ -3091,6 +3091,7 @@
         },
         "kind": {
           "type": "string",
+          "description": "문서 유형 코드. self_intro는 자기소개서, career_desc는 경력기술서입니다. 생략 시 기본값은 self_intro입니다.",
           "enum": [
             "self_intro",
             "career_desc"

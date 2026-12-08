@@ -71,6 +71,18 @@ TITLED = re.compile(
     r"(?:회사|대학교|대학원|고등학교|university|college|institute)$", re.IGNORECASE
 )
 PAGE_NUMBER = re.compile(r"^\d+\s*(?:/\s*\d+)?$")
+FALLBACK_CONTACT = re.compile(
+    rf"^(?:{CONTACT_FIELD})\s*[:：]|\S+@\S+\.\S+", re.IGNORECASE
+)
+FALLBACK_MEASUREMENT = re.compile(
+    r"(?<![a-z\d.,])[-+−]?\d+(?:,\d{3})*(?:\.\d+)?[ \t]*"
+    r"(?:%p|%|ms|퍼센트|밀리초|만\s*건|건|명|배|원|회|개월)"
+    r"(?=$|[^가-힣a-z0-9]|[을를이가은는도만과와에의로]|으로|씩|보다|이상|이하|미만|초과)",
+    re.IGNORECASE,
+)
+AMBIGUOUS_TECHNOLOGIES = frozenset(
+    {"go", "r", "rest", "spring", "react", "spark", "test"}
+)
 
 
 @dataclass
@@ -189,6 +201,38 @@ def _technologies(text):
     )[:12]
 
 
+def _fallback_bullet_records(pages):
+    # Reuse the known vocabulary instead of treating all Latin words as technology.
+    from .requirement_match import PERFORMED_ACTION, _keywords
+
+    record = _Entry("experience", title="주요 경험(자동 분류)")
+    for page, text in pages:
+        for raw in text.splitlines():
+            body = BULLET.sub("", raw.strip()).strip()
+            if FALLBACK_CONTACT.search(body) or CONTACT_LINE.fullmatch(body):
+                continue
+            for sentence in split_sentences(body):
+                candidate = sentence["text"]
+                heading = candidate.rstrip(":：.!?。！？").strip("# []【】()")
+                if (
+                    len(candidate) < 10
+                    or EXCLUDED.fullmatch(heading)
+                    or any(_label(pattern, heading) for pattern in HEADINGS.values())
+                    or PAGE_NUMBER.fullmatch(heading)
+                    or DATE_RANGE.fullmatch(heading)
+                ):
+                    continue
+                terms = _keywords(candidate)
+                if (
+                    FALLBACK_MEASUREMENT.search(candidate)
+                    or DATE_RANGE.search(candidate)
+                    or terms - AMBIGUOUS_TECHNOLOGIES
+                    or (terms and PERFORMED_ACTION.search(candidate))
+                ):
+                    record.details.append((page, candidate))
+    return [record] if record.details else []
+
+
 def extract_resume_evidence(arguments: dict) -> dict:
     warnings = []
     geometry = {}
@@ -225,6 +269,27 @@ def extract_resume_evidence(arguments: dict) -> dict:
             warnings.append(f"텍스트를 판독하지 못한 쪽: {blank}.")
 
     profile, records = _records(pages)
+    facts, entries = _materialize_facts(records, digest, origin, input_field)
+    if not facts:
+        facts, entries = _materialize_facts(
+            _fallback_bullet_records(pages), digest, origin, input_field
+        )
+        if facts:
+            warnings.append("섹션 제목이 없어 일반 경험 항목으로 자동 분류되었습니다.")
+    if not facts:
+        warnings.append("경력, 프로젝트, 기술 등에서 추출된 사실 후보가 없습니다.")
+    else:
+        warnings.append("추출한 사실의 확인 상태는 원문 대조 전입니다.")
+    return {
+        "profile": profile,
+        "entries": entries,
+        "facts": facts,
+        "warnings": warnings,
+        "readReport": read_report(source_kind, pages, geometry=geometry),
+    }
+
+
+def _materialize_facts(records, digest, origin, input_field):
     facts, entries = [], []
     seen = set()
     for record in records:
@@ -272,14 +337,4 @@ def extract_resume_evidence(arguments: dict) -> dict:
                     "factIds": ids,
                 }
             )
-    if not facts:
-        warnings.append("경력, 프로젝트, 기술 등에서 추출된 사실 후보가 없습니다.")
-    else:
-        warnings.append("추출한 사실의 확인 상태는 원문 대조 전입니다.")
-    return {
-        "profile": profile,
-        "entries": entries,
-        "facts": facts,
-        "warnings": warnings,
-        "readReport": read_report(source_kind, pages, geometry=geometry),
-    }
+    return facts, entries
