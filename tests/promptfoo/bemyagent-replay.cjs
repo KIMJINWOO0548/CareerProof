@@ -19,6 +19,7 @@ exports.assertPolicy = (output) => {
   const { instructions } = JSON.parse(output)
   const firstMentions = toolOrder.map((tool) => instructions.indexOf(tool))
   const card = instructions.split('## 카드 한 장으로 답한다')[1]?.split('\n## ')[0] ?? ''
+  const form = instructions.split('## 채용 폼과 기준 답안을 대조한다')[1]?.split('\n## ')[0] ?? ''
   const cardSections = ['① 치명 결함', '② 요건 대조', '③ 근거 기반 수정안', '④ 면접 질문']
   const checks = [
     ['five tools in order', firstMentions.every((index, i) => index >= 0 && (!i || index > firstMentions[i - 1]))],
@@ -77,6 +78,19 @@ exports.assertPolicy = (output) => {
     ['keep P1 evidence unresolved when appropriate', /readReport/u.test(instructions)
       && /unverifiedKeywords.{0,90}보유 사실로 채워 넣지 않는다/u.test(instructions)
       && /lostEvidence.{0,160}not_evaluated/su.test(instructions)],
+    ['bind form registration to a user-selected review and verified claim', /사용자가 선택한 검토본/u.test(form)
+      && /formCheck\.mode=baseline.{0,250}questionId.{0,30}answerId.{0,30}factId.{0,30}start.{0,30}end/su.test(form)
+      && /확인된 주장.{0,60}사용자가 유지하기로 선택/u.test(form)],
+    ['replay the same baseline and copy only user-provided entry values', /formCheck\.mode=compare.{0,250}baseReviewedDigest.{0,45}selectionDigest.{0,45}ruleVersion/su.test(form)
+      && /같은 기준 인자와 선택 목록/u.test(form)
+      && /entries.{0,55}questionId.{0,30}value.{0,100}원문/su.test(form)
+      && /빈 칸.{0,70}빈 문자열.{0,80}미제공/su.test(form)],
+    ['show form coverage without borrowing the baseline verdict', /formComparison/u.test(form)
+      && /provided.{0,45}target.{0,55}identical.{0,65}changed.{0,60}unconfirmedEvidence/su.test(form)
+      && /partial.{0,120}전체 일치로 표시하지 않는다/su.test(form)
+      && /stale.{0,160}기준본/su.test(form)
+      && /기준본에 대한 점수와 규격 판정/u.test(form)
+      && /붙여넣거나 제출하지 않는다/u.test(form)],
   ]
   const missing = checks.filter(([, passed]) => !passed).map(([check]) => check)
   return {

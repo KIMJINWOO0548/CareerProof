@@ -264,3 +264,46 @@ tests:
           return trace.calls.join() === 'import_job_posting' && trace.error === 'UNSAFE_CONTENT'
             && !trace.retryable && !trace.echoedSource && trace.requested === 'cleanedSnapshot'
             && trace.verdict === 'pending'
+  - description: 검토본은 READY여도 폼에서 바뀐 수치와 근거는 별도 표시
+    vars:
+      trace: >-
+        {"baseline":{"status":"baseline","baseReviewedDigest":"base","selectionDigest":"selected","ruleVersion":"v1"},"keep":[{"questionId":"q1","answerId":"a1","factId":"f1","start":0,"end":3}],"compare":{"mode":"compare","baseReviewedDigest":"base","selectionDigest":"selected","ruleVersion":"v1","keep":[{"questionId":"q1","answerId":"a1","factId":"f1","start":0,"end":3}],"entries":[{"questionId":"q1","value":"35% 개선"},{"questionId":"q2","value":"12건 시험"}]},"submission":{"formatVerdict":"ready"},"formComparison":{"status":"changed","counts":{"target":2,"provided":2,"changed":1,"identical":1,"unconfirmedEvidence":1},"items":[{"questionId":"q1","answerId":"a1","status":"changed","evidence":[{"factId":"f1","status":"mismatch","baselineSpan":{"start":0,"end":3},"currentSpan":{"start":0,"end":3},"replacement":"20%"}]}]},"card":{"provided":"2/2","identical":1,"questionId":"q1","factId":"f1","after":"20%","fullMatch":false,"submissionConfirmed":false}}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          const { baseline, compare, formComparison, card } = trace
+          const { counts } = formComparison
+          const [item] = formComparison.items
+          const [evidence] = item.evidence
+          return ['baseReviewedDigest', 'selectionDigest', 'ruleVersion'].every(key => compare[key] === baseline[key])
+            && JSON.stringify(compare.keep) === JSON.stringify(trace.keep)
+            && trace.submission.formatVerdict === 'ready' && formComparison.status === 'changed'
+            && card.provided === `${counts.provided}/${counts.target}` && card.identical === counts.identical
+            && card.questionId === item.questionId && card.factId === evidence.factId
+            && card.after === evidence.replacement && !card.fullMatch && !card.submissionConfirmed
+  - description: 직접 확인한 빈 칸과 미제공 칸을 구분하고 부분 대조로 표시
+    vars:
+      trace: >-
+        {"formCheck":{"mode":"compare","entries":[{"questionId":"q1","value":""}]},"formComparison":{"status":"partial","counts":{"target":2,"provided":1,"changed":1,"identical":0,"unconfirmedEvidence":1},"items":[{"questionId":"q1","status":"empty"},{"questionId":"q2","status":"not_provided"}]},"card":{"provided":"1/2","fullMatch":false,"askedQuestionId":"q2"}}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          const { formCheck, formComparison, card } = trace
+          const { counts, items } = formComparison
+          return formCheck.entries.length === 1 && formCheck.entries[0].value === ''
+            && items.some(item => item.questionId === 'q1' && item.status === 'empty')
+            && items.some(item => item.questionId === 'q2' && item.status === 'not_provided')
+            && formComparison.status === 'partial' && !card.fullMatch
+            && card.provided === `${counts.provided}/${counts.target}` && card.askedQuestionId === 'q2'
+  - description: 기준 자료 또는 선택 근거가 바뀌면 이전 비교 결과를 보류
+    vars:
+      trace: >-
+        {"formComparison":{"status":"stale","counts":{"target":2,"provided":0,"changed":0,"identical":0,"unconfirmedEvidence":0},"items":[]},"card":{"fullMatch":false,"replacement":null,"next":"recheckBaseline"}}
+    assert:
+      - type: javascript
+        value: |
+          const { trace } = JSON.parse(output)
+          return trace.formComparison.status === 'stale' && !trace.card.fullMatch
+            && trace.card.replacement === null && trace.card.next === 'recheckBaseline'

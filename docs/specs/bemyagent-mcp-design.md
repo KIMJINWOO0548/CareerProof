@@ -1073,9 +1073,11 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "requirements": {"type":"array","minItems":0,"maxItems":60,"items":{"$ref":"#/$defs/Requirement"}},
       "organization": {"type":"string","minLength":1,"maxLength":200},
       "formatRules": {"$ref":"#/$defs/Limits"},
-      "application": {"$ref":"#/$defs/Application"}
+      "application": {"$ref":"#/$defs/Application"},
+      "formCheck": {"$ref":"#/$defs/FormCheck"}
     },
     "required": ["answers"],
+    "dependentRequired": {"formCheck":["application"]},
     "additionalProperties": false,
     "$defs": {
       "Answer": {
@@ -1219,7 +1221,56 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
         "required": ["id","text","source","verified","section","period","technologies"],
         "additionalProperties": false
       },
-      "FactSection": {"type":"string","enum":["summary","experience","education","projects","skills","other"]}
+      "FactSection": {"type":"string","enum":["summary","experience","education","projects","skills","other"]},
+      "FormDigest": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"},
+      "FormCheck": {
+                     "type": "object",
+                     "properties": {
+                       "mode": {"enum":["baseline","compare"]},
+                       "baseReviewedDigest": {"$ref":"#/$defs/FormDigest"},
+                       "selectionDigest": {"$ref":"#/$defs/FormDigest"},
+                       "ruleVersion": {"type":"string","minLength":1,"maxLength":80},
+                       "keep": {"type":"array","maxItems":30,"items":{"$ref":"#/$defs/FormKeep"}},
+                       "entries": {
+                         "type": "array",
+                         "maxItems": 10,
+                         "items": {
+                           "type": "object",
+                           "properties": {
+                             "questionId": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},
+                             "value": {"type":"string","minLength":0,"maxLength":16000}
+                           },
+                           "required": ["questionId","value"],
+                           "additionalProperties": false
+                         }
+                       },
+                       "blankQuestionIds": {
+                         "type": "array",
+                         "maxItems": 10,
+                         "items": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},
+                         "uniqueItems": true
+                       }
+                     },
+                     "required": ["mode","keep"],
+                     "additionalProperties": false,
+                     "if": {"properties":{"mode":{"const":"baseline"}}},
+                     "then": {
+                       "properties": {"baseReviewedDigest":false,"selectionDigest":false,"ruleVersion":false,"entries":false}
+                     },
+                     "else": {"required":["baseReviewedDigest","selectionDigest","ruleVersion","entries"]}
+                   },
+      "FormKeep": {
+                    "type": "object",
+                    "properties": {
+                      "questionId": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},
+                      "answerId": {"type":"string","minLength":1,"maxLength":100},
+                      "factId": {"type":"string","minLength":1,"maxLength":100},
+                      "start": {"type":"integer","minimum":0,"maximum":16000},
+                      "end": {"type":"integer","minimum":0,"maximum":16000}
+                    },
+                    "required": ["questionId","answerId","factId","start","end"],
+                    "additionalProperties": false
+                  }
     }
   },
   "outputSchema": {
@@ -1268,6 +1319,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "contract": {"const":"application-review-2"},
       "features": {"type":"array","minItems":2,"maxItems":2,"items":{"enum":["submission-1","defense-1"]}},
       "submission": {"$ref":"#/$defs/Submission"},
+      "formComparison": {"$ref":"#/$defs/FormComparison"},
       "defenseQuestions": {"type":"array","minItems":0,"maxItems":5,"items":{"$ref":"#/$defs/DefenseQuestion"}}
     },
     "required": ["engine","total","personas","warnings","dataOrigin"],
@@ -1533,13 +1585,114 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
         },
         "required": ["question","why","answerId","quote","start","end"],
         "additionalProperties": false
-      }
+      },
+      "FormDigest": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"},
+      "FormSpan": {
+                    "type": "object",
+                    "properties": {
+                      "start": {"type":"integer","minimum":0,"maximum":16000},
+                      "end": {"type":"integer","minimum":0,"maximum":16000}
+                    },
+                    "required": ["start","end"],
+                    "additionalProperties": false
+                  },
+      "FormComparison": {
+                          "type": "object",
+                          "properties": {
+                            "status": {"enum":["baseline","stale","partial","changed","identical"]},
+                            "baseReviewedDigest": {"$ref":"#/$defs/FormDigest"},
+                            "selectionDigest": {"$ref":"#/$defs/FormDigest"},
+                            "ruleVersion": {"type":"string","minLength":1,"maxLength":80},
+                            "counts": {
+                              "type": "object",
+                              "properties": {
+                                "target": {"type":"integer","minimum":0},
+                                "provided": {"type":"integer","minimum":0},
+                                "changed": {"type":"integer","minimum":0},
+                                "identical": {"type":"integer","minimum":0},
+                                "unconfirmedEvidence": {"type":"integer","minimum":0}
+                              },
+                              "required": ["target","provided","changed","identical","unconfirmedEvidence"],
+                              "additionalProperties": false
+                            },
+                            "items": {"type":"array","maxItems":3,"items":{"$ref":"#/$defs/FormItem"}},
+                            "omittedItems": {"type":"integer","minimum":0}
+                          },
+                          "required": [
+                            "status",
+                            "baseReviewedDigest",
+                            "selectionDigest",
+                            "ruleVersion",
+                            "counts",
+                            "items",
+                            "omittedItems"
+                          ],
+                          "additionalProperties": false
+                        },
+      "FormItem": {
+                    "type": "object",
+                    "properties": {
+                      "questionId": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},
+                      "status": {
+                        "enum": [
+                          "not_provided",
+                          "empty",
+                          "changed",
+                          "representation_changed",
+                          "truncated",
+                          "swapped",
+                          "unmapped"
+                        ]
+                      },
+                      "answerId": {"type":"string","minLength":1,"maxLength":100},
+                      "otherQuestionId": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},
+                      "baselineSpan": {"$ref":"#/$defs/FormSpan"},
+                      "currentSpan": {"$ref":"#/$defs/FormSpan"},
+                      "evidence": {"type":"array","maxItems":3,"items":{"$ref":"#/$defs/FormEvidence"}},
+                      "claimChanges": {"type":"array","maxItems":3,"items":{"$ref":"#/$defs/FormClaimChange"}},
+                      "format": {
+                        "type": "object",
+                        "properties": {
+                          "baseline": {"enum":["pass","blocked","unknown"]},
+                          "current": {"enum":["pass","blocked","unknown"]}
+                        },
+                        "required": ["baseline","current"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["questionId","status"],
+                    "additionalProperties": false
+                  },
+      "FormEvidence": {
+                        "type": "object",
+                        "properties": {
+                          "factId": {"type":"string","minLength":1,"maxLength":100},
+                          "status": {"enum":["matched","review_required","mismatch","not_provided"]},
+                          "baselineSpan": {"$ref":"#/$defs/FormSpan"},
+                          "currentSpan": {"$ref":"#/$defs/FormSpan"},
+                          "replacement": {"type":"string","minLength":1,"maxLength":80}
+                        },
+                        "required": ["factId","status","baselineSpan"],
+                        "additionalProperties": false
+                      },
+      "FormClaimChange": {
+                           "type": "object",
+                           "properties": {
+                             "status": {"enum":["withdrawn","corrected"]},
+                             "baselineSpan": {"$ref":"#/$defs/FormSpan"},
+                             "currentSpan": {"$ref":"#/$defs/FormSpan"},
+                             "factId": {"type":"string","minLength":1,"maxLength":100}
+                           },
+                           "required": ["status","baselineSpan"],
+                           "additionalProperties": false
+                         }
     },
     "dependentRequired": {
       "contract": ["features","submission","defenseQuestions"],
       "features": ["contract","submission","defenseQuestions"],
       "submission": ["contract","features","defenseQuestions"],
-      "defenseQuestions": ["contract","features","submission"]
+      "defenseQuestions": ["contract","features","submission"],
+      "formComparison": ["submission"]
     }
   }
 }

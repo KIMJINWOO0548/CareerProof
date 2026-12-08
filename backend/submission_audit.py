@@ -8,6 +8,7 @@ from collections import Counter
 from itertools import combinations
 
 from .mcp_contract import ToolFailure, normalize_text
+from .mcp_form_comparison import compare_form
 from .mcp_privacy import resident_id_findings
 from .question_types import QUESTION_LABEL, REQUIREMENT_LABEL, parse_limit
 from .style_rules import (
@@ -119,14 +120,16 @@ def _application_mapping(application, answers):
     return questions, statuses, by_question
 
 
-def _bind_posting_sources(application, questions):
+def _bind_posting_sources(application, questions, *, inspect_inventory=False):
     posting_text = application.get("postingText")
     if posting_text is None:
-        return questions, set()
+        return questions, set(), None
 
-    from .mcp_posting import resolve_posting_question_sources
+    from .mcp_posting import resolve_posting_question_snapshot
 
-    sources = resolve_posting_question_sources(posting_text, list(questions.values()))
+    sources, canonical = resolve_posting_question_snapshot(
+        posting_text, list(questions.values()), inspect_inventory=inspect_inventory
+    )
     bound = {}
     for question_id, question in questions.items():
         if question_id in sources:
@@ -136,7 +139,7 @@ def _bind_posting_sources(application, questions):
             bound[question_id] = dict(question, sources=[])
         else:
             bound[question_id] = question
-    return bound, set(sources)
+    return bound, set(sources), canonical
 
 
 def _requirements(question):
@@ -205,7 +208,7 @@ def _posted_limit_quote(question, rule, *, rebound):
     return None
 
 
-def _format_findings(question, answer, *, rebound):
+def _format_findings(question, answer, *, rebound, raw_bytes=False):
     rule = question.get("limit")
     if not rule or not _confirmed_source(rule):
         return [], False
@@ -230,6 +233,18 @@ def _format_findings(question, answer, *, rebound):
         answer["text"],
         {"includeSpaces": include_spaces, "byteEncoding": encoding or "utf8"},
     )
+    if raw_bytes and encoding:
+        source = (
+            answer["text"]
+            if include_spaces is not False
+            else answer["text"].replace(" ", "")
+        )
+        try:
+            measured["bytes"] = len(source.encode(encoding))
+            measured["status"] = "ok"
+        except UnicodeEncodeError:
+            measured["status"] = "unencodable"
+            measured["bytes"] = None
     findings = []
     fully_checked = True
     for unit, label, lower, upper in bounds:
@@ -483,8 +498,11 @@ def _group_check(check_id, findings, status, question_order):
 
 def audit_submission(arguments, safe_texts):
     application = arguments["application"]
+    form = arguments.get("formCheck")
     questions, scope, answers = _application_mapping(application, arguments["answers"])
-    questions, rebound = _bind_posting_sources(application, questions)
+    questions, rebound, canonical = _bind_posting_sources(
+        application, questions, inspect_inventory=form is not None
+    )
     question_set = application["questionSetStatus"]
     policy = application["policy"]
     blind_mode = policy.get("blindMode")
@@ -592,7 +610,15 @@ def audit_submission(arguments, safe_texts):
         and blind_known
         and all(item["status"] != "unknown" for item in checks)
     )
-    return {
+    reviewed_digest = hashlib.sha256(
+        json.dumps(
+            {key: value for key, value in arguments.items() if key != "formCheck"},
+            sort_keys=True,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+    submission = {
         "verdict": _verdict(blocking, warnings, complete),
         "formatVerdict": _verdict(
             blocking, warnings - len(findings["numeric_evidence"]), complete
@@ -616,9 +642,50 @@ def audit_submission(arguments, safe_texts):
             "checkedQuestionIds": checked,
         },
         "checks": checks,
-        "reviewedDigest": hashlib.sha256(
-            json.dumps(
-                arguments, sort_keys=True, ensure_ascii=False, separators=(",", ":")
-            ).encode("utf-8")
-        ).hexdigest(),
+        "reviewedDigest": reviewed_digest,
     }
+    comparison = None
+    if form is not None:
+        scoped = {qid for qid in questions if scope[qid] == "confirmed"}
+        eligible = {qid for qid in scoped if _requirement_basis(questions[qid])}
+        expected = dict.fromkeys(qid for qid in questions if qid in scoped)
+        inventory_confirmed = question_set == "confirmed"
+        if canonical is not None:
+            role = normalize_text(application.get("selectedRole") or "").strip()
+            canonical_ids = [
+                question["id"]
+                for question in canonical
+                if _role_status(question, role) == "confirmed"
+            ]
+            expected.update(dict.fromkeys(canonical_ids))
+            inventory_confirmed &= (
+                bool(canonical_ids)
+                and set(canonical_ids) == rebound == scoped
+                and all(
+                    _role_status(question, role) != "unknown" for question in canonical
+                )
+            )
+
+        def measure(qid, text):
+            failures, checked_format = _format_findings(
+                questions[qid],
+                {"id": qid, "text": text},
+                rebound=qid in rebound,
+                raw_bytes=True,
+            )
+            return "blocked" if failures else "pass" if checked_format else "unknown"
+
+        comparison = compare_form(
+            form,
+            questions=questions,
+            expected=expected,
+            eligible=eligible,
+            answers=answers,
+            safe_texts=safe_texts,
+            facts=facts,
+            claims=claims,
+            reviewed_digest=reviewed_digest,
+            measure=measure,
+            inventory_confirmed=inventory_confirmed,
+        )
+    return submission, comparison

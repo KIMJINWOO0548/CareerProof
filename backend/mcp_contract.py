@@ -189,8 +189,12 @@ def validate_input(name, arguments):
         )
         raise ToolFailure(code, argument_field(error.absolute_path))
     _check_text(arguments)
-    if sum(len(answer["text"]) for answer in arguments.get("answers", ())) > 40_000:
+    answer_chars = sum(len(answer["text"]) for answer in arguments.get("answers", ()))
+    if answer_chars > 40_000:
         raise ToolFailure("LIMIT_EXCEEDED", "arguments.answers")
+    form_entries = arguments.get("formCheck", {}).get("entries", ())
+    if answer_chars + sum(len(entry["value"]) for entry in form_entries) > 40_000:
+        raise ToolFailure("LIMIT_EXCEEDED", "arguments.formCheck.entries")
     id_lists = [
         ((key,), arguments.get(key, ())) for key in ("facts", "requirements", "answers")
     ]

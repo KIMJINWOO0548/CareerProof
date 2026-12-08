@@ -40,6 +40,8 @@ v2 합성 테스트는 다섯 도구를 실제 로컬 HTTP로 호출한다. 픽�
 
 지원 건 응답의 `submission.formatVerdict`는 규격 결과이고, `submission.claimCoverage`는 시험 건수와 백분율 주장 대조 범위다. 확인된 사실의 대상·주체·기간·단위가 일치할 때 수치 불일치와 대체값을 반환한다. 텍스트 공고의 `questions[].sources[].sourceRef`는 NFC·LF 정규화 본문의 코드포인트 범위다. 발췌가 잘렸다면 처음 도구에 사용한 전체 텍스트를 `application.postingText`로 보내 동일 스냅샷의 문항 근거를 확인한다. [추가 고도화 설계](specs/bemyagent-mcp-next-quality-design.md)
 
+채용 폼 대조는 `committee_review`의 선택 입력 `formCheck`로 실행한다. `baseline`으로 사용자가 선택한 답안과 확인된 근거를 등록한 뒤, 그 응답의 비교 키와 같은 기준 자료를 `compare`로 전달한다. `entries`에는 복사한 문항 값만 넣는다. 전체 제공 범위와 문항별 결과는 `formComparison`, 기준 답안의 규격과 점수는 기존 `submission`과 `total`에 있다. [최종 입력 대조 설계와 재현 사례](specs/bemyagent-final-entry-verification-design.md)
+
 ### Playground 인수
 
 한 번의 요청에 업로드 승인을 받은 이력서 사본, 공개 공고 상세 URL, 검토할 문항과 초안을 넣는다. 사용자가 직접 원문에서 대조한 사실을 명확히 지정한 경우 그 사실만 확인된 근거로 전달한다. 공고 본문을 읽지 못하면 같은 대화의 다음 메시지에 복사 본문이나 브라우저 인쇄 PDF를 보낸다. 기존 공고 URL과 확인된 사실 ID를 사용해 `import_job_posting`부터 이어 간다. 첨부 PDF에서 정확한 원문만 받을 수 있으면 `text`를 사용한다. 원본 쪽 정보가 없으면 `page`를 생략한다.

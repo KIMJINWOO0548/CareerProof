@@ -855,7 +855,7 @@ def committee_review(arguments):
         "warnings": warnings,
     }
     if "application" in arguments:
-        submission = audit_submission(arguments, safe_texts)
+        submission, form_comparison = audit_submission(arguments, safe_texts)
         result.update(
             contract="application-review-2",
             features=["submission-1", "defense-1"],
@@ -864,4 +864,6 @@ def committee_review(arguments):
                 rules, answers, raw_answers, safe_texts, submission
             ),
         )
+        if form_comparison is not None:
+            result["formComparison"] = form_comparison
     return result

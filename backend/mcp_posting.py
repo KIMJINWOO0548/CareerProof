@@ -941,6 +941,13 @@ def resolve_posting_question_sources(
     posting_text: str, questions: list[dict]
 ) -> dict[str, list[dict]]:
     """Return full sources only when the text snapshot and parsed question agree."""
+    return resolve_posting_question_snapshot(posting_text, questions)[0]
+
+
+def resolve_posting_question_snapshot(
+    posting_text, questions, *, inspect_inventory=False
+):
+    """Reuse the source lookup's parsing pass to inspect the question inventory."""
     normalized = normalize_text(posting_text)
     source_id = _posting_source_id(normalized)
     anchored = []
@@ -951,14 +958,14 @@ def resolve_posting_question_sources(
             for source in sources
         ):
             anchored.append(question)
-    if not anchored:
-        return {}
+    if not anchored and not inspect_inventory:
+        return {}, []
 
     try:
         parsed = import_job_posting({"text": posting_text})["questions"]
     except ToolFailure as error:
         if error.code == "NO_REQUIREMENTS":
-            return {}
+            return {}, []
         raise
     by_id = {question["id"]: question for question in parsed}
     resolved = {}
@@ -978,4 +985,4 @@ def resolve_posting_question_sources(
         ]
         if supplied == original:
             resolved[question["id"]] = canonical["sources"]
-    return resolved
+    return resolved, parsed

@@ -92,6 +92,7 @@ def _reductions(review):
         questions.pop()
         yield f"/defenseQuestions/{len(questions)}"
 
+    comparison = review.get("formComparison")
     yield from _drop_repeated_claims(submission.get("claimCoverage", {}), checks)
 
     for pointer, criterion in reversed(criteria):
@@ -103,6 +104,25 @@ def _reductions(review):
     while questions:
         questions.pop()
         yield f"/defenseQuestions/{len(questions)}"
+
+    if comparison is not None:
+        coverage = submission["claimCoverage"]
+        claim_rows = coverage["checks"]
+        while claim_rows:
+            claim_rows.pop()
+            coverage["omittedChecks"] += 1
+            yield f"/submission/claimCoverage/checks/{len(claim_rows)}"
+        items = comparison["items"]
+        while len(items) > 1:
+            items.pop()
+            comparison["omittedItems"] += 1
+            yield f"/formComparison/items/{len(items)}"
+        if items:
+            for field, kept in (("claimChanges", 0), ("evidence", 1)):
+                details = items[0].get(field, [])
+                while len(details) > kept:
+                    details.pop()
+                    yield f"/formComparison/items/0/{field}/{len(details)}"
 
     yield from _drop_findings(checks, "warning", kept=0)
     yield from _drop_findings(checks, "blocking", kept=0)
