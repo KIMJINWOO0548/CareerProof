@@ -78,7 +78,7 @@ class EvidenceTests(InputTests):
         )
         self.assertNotIn("private@example.test", str(result))
         self.assertTrue(
-            all(not f["verified"] and "page" not in f for f in result["facts"])
+            all(not f["verified"] and f["page"] is None for f in result["facts"])
         )
         self.assertEqual(
             [i for entry in result["entries"] for i in entry["factIds"]],
@@ -90,7 +90,7 @@ class EvidenceTests(InputTests):
 
         data = "기술\nPython".encode("utf-8-sig")
         result = extract_resume_evidence(attachment("resume.TXT", data))
-        self.assertNotIn("page", result["facts"][0])
+        self.assertIsNone(result["facts"][0]["page"])
         self.assertIn(hashlib.sha256(data).hexdigest(), result["facts"][0]["id"])
         self.assert_code(
             "INVALID_FILE", extract_resume_evidence, attachment("C:resume.txt", data)

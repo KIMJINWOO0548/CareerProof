@@ -291,7 +291,7 @@ class HTTPTests(unittest.TestCase):
             "extract_resume_evidence", {"text": f"프로젝트\n- {original}"}
         )
         candidate = next(f for f in extracted["facts"] if f["text"] == original)
-        self.assertNotIn("page", candidate)
+        self.assertIsNone(candidate["page"])
         self.assertFalse(candidate["verified"])
         facts = [dict(candidate, verified=True)]
         url = "https://example.test/recruit/posting"

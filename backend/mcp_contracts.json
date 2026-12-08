@@ -419,7 +419,8 @@
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "default": null
             },
             "verified": {
               "type": "boolean"
@@ -1346,7 +1347,8 @@
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "default": null
             },
             "verified": {
               "type": "boolean"
@@ -2448,7 +2450,8 @@
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "default": null
             },
             "verified": {
               "type": "boolean"
@@ -3141,7 +3144,8 @@
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "default": null
             },
             "verified": {
               "type": "boolean"

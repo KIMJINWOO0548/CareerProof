@@ -257,8 +257,10 @@ def extract_resume_evidence(arguments: dict) -> dict:
                     "period": record.period,
                     "technologies": _technologies(text),
                 }
-                if page is not None:
-                    fact["page"] = page
+                # Always emit page (null when the source has no page numbers):
+                # platform-side input models derive a required field from the
+                # nullable schema entry and reject a missing key.
+                fact["page"] = page
                 facts.append(fact)
                 ids.append(fact_id)
         if ids:
