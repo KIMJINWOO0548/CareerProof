@@ -6,6 +6,7 @@ import re
 from collections import Counter
 
 from .mcp_content_guard import project_result
+from .mcp_contract import normalize_text
 from .mcp_wire import canonical_references, public_reference
 from .style_rules import _trim_candidates, count_text, numeric_evidence
 
@@ -23,12 +24,29 @@ def _source_digest(source_check):
     return _short_digest([RULE_VERSION, source_check["resumeText"]])
 
 
+def posting_context_digest(text, title, company, role):
+    """Identify the supplied edition and the metadata used when reviewing it."""
+    return _short_digest(
+        ["posting-review-1", *(normalize_text(s) for s in (text, title, company, role))]
+    )
+
+
 def export_binding(answers, company, role, submission):
     """Identify reviewed final texts and stable decision fields, even after compacting."""
     coverage = submission["claimCoverage"]
     return _short_digest(
         [
             "submission-pack-1",
+            *(
+                [
+                    submission["postingReview"],
+                    canonical_references(
+                        submission["reviewedDigest"], "reviewedDigest"
+                    ),
+                ]
+                if "postingReview" in submission
+                else []
+            ),
             *(
                 [submission["exportSourceDigest"]]
                 if "exportSourceDigest" in submission
@@ -496,7 +514,7 @@ def _defense_pack(arguments, verified, numeric_by_answer, review_matches):
     return pack
 
 
-def _markdown(arguments, verdict, metrics, summary, defense, status):
+def _markdown(arguments, verdict, metrics, summary, defense, status, posting_status):
     # Indented literal blocks preserve user wording and prevent active Markdown.
     def literal(value):
         return "\n".join("    " + line for line in re.split(r"\r\n?|\n", value))
@@ -523,9 +541,30 @@ def _markdown(arguments, verdict, metrics, summary, defense, status):
             "unbound": "검토본 연결 정보가 없습니다.",
             "stale": "최종 답안 또는 지원 정보의 재검토가 필요합니다.",
         }[status],
-        "",
-        "## 문항별 최종본",
     ]
+    if posting_status is not None:
+        receipt = submission.get("postingReview", {})
+        lines.append(
+            {
+                "current": "공고 원문·제목과 검토한 공고판이 일치합니다.",
+                "changed": "현재 공고 원문·제목·지원 대상이 바뀌어 위원회 재검토가 필요합니다.",
+                "unverified": "검토한 공고판과 현재 원문의 연결을 확인할 수 없습니다.",
+            }[posting_status]
+        )
+        if receipt.get("contextDigest"):
+            lines.append(f"검토 공고판 참조 {receipt['contextDigest']}")
+        if receipt.get("inventoryStatus") == "unverified":
+            lines.append("현재 공고의 문항 목록과 규격 재확인이 필요합니다.")
+        if "questionCoverageStatus" in receipt:
+            coverage_label = (
+                "확인 완료"
+                if receipt["questionCoverageStatus"] == "checked"
+                else "재확인 필요"
+            )
+            lines.append(
+                f"검토 시점 문항 내용 대조 {coverage_label} · 확인 대기 {receipt['unresolvedCount']}건"
+            )
+    lines.extend(["", "## 문항별 최종본"])
     for answer, row in zip(arguments["answers"], metrics):
         lines.extend(
             [
@@ -582,6 +621,23 @@ def export_submission_pack(arguments):
     stamp = submission.get("exportBinding")
     current = stamp == binding
     status = "current" if current else ("stale" if stamp else "unbound")
+    posting_status = None
+    receipt = submission.get("postingReview")
+    context = arguments.get("postingContext")
+    if receipt is not None or context is not None:
+        expected = (receipt or {}).get("contextDigest")
+        if not expected or not context:
+            posting_status = "unverified"
+        else:
+            actual = posting_context_digest(
+                context["postingText"],
+                arguments["postingTitle"],
+                arguments["companyName"],
+                arguments["selectedRole"],
+            )
+            posting_status = "current" if actual == expected else "changed"
+        if posting_status != "current":
+            current, status = False, "stale" if stamp else "unbound"
     verdict = submission["verdict"].upper()
     facts = arguments.get("facts", [])
     if (
@@ -626,7 +682,7 @@ def export_submission_pack(arguments):
                 checks = _reviewed_numbers(answer, submission["claimCoverage"])
             numeric_by_answer[answer["id"]] = checks
         checks = numeric_by_answer[answer["id"]]
-        if not current and (source_stamp or source_check):
+        if not current and (source_stamp or source_check or posting_status):
             continue
         patches = _patches(
             {
@@ -659,13 +715,18 @@ def export_submission_pack(arguments):
         "byReason": dict(sorted(counts.items())),
     }
     defense = _defense_pack(arguments, verified, numeric_by_answer, current)
-    return {
+    result = {
         "finalVerdict": verdict,
         "reviewStatus": status,
         "answerMetrics": metrics,
         "patchSummary": summary,
         "interviewDefensePack": defense,
         "markdownSummary": _markdown(
-            arguments, verdict, metrics, summary, defense, status
+            arguments, verdict, metrics, summary, defense, status, posting_status
         ),
     }
+    if posting_status is not None:
+        result["postingContextStatus"] = posting_status
+        if receipt and "questionCoverageStatus" in receipt:
+            result["questionCoverageStatus"] = receipt["questionCoverageStatus"]
+    return result

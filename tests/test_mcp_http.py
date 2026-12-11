@@ -142,6 +142,102 @@ class HTTPTests(unittest.TestCase):
         )
         self.success("style_check", {"text": "보고서를 작성했습니다."})
 
+    def test_corrected_posting_carries_only_the_selected_answer_into_review(self):
+        from tests.test_mcp_form_comparison import POSTING, form_fixture
+
+        args, _ = form_fixture(self.success)
+        revised = POSTING.replace(
+            "- 필수: 성과",
+            "- 필수: 도전 경험을 작성하세요. (300자 이내, 공백 포함)\n- 필수: 성과",
+        ).replace("800자", "600자")
+        comparison = {
+            "previousText": POSTING,
+            "selectedRole": args["application"]["selectedRole"],
+            "previousAnswers": args["answers"],
+            "samePostingConfirmed": True,
+        }
+
+        def compare(options):
+            return self.success(
+                "import_job_posting", {"text": revised, "comparison": options}
+            )
+
+        preview = compare(comparison)["postingChanges"]
+        self.assertFalse(preview["answerLinks"])
+        selected = {
+            key: preview[key]
+            for key in ("previousDigest", "currentDigest", "previewDigest")
+        }
+        selected["pairs"] = [{"oldId": "q2", "newId": "q3"}]
+        confirmed = compare(dict(comparison, confirmation=selected))
+        links = confirmed["postingChanges"]["answerLinks"]
+        self.assertEqual(
+            [(row["answerId"], row["newId"]) for row in links], [("a2", "q3")]
+        )
+        originals = {answer["id"]: answer for answer in args["answers"]}
+        args["answers"] = [
+            dict(originals[row["answerId"]], questionId=row["newId"]) for row in links
+        ]
+        self.assertEqual(originals["a2"]["questionId"], "q2")
+        args["application"].update(
+            questions=confirmed["questions"], postingText=revised
+        )
+        args["postingContext"] = {"postingTitle": "정정 공고"}
+        submission = self.success("committee_review", args)["submission"]
+        self.assertEqual(submission["formatVerdict"], "blocked")
+
+    def test_question_placement_is_reviewed_again_after_the_user_swaps_answers(self):
+        from tests.test_mcp_form_comparison import POSTING, form_fixture
+
+        posting = POSTING.replace(
+            "성과를 설명하세요.",
+            "갈등 상황에서 상대방의 의견과 최종 합의 기준을 각각 설명해 주세요.",
+        ).replace(
+            "시험 경험을 설명하세요.", "실패한 경험과 재발 방지 절차를 설명해 주세요."
+        )
+        args, _ = form_fixture(self.success, posting)
+        role = args["application"]["selectedRole"]
+        title = "시스템 검증 공고"
+        args.update(
+            postingContext={"postingTitle": title},
+            reviewOptions={"questionCoverage": True},
+        )
+        answers = args["answers"]
+        answers[0]["text"] = "배포가 실패했습니다. 배포 전 점검표를 추가했습니다."
+        answers[1]["text"] = (
+            "동료는 빠른 출시를 제안했습니다. 비용을 기준으로 일정을 결정했습니다."
+        )
+
+        def export(review, snapshot):
+            return self.success(
+                "export_submission_pack",
+                {
+                    "postingTitle": title,
+                    "companyName": args["organization"],
+                    "selectedRole": role,
+                    "answers": args["answers"],
+                    "submission": review["submission"],
+                    "postingContext": {"postingText": snapshot},
+                },
+            )
+
+        preview = self.success("committee_review", args)
+        self.assertTrue(preview["questionCoverage"]["swapCandidates"])
+        self.assertEqual(export(preview, posting)["finalVerdict"], "NEEDS_FIX")
+        # The builder sends new copies only after the user accepts the displayed pair.
+        args["answers"] = [
+            dict(answers[0], questionId="q2"),
+            dict(answers[1], questionId="q1"),
+        ]
+        rechecked = self.success("committee_review", args)
+        self.assertFalse(rechecked["questionCoverage"]["swapCandidates"])
+        self.assertEqual(export(rechecked, posting)["finalVerdict"], "READY")
+        stale = export(rechecked, posting.replace("800자", "600자"))
+        self.assertEqual(
+            (stale["postingContextStatus"], stale["finalVerdict"]),
+            ("changed", "NEEDS_FIX"),
+        )
+
     def test_verified_patches_then_export_the_reviewed_answers(self):
         from tests.test_mcp_form_comparison import LATENCY, form_fixture
 

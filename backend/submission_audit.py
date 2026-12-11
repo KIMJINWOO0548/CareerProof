@@ -129,7 +129,7 @@ def _bind_posting_sources(application, questions, *, inspect_inventory=False):
 
     from .mcp_posting import resolve_posting_question_snapshot
 
-    sources, canonical = resolve_posting_question_snapshot(
+    sources, edition = resolve_posting_question_snapshot(
         posting_text, list(questions.values()), inspect_inventory=inspect_inventory
     )
     bound = {}
@@ -139,13 +139,119 @@ def _bind_posting_sources(application, questions, *, inspect_inventory=False):
         else:
             # An unmatched source cannot establish posting-derived rules.
             bound[question_id] = dict(question, sources=[])
-    return bound, set(sources), canonical
+    return bound, set(sources), edition
 
 
 def _requirements(question):
     return list(
         dict.fromkeys(source["requirementId"] for source in question.get("sources", []))
     )[:10]
+
+
+def _current_blind_policy(policy, edition):
+    """A posting-sourced rule must agree with the current edition, including its basis."""
+    from .mcp_content_guard import project_result
+
+    rules = edition.get("submissionRules", {})
+    basis = rules.get("blindBasis")
+    mode = rules.get("blindMode")
+    kinds = rules.get("blindKinds", [])
+    matches = (
+        bool(basis)
+        and policy.get("blindMode") == mode
+        and set(policy.get("blindKinds", [])) == set(kinds)
+        and policy.get("quote")
+        in (basis, project_result({"blindBasis": basis})["blindBasis"])
+    )
+    return {**policy, "blindMode": mode, "blindKinds": kinds, "quote": basis}, matches
+
+
+def _review_posting(
+    arguments, questions, rebound, edition, scope, canonical_scope, submission
+):
+    """Bind the selected question inventory and any content assessment to this edition."""
+    from .mcp_submission_pack import posting_context_digest
+
+    app = arguments["application"]
+    role = app.get("selectedRole") or ""
+    text = app.get("postingText", "")
+    title = arguments.get("postingContext", {}).get(
+        "postingTitle", edition.get("title")
+    )
+    canonical = edition.get("questions", [])
+    scoped = [q for q in canonical if canonical_scope[q["id"]] == "confirmed"]
+    ids = {q["id"] for q in scoped}
+    inventory_ok = (
+        bool(ids)
+        and ids == rebound == set(questions)
+        and app["questionSetStatus"] == "confirmed"
+        and all(state != "unknown" for state in canonical_scope.values())
+        and all(state == "confirmed" for state in scope.values())
+    )
+    for original in scoped:
+        supplied = questions.get(original["id"], {})
+        if original["required"] is not None and original["required"] != supplied.get(
+            "required"
+        ):
+            inventory_ok = False
+        limit = original.get("limit")
+        if limit and any(
+            (supplied.get("limit") or {}).get(k) != v
+            for k, v in limit.items()
+            if k != "quote"
+        ):
+            inventory_ok = False
+    receipt = {
+        "inventoryStatus": "confirmed" if inventory_ok else "unverified",
+        "contextDigest": posting_context_digest(
+            text, title, arguments.get("organization", ""), role
+        )
+        if text and title
+        else None,
+    }
+    coverage = None
+    if options := arguments.get("reviewOptions"):
+        from .mcp_question_coverage import assess_question_coverage
+
+        coverage = assess_question_coverage(
+            text, scoped, arguments["answers"], {**options, "selectedRole": role}
+        )
+        receipt["questionCoverageStatus"] = coverage["status"]
+        receipt["unresolvedCount"] = coverage["unresolvedCount"]
+    submission["postingReview"] = receipt
+    if submission["verdict"] == "ready" and (
+        not inventory_ok
+        or not receipt["contextDigest"]
+        or receipt.get("questionCoverageStatus") == "review_required"
+    ):
+        submission["verdict"] = "needs_fix"
+    return coverage
+
+
+def _canonical_scope(application, canonical, scope, rebound, confirmation):
+    """Apply a user's edition-bound selection only to anchored, unlabeled questions."""
+    role = normalize_text(application.get("selectedRole") or "").strip()
+    statuses = {q["id"]: _role_status(q, role) for q in canonical or []}
+    if confirmation is not None:
+        from .mcp_question_coverage import confirmed_unscoped_ids
+
+        selected = confirmed_unscoped_ids(
+            application.get("postingText", ""), canonical or [], role, confirmation
+        )
+        if selected is None:
+            return dict.fromkeys(statuses, "unknown")
+        anchored = {
+            q["id"]
+            for q in application["questions"]
+            if q["id"] in rebound and all("sourceRef" in s for s in q["sources"])
+        }
+        for q in canonical or []:
+            qid = q["id"]
+            if q["scope"] == "unscoped":
+                statuses[qid] = "confirmed" if qid in selected else "other"
+                if qid in scope and qid in anchored:
+                    scope[qid] = statuses[qid]
+    return statuses
 
 
 def _finding(question, severity, detail, fix, answer=None, **reference):
@@ -503,19 +609,32 @@ def _group_check(check_id, findings, status, question_order):
 def audit_submission(arguments, safe_texts, source_index=None, source_items=()):
     application = arguments["application"]
     form = arguments.get("formCheck")
+    review_posting = "reviewOptions" in arguments or "postingContext" in arguments
     questions, scope, answers = _application_mapping(application, arguments["answers"])
-    questions, rebound, canonical = _bind_posting_sources(
-        application, questions, inspect_inventory=form is not None
+    questions, rebound, edition = _bind_posting_sources(
+        application, questions, inspect_inventory=form is not None or review_posting
+    )
+    canonical = edition.get("questions", []) if edition is not None else None
+    canonical_scope = _canonical_scope(
+        application,
+        canonical,
+        scope,
+        rebound,
+        arguments.get("reviewOptions", {}).get("confirmedScope"),
     )
     question_set = application["questionSetStatus"]
     policy = application["policy"]
+    policy_matches = True
+    if review_posting and policy["source"] == "posting":
+        policy, policy_matches = _current_blind_policy(policy, edition or {})
     blind_mode = policy.get("blindMode")
     blind_kinds = policy.get("blindKinds", [])
-    blind_known = (
+    scan_blind_policy = (
         isinstance(blind_mode, bool)
         and _confirmed_source(policy)
         and blind_mode == bool(blind_kinds)
     )
+    blind_known = scan_blind_policy and policy_matches
     names = {
         _company_name(name)
         for name in [
@@ -567,7 +686,7 @@ def audit_submission(arguments, safe_texts, source_index=None, source_items=()):
             checked.append(question_id)
         safe = safe_texts[answer["id"]]
         findings["resident_id"].extend(_resident_findings(question, answer, safe))
-        if blind_known and blind_mode:
+        if scan_blind_policy and blind_mode:
             findings["blind_info"].extend(
                 _blind_findings(question, answer, safe, policy)
             )
@@ -685,19 +804,16 @@ def audit_submission(arguments, safe_texts, source_index=None, source_items=()):
         expected = dict.fromkeys(qid for qid in questions if qid in scoped)
         inventory_confirmed = question_set == "confirmed"
         if canonical is not None:
-            role = normalize_text(application.get("selectedRole") or "").strip()
             canonical_ids = [
                 question["id"]
                 for question in canonical
-                if _role_status(question, role) == "confirmed"
+                if canonical_scope[question["id"]] == "confirmed"
             ]
             expected.update(dict.fromkeys(canonical_ids))
             inventory_confirmed &= (
                 bool(canonical_ids)
                 and set(canonical_ids) == rebound == scoped
-                and all(
-                    _role_status(question, role) != "unknown" for question in canonical
-                )
+                and all(state != "unknown" for state in canonical_scope.values())
             )
 
         def measure(qid, text):
@@ -725,5 +841,18 @@ def audit_submission(arguments, safe_texts, source_index=None, source_items=()):
         )
     from .mcp_submission_pack import bind_export_review
 
+    coverage = (
+        _review_posting(
+            arguments,
+            questions,
+            rebound,
+            edition or {},
+            scope,
+            canonical_scope,
+            submission,
+        )
+        if review_posting
+        else None
+    )
     bind_export_review(arguments, submission, questions=questions, checked=checked)
-    return submission, comparison
+    return submission, comparison, coverage

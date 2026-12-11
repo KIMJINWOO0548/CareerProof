@@ -1766,6 +1766,10 @@ def style_check(arguments):
     }
     if source_index is not None:
         output["sourceAssessment"] = public_assessment(source_items)
+    if "reviewOptions" in arguments:
+        from .mcp_question_coverage import focused_coverage
+
+        output["questionCoverage"] = focused_coverage(text, arguments["reviewOptions"])
     if "revision" in arguments:
         revision = arguments["revision"]
         check, prior_checks = _check_revision(

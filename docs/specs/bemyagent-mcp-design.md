@@ -402,12 +402,92 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "title": {"type":"string","minLength":1,"maxLength":200,"description": "명시한 공고 제목. 입력 시 추출된 제목을 대체."},
       "organization": {"type":"string","minLength":1,"maxLength":200,"description": "명시한 기관명. 입력 시 추출된 기관명을 대체."},
       "documentBase64": {"type":"string","minLength":1,"maxLength":6990508,"contentEncoding":"base64","description": "파일 원본 바이트의 Base64 표현. filename과 한 쌍."},
-      "filename": {"type":"string","minLength":1,"maxLength":255,"description": "첨부 원본 파일명과 확장자. documentBase64와 한 쌍."}
+      "filename": {"type":"string","minLength":1,"maxLength":255,"description": "첨부 원본 파일명과 확장자. documentBase64와 한 쌍."},
+      "comparison": {
+        "type": "object",
+        "properties": {
+          "previousText": {"type":"string","minLength":1,"maxLength":50000,"description":"직전 공고의 텍스트 원문."},
+          "previousUrl": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "^https://",
+            "description": "직전 원문을 취득한 HTTPS 주소."
+          },
+          "samePostingConfirmed": {"type":"boolean","description":"같은 지원 건의 정정본이라는 사용자 확인."},
+          "selectedRole": {"type":"string","minLength":1,"maxLength":120,"description":"이전·현재 공고에서 비교할 직무."},
+          "previousAnswers": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {"type":"string","minLength":1,"maxLength":111,"description":"이전 답안의 식별자."},
+                "questionId": {
+                  "type": "string",
+                  "pattern": "^q(?:[1-9]|[1-5][0-9]|60)$",
+                  "description": "직전 공고에서 연결된 문항 ID."
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 12000,
+                  "description": "이전 답안 원문. 전체 40,000자 이내."
+                }
+              },
+              "required": ["id","questionId","text"],
+              "additionalProperties": false
+            },
+            "description": "이전 공고의 문항별 답안. 합계 40,000자 이내."
+          },
+          "confirmation": {
+            "type": "object",
+            "properties": {
+              "previousDigest": {"type":"string","pattern":"^[a-f0-9]{32}-?[a-f0-9]{32}$","description":"이전 원문 지문."},
+              "currentDigest": {"type":"string","pattern":"^[a-f0-9]{32}-?[a-f0-9]{32}$","description":"현재 원문 지문."},
+              "previewDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{32}-?[a-f0-9]{32}$",
+                "description": "출처·직무·이전 답안에 묶인 미리보기 지문."
+              },
+              "pairs": {
+                "type": "array",
+                "maxItems": 10,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "oldId": {
+                      "type": "string",
+                      "pattern": "^q(?:[1-9]|[1-5][0-9]|60)$",
+                      "description": "이전 공고의 문항 ID."
+                    },
+                    "newId": {
+                      "type": "string",
+                      "pattern": "^q(?:[1-9]|[1-5][0-9]|60)$",
+                      "description": "현재 공고의 문항 ID."
+                    }
+                  },
+                  "required": ["oldId","newId"],
+                  "additionalProperties": false
+                },
+                "description": "사용자가 수락한 이전·현재 문항의 일대일 연결."
+              }
+            },
+            "required": ["previousDigest","currentDigest","previewDigest","pairs"],
+            "additionalProperties": false,
+            "description": "미리보기에서 사용자가 선택한 답안 연결."
+          }
+        },
+        "required": ["previousText"],
+        "additionalProperties": false,
+        "description": "현재 텍스트와 정정 전 텍스트의 문항 비교."
+      }
     },
     "required": [],
     "additionalProperties": false,
     "oneOf": [{"required":["text"]},{"required":["html"]},{"required":["documentBase64","filename"]}],
-    "dependentRequired": {"documentBase64":["filename"],"filename":["documentBase64"]}
+    "dependentRequired": {"documentBase64":["filename"],"filename":["documentBase64"],
+      "comparison": ["text"]}
   },
   "outputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -674,6 +754,148 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
         },
         "required": ["blindMode","blindBasis","blindKinds","documents","method"],
         "additionalProperties": false
+      },
+      "postingChanges": {
+        "type": "object",
+        "properties": {
+          "previousDigest": {"type":"string","pattern":"^[a-f0-9]{32}-[a-f0-9]{32}$"},
+          "currentDigest": {"type":"string","pattern":"^[a-f0-9]{32}-[a-f0-9]{32}$"},
+          "previewDigest": {"type":"string","pattern":"^[a-f0-9]{32}-[a-f0-9]{32}$"},
+          "identity": {"enum":["matched","user_confirmed","confirmation_needed","different"]},
+          "items": {
+            "type": "array",
+            "maxItems": 120,
+            "items": {
+              "type": "object",
+              "properties": {
+                "oldId": {"anyOf":[{"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},{"type":"null"}]},
+                "newId": {"anyOf":[{"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},{"type":"null"}]},
+                "oldRef": {"anyOf":[{"$ref":"#/$defs/ChangeSourceRef"},{"type":"null"}]},
+                "newRef": {"anyOf":[{"$ref":"#/$defs/ChangeSourceRef"},{"type":"null"}]},
+                "changes": {
+                  "type": "array",
+                  "maxItems": 5,
+                  "items": {
+                    "enum": [
+                      "added",
+                      "removed",
+                      "unchanged",
+                      "moved",
+                      "ambiguous",
+                      "wording_changed",
+                      "limit_changed",
+                      "required_changed"
+                    ]
+                  }
+                },
+                "action": {"enum":["write_answer","confirm_pair","review_copy","keep_original"]},
+                "candidateOldIds": {
+                  "type": "array",
+                  "maxItems": 60,
+                  "items": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"}
+                },
+                "oldMaxChars": {"type":"integer","minimum":0},
+                "newMaxChars": {"type":"integer","minimum":0},
+                "excessChars": {"type":"integer","minimum":0},
+                "oldRequired": {"type":["boolean","null"]},
+                "newRequired": {"type":["boolean","null"]}
+              },
+              "required": ["oldId","newId","changes","action"],
+              "additionalProperties": false
+            }
+          },
+          "previous": {
+            "type": "object",
+            "properties": {
+              "title": {"type":"string","minLength":0,"maxLength":200},
+              "organization": {"type":"string","minLength":0,"maxLength":200},
+              "sourceUrl": {"anyOf":[{"type":"string","minLength":1,"maxLength":4096},{"type":"null"}]},
+              "questions": {
+                "type": "array",
+                "maxItems": 60,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},
+                    "sourceRefs": {"type":"array","maxItems":60,"items":{"$ref":"#/$defs/ChangeSourceRef"}},
+                    "requestedElements": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "enum": ["other_view","agreement_basis","failure_event","recurrence_prevention"]
+                          },
+                          "start": {"type":"integer","minimum":0,"maximum":49999},
+                          "end": {"type":"integer","minimum":1,"maximum":50000}
+                        },
+                        "required": ["id","start","end"],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 4
+                    }
+                  },
+                  "required": ["id","sourceRefs","requestedElements"],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": ["title","organization","sourceUrl","questions"],
+            "additionalProperties": false
+          },
+          "answerLinks": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "properties": {
+                "oldId": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},
+                "newId": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},
+                "answerId": {"type":"string","minLength":1,"maxLength":111},
+                "answerDigest": {"type":"string","pattern":"^[a-f0-9]{32}-[a-f0-9]{32}$"}
+              },
+              "required": ["oldId","newId","answerId","answerDigest"],
+              "additionalProperties": false
+            }
+          },
+          "currentQuestions": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},
+                "requestedElements": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {"enum":["other_view","agreement_basis","failure_event","recurrence_prevention"]},
+                      "start": {"type":"integer","minimum":0,"maximum":49999},
+                      "end": {"type":"integer","minimum":1,"maximum":50000}
+                    },
+                    "required": ["id","start","end"],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 4
+                }
+              },
+              "additionalProperties": false,
+              "required": ["id","requestedElements"]
+            }
+          }
+        },
+        "required": [
+          "previousDigest",
+          "currentDigest",
+          "previewDigest",
+          "identity",
+          "items",
+          "previous",
+          "answerLinks",
+          "currentQuestions"
+        ],
+        "additionalProperties": false
       }
     },
     "required": ["title","organization","deadline","sourceUrl","requirements","groups","warnings","questions","submissionRules","dataOrigin","readReport"],
@@ -751,7 +973,8 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
         },
         "required": ["source","quote","status"],
         "additionalProperties": false
-      }
+      },
+      "ChangeSourceRef": {"type":"object","properties":{"sourceId":{"type":"string","pattern":"^[a-f0-9]{32}-[a-f0-9]{32}$"},"view":{"type":"string","const":"provided_text"},"start":{"type":"integer","minimum":0,"maximum":49999},"end":{"type":"integer","minimum":1,"maximum":50000}},"required":["sourceId","view","start","end"],"additionalProperties":false}
     }
   }
 }
@@ -1078,10 +1301,57 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "organization": {"type":"string","minLength":1,"maxLength":200,"description": "지원 대상 기관의 이름."},
       "formatRules": {"$ref":"#/$defs/Limits","description": "분량 측정 단위와 문서 규격."},
       "application": {"$ref":"#/$defs/Application","description": "직무·문항·정책·사실을 묶은 지원 건. 지정 시 답변마다 대응하는 questionId가 필요함."},
-      "formCheck": {"$ref":"#/$defs/FormCheck","description": "선택한 기준 답안의 등록 또는 입력칸과의 비교."}
+      "formCheck": {"$ref":"#/$defs/FormCheck","description": "선택한 기준 답안의 등록 또는 입력칸과의 비교."},
+      "reviewOptions": {
+        "type": "object",
+        "properties": {
+          "questionCoverage": {"const":true,"description":"공고의 명시 요청과 답안 문장 대조."},
+          "confirmations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "questionId": {"type":"string","pattern":"^q[1-9][0-9]?$",
+                  "description": "현재 공고의 문항 ID."},
+                "reviewKey": {"type":"string","pattern":"^[a-f0-9]{32}$",
+                  "description": "같은 문항·답안에서 반환된 reviewKey."},
+                "decision": {"type":"string","enum":["confirmed","missing"],
+                  "description": "사용자가 확인한 응답 여부. confirmed는 응답 확인, missing은 누락 확인."},
+                "elementId": {
+                  "type": "string",
+                  "enum": ["other_view","agreement_basis","failure_event","recurrence_prevention"],
+                  "description": "확인 대상인 명시 요청 요소. 미지원·모호한 문항의 문항 단위 확인에서는 생략."
+                },
+                "start": {"type":"integer","minimum":0,
+                  "description": "사용자가 지정한 답안 구절의 코드포인트 시작 위치. 구간에 포함."},
+                "end": {"type":"integer","minimum":0,
+                  "description": "사용자가 지정한 답안 구절의 코드포인트 끝 위치. 구간에 미포함."}
+              },
+              "required": ["questionId","reviewKey","decision"],
+              "additionalProperties": false,
+              "dependentRequired": {"start":["end"],"end":["start"]}
+            },
+            "maxItems": 40,
+            "description": "동일 공고·문항·답안에서 사용자가 직접 확인한 문항 또는 요소."
+          },
+          "confirmedScope": {"type":"object","description":"사용자가 현재 공고에서 선택 직무에 적용한다고 확인한 직무 미표기 문항의 전체 목록.","properties":{"postingDigest":{"type":"string","pattern":"^[a-f0-9]{32}-?[a-f0-9]{32}$","description":"확인한 현재 공고 원문 참조의 sourceId."},"selectedRole":{"type":"string","minLength":1,"maxLength":160,"description":"사용자가 적용 문항을 확인한 직무."},"questionIds":{"type":"array","maxItems":60,"uniqueItems":true,"items":{"type":"string","pattern":"^q[1-9][0-9]?$"},"description":"이 직무에 적용한다고 확인한 직무 미표기 문항 ID 목록."}},"required":["postingDigest","selectedRole","questionIds"],"additionalProperties":false}
+        },
+        "required": ["questionCoverage"],
+        "additionalProperties": false,
+        "description": "공고에 명시된 요구 요소와 답안의 대조 범위 및 사용자 확인."
+      },
+      "postingContext": {
+        "type": "object",
+        "properties": {"postingTitle":{"type":"string","minLength":1,"maxLength":240,"description":"검토 대상 공고의 제목."}},
+        "required": ["postingTitle"],
+        "additionalProperties": false,
+        "description": "현재 공고판을 최종 검토 결과에 연결할 정보."
+      }
     },
     "required": ["answers"],
-    "dependentRequired": {"formCheck":["application"]},
+    "dependentRequired": {"formCheck":["application"],
+      "postingContext": ["application"],
+      "reviewOptions": ["application"]},
     "additionalProperties": false,
     "$defs": {
       "Answer": {
@@ -1332,7 +1602,130 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "features": {"type":"array","minItems":2,"maxItems":2,"items":{"enum":["submission-1","defense-1"]}},
       "submission": {"$ref":"#/$defs/Submission"},
       "formComparison": {"$ref":"#/$defs/FormComparison"},
-      "defenseQuestions": {"type":"array","minItems":0,"maxItems":5,"items":{"$ref":"#/$defs/DefenseQuestion"}}
+      "defenseQuestions": {"type":"array","minItems":0,"maxItems":5,"items":{"$ref":"#/$defs/DefenseQuestion"}},
+      "questionCoverage": {
+        "type": "object",
+        "properties": {
+          "status": {"type":"string","enum":["review_required","checked"]},
+          "unresolvedCount": {"type":"integer","minimum":0},
+          "totalQuestions": {"type":"integer","minimum":0},
+          "omittedQuestions": {"type":"integer","minimum":0},
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "questionId": {"type":"string","pattern":"^q[1-9][0-9]?$"},
+                "answerId": {"type":["string","null"],"maxLength":128},
+                "status": {"type":"string","enum":["addressed","needs_input","ambiguous","not_assessed"]},
+                "reviewKey": {"type":"string","pattern":"^[a-f0-9]{32}$"},
+                "manualStatus": {"type":"string","enum":["unconfirmed","confirmed","missing"]},
+                "totalElements": {"type":"integer","minimum":0},
+                "omittedElements": {"type":"integer","minimum":0},
+                "elements": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "enum": ["other_view","agreement_basis","failure_event","recurrence_prevention"]
+                      },
+                      "status": {"type":"string","enum":["addressed","needs_input","ambiguous","not_assessed"]},
+                      "request": {
+                        "type": "object",
+                        "properties": {
+                          "start": {"type":"integer","minimum":0},
+                          "end": {"type":"integer","minimum":0},
+                          "quote": {"type":"string","minLength":1,"maxLength":80}
+                        },
+                        "required": ["start","end"],
+                        "additionalProperties": false
+                      },
+                      "answer": {
+                        "anyOf": [
+                          {"type":"null"},
+                          {
+                            "type": "object",
+                            "properties": {
+                              "start": {"type":"integer","minimum":0},
+                              "end": {"type":"integer","minimum":0},
+                              "quote": {"type":"string","minLength":1,"maxLength":80}
+                            },
+                            "required": ["start","end"],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "manualStatus": {"type":"string","enum":["unconfirmed","confirmed","missing"]}
+                    },
+                    "required": ["id","status","request","answer","manualStatus"],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 4
+                }
+              },
+              "required": [
+                "questionId",
+                "answerId",
+                "status",
+                "reviewKey",
+                "manualStatus",
+                "totalElements",
+                "omittedElements",
+                "elements"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 3
+          },
+          "swapCandidates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "questionIds": {"type":"array","items":{"type":"string","pattern":"^q[1-9][0-9]?$"},"maxItems":2},
+                "answerIds": {"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"maxItems":2},
+                "lengthsAfter": {"type":"array","items":{"type":"integer","minimum":0},"maxItems":2},
+                "missingAfter": {"type":"array","items":{"type":"integer","minimum":0},"maxItems":2},
+                "evidence": {
+                  "type": "array",
+                  "maxItems": 8,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "questionId": {"type":"string","pattern":"^q[1-9][0-9]?$"},
+                      "elementId": {
+                        "type": "string",
+                        "enum": ["other_view","agreement_basis","failure_event","recurrence_prevention"]
+                      },
+                      "answerId": {"type":"string","maxLength":128},
+                      "start": {"type":"integer","minimum":0},
+                      "end": {"type":"integer","minimum":0}
+                    },
+                    "required": ["questionId","elementId","answerId","start","end"],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": ["questionIds","answerIds","lengthsAfter","missingAfter","evidence"],
+              "additionalProperties": false
+            },
+            "maxItems": 5
+          },
+          "totalSwaps": {"type":"integer","minimum":0}
+        },
+        "required": [
+          "status",
+          "unresolvedCount",
+          "totalQuestions",
+          "omittedQuestions",
+          "items",
+          "swapCandidates",
+          "totalSwaps"
+        ],
+        "additionalProperties": false
+      }
     },
     "required": ["engine","total","personas","warnings","dataOrigin"],
     "additionalProperties": false,
@@ -1562,7 +1955,28 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
           "exportSourceDigest": {"type":"string","pattern":"^[a-f0-9]{32}$"},
           "exportBinding": {"type":"string","pattern":"^[a-f0-9]{32}$"},
           "exportFactsDigest": {"type":"string","pattern":"^[a-f0-9]{32}$"},
-          "exportLimits": {"type":"object","maxProperties":10,"propertyNames":{"pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},"additionalProperties":{"type":"object","properties":{"maxChars":{"type":"integer","minimum":1,"maximum":100000,"description":"최대 글자 수."},"maxBytes":{"type":"integer","minimum":1,"maximum":300000,"description":"최대 바이트 수."},"maxLines":{"type":"integer","minimum":1,"maximum":2000,"description":"최대 줄 수."},"byteEncoding":{"type":"string","enum":["utf8","cp949"],"description":"바이트 분량 계측에 적용할 문자 인코딩."},"includeSpaces":{"type":"boolean","description":"분량 계산의 공백 포함 여부."},"minChars":{"type":"integer","minimum":0,"maximum":100000,"description":"최대 글자 수."},"minBytes":{"type":"integer","minimum":0,"maximum":300000,"description":"최대 바이트 수."},"minLines":{"type":"integer","minimum":0,"maximum":2000,"description":"최대 줄 수."}},"required":[],"additionalProperties":false}}
+          "exportLimits": {"type":"object","maxProperties":10,"propertyNames":{"pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},"additionalProperties":{"type":"object","properties":{"maxChars":{"type":"integer","minimum":1,"maximum":100000,"description":"최대 글자 수."},"maxBytes":{"type":"integer","minimum":1,"maximum":300000,"description":"최대 바이트 수."},"maxLines":{"type":"integer","minimum":1,"maximum":2000,"description":"최대 줄 수."},"byteEncoding":{"type":"string","enum":["utf8","cp949"],"description":"바이트 분량 계측에 적용할 문자 인코딩."},"includeSpaces":{"type":"boolean","description":"분량 계산의 공백 포함 여부."},"minChars":{"type":"integer","minimum":0,"maximum":100000,"description":"최대 글자 수."},"minBytes":{"type":"integer","minimum":0,"maximum":300000,"description":"최대 바이트 수."},"minLines":{"type":"integer","minimum":0,"maximum":2000,"description":"최대 줄 수."}},"required":[],"additionalProperties":false}},
+          "postingReview": {
+            "type": "object",
+            "properties": {
+              "inventoryStatus": {
+                "type": "string",
+                "enum": ["confirmed","unverified"],
+                "description": "현재 선택 직무의 원문 문항 목록·규격 확인 상태."
+              },
+              "contextDigest": {
+                "type": ["string","null"],
+                "pattern": "^[0-9a-f]{32}$",
+                "description": "검토한 공고 원문·제목·지원 대상의 지문."
+              },
+              "questionCoverageStatus": {"type":"string","enum":["checked","review_required"],"description":"문항의 명시 요청 대조 결과."},
+              "unresolvedCount": {"type":"integer","minimum":0,"maximum":60,"description":"사용자 확인이 필요한 문항 수."}
+            },
+            "required": ["inventoryStatus","contextDigest"],
+            "additionalProperties": false,
+            "description": "현재 공고판과 검토 범위를 연결하는 값.",
+            "dependentRequired": {"questionCoverageStatus":["unresolvedCount"],"unresolvedCount":["questionCoverageStatus"]}
+          }
         },
         "required": ["verdict","counts","coverage","checks","reviewedDigest","formatVerdict","claimCoverage"],
         "additionalProperties": false
@@ -1759,7 +2173,63 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
       "facts": {"type":"array","minItems":0,"maxItems":40,"items":{"$ref":"#/$defs/Fact"},"description": "이력서 사실 원장. verified는 사용자의 원문 확인 상태."},
       "limits": {"$ref":"#/$defs/Limits","description": "답변의 글자·바이트·줄 수 측정 기준."},
       "revision": {"$ref":"#/$defs/Revision","description": "기준 초안과 변경 구간의 재검증 정보."},
-      "resumeText": {"type":"string","minLength":1,"maxLength":100000,"description":"사실 ID와 본문을 재대조할 동일한 텍스트 이력서."}
+      "resumeText": {"type":"string","minLength":1,"maxLength":100000,"description":"사실 ID와 본문을 재대조할 동일한 텍스트 이력서."},
+      "reviewOptions": {
+        "type": "object",
+        "properties": {
+          "questionCoverage": {"const":true,"description":"공고의 명시 요청과 답안 문장 대조."},
+          "confirmations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "questionId": {"type":"string","pattern":"^q[1-9][0-9]?$",
+                  "description": "사용자가 검토한 문항 ID."},
+                "reviewKey": {"type":"string","pattern":"^[a-f0-9]{32}$",
+                  "description": "동일한 공고·직무·문항·답안에 대한 최근 대조 결과 행의 지문."},
+                "decision": {"type":"string","enum":["confirmed","missing"],
+                  "description": "confirmed는 사용자가 확인한 응답, missing은 사용자가 확인한 누락."},
+                "elementId": {
+                  "type": "string",
+                  "enum": ["other_view","agreement_basis","failure_event","recurrence_prevention"],
+                  "description": "확인 대상 요청 요소 ID. 문항 전체의 수동 검토 시 생략."
+                },
+                "start": {"type":"integer","minimum":0,
+                  "description": "사용자가 직접 지정한 답안 구절의 원문 코드포인트 시작 위치."},
+                "end": {"type":"integer","minimum":0,
+                  "description": "사용자가 직접 지정한 답안 구절의 원문 코드포인트 종료 위치. 끝 위치는 제외."}
+              },
+              "required": ["questionId","reviewKey","decision"],
+              "additionalProperties": false,
+              "dependentRequired": {"start":["end"],"end":["start"]}
+            },
+            "maxItems": 40,
+            "description": "현재 공고·문항·답안의 검토 지문에 연결한 사용자의 명시적 확인."
+          },
+          "postingText": {"type":"string","minLength":1,"maxLength":50000,"description":"현재 문항 원문과 좌표를 다시 확인할 공고 본문."},
+          "focusQuestionId": {"type":"string","pattern":"^q[1-9][0-9]?$",
+            "description": "현재 공고에서 상세 조회할 문항 ID."},
+          "focusElementIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["other_view","agreement_basis","failure_event","recurrence_prevention"]
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "uniqueItems": true,
+            "description": "상세에 표시할 요청 요소 ID 목록."
+          },
+          "answerId": {"type":"string","minLength":1,"maxLength":128,
+            "description": "검토할 답안 ID. 위원회와 같은 답안 식별자."},
+          "selectedRole": {"type":"string","minLength":1,"maxLength":160,
+            "description": "직무별 문항에 연결된 현재 선택 직무."},
+          "confirmedScope": {"type":"object","description":"사용자가 현재 공고에서 선택 직무에 적용한다고 확인한 직무 미표기 문항의 전체 목록.","properties":{"postingDigest":{"type":"string","pattern":"^[a-f0-9]{32}-?[a-f0-9]{32}$","description":"확인한 현재 공고 원문 참조의 sourceId."},"selectedRole":{"type":"string","minLength":1,"maxLength":160,"description":"사용자가 적용 문항을 확인한 직무."},"questionIds":{"type":"array","maxItems":60,"uniqueItems":true,"items":{"type":"string","pattern":"^q[1-9][0-9]?$"},"description":"이 직무에 적용한다고 확인한 직무 미표기 문항 ID 목록."}},"required":["postingDigest","selectedRole","questionIds"],"additionalProperties":false}
+        },
+        "required": ["questionCoverage","postingText","focusQuestionId","answerId"],
+        "additionalProperties": false,
+        "description": "현재 공고의 선택 문항에 대한 요청별 답안 대조와 사용자 확인."
+      }
     },
     "required": ["text"],
     "additionalProperties": false,
@@ -1922,7 +2392,130 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
         "required": ["status","checks"],
         "additionalProperties": false
       },
-      "lengthPlan": {"$ref":"#/$defs/LengthPlan"}
+      "lengthPlan": {"$ref":"#/$defs/LengthPlan"},
+      "questionCoverage": {
+        "type": "object",
+        "properties": {
+          "status": {"type":"string","enum":["review_required","checked"]},
+          "unresolvedCount": {"type":"integer","minimum":0},
+          "totalQuestions": {"type":"integer","minimum":0},
+          "omittedQuestions": {"type":"integer","minimum":0},
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "questionId": {"type":"string","pattern":"^q[1-9][0-9]?$"},
+                "answerId": {"type":["string","null"],"maxLength":128},
+                "status": {"type":"string","enum":["addressed","needs_input","ambiguous","not_assessed"]},
+                "reviewKey": {"type":"string","pattern":"^[a-f0-9]{32}$"},
+                "manualStatus": {"type":"string","enum":["unconfirmed","confirmed","missing"]},
+                "totalElements": {"type":"integer","minimum":0},
+                "omittedElements": {"type":"integer","minimum":0},
+                "elements": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "enum": ["other_view","agreement_basis","failure_event","recurrence_prevention"]
+                      },
+                      "status": {"type":"string","enum":["addressed","needs_input","ambiguous","not_assessed"]},
+                      "request": {
+                        "type": "object",
+                        "properties": {
+                          "start": {"type":"integer","minimum":0},
+                          "end": {"type":"integer","minimum":0},
+                          "quote": {"type":"string","minLength":1,"maxLength":80}
+                        },
+                        "required": ["start","end"],
+                        "additionalProperties": false
+                      },
+                      "answer": {
+                        "anyOf": [
+                          {"type":"null"},
+                          {
+                            "type": "object",
+                            "properties": {
+                              "start": {"type":"integer","minimum":0},
+                              "end": {"type":"integer","minimum":0},
+                              "quote": {"type":"string","minLength":1,"maxLength":80}
+                            },
+                            "required": ["start","end"],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "manualStatus": {"type":"string","enum":["unconfirmed","confirmed","missing"]}
+                    },
+                    "required": ["id","status","request","answer","manualStatus"],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 4
+                }
+              },
+              "required": [
+                "questionId",
+                "answerId",
+                "status",
+                "reviewKey",
+                "manualStatus",
+                "totalElements",
+                "omittedElements",
+                "elements"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 3
+          },
+          "swapCandidates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "questionIds": {"type":"array","items":{"type":"string","pattern":"^q[1-9][0-9]?$"},"maxItems":2},
+                "answerIds": {"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"maxItems":2},
+                "lengthsAfter": {"type":"array","items":{"type":"integer","minimum":0},"maxItems":2},
+                "missingAfter": {"type":"array","items":{"type":"integer","minimum":0},"maxItems":2},
+                "evidence": {
+                  "type": "array",
+                  "maxItems": 8,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "questionId": {"type":"string","pattern":"^q[1-9][0-9]?$"},
+                      "elementId": {
+                        "type": "string",
+                        "enum": ["other_view","agreement_basis","failure_event","recurrence_prevention"]
+                      },
+                      "answerId": {"type":"string","maxLength":128},
+                      "start": {"type":"integer","minimum":0},
+                      "end": {"type":"integer","minimum":0}
+                    },
+                    "required": ["questionId","elementId","answerId","start","end"],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": ["questionIds","answerIds","lengthsAfter","missingAfter","evidence"],
+              "additionalProperties": false
+            },
+            "maxItems": 5
+          },
+          "totalSwaps": {"type":"integer","minimum":0}
+        },
+        "required": [
+          "status",
+          "unresolvedCount",
+          "totalQuestions",
+          "omittedQuestions",
+          "items",
+          "swapCandidates",
+          "totalSwaps"
+        ],
+        "additionalProperties": false
+      }
     },
     "required": ["version","abstain","total","axes","highlights","questions","counts","warnings","numericEvidence","draftDigest","lengthPlan","dataOrigin"],
     "additionalProperties": false,

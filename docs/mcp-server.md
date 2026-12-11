@@ -76,6 +76,12 @@ docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --me
 
 ## 검토 후 수정과 최종본 출고
 
+### 정정 공고와 문항별 답안 재검토
+
+공고 첫머리에 문항이 추가되면 새 판의 `q1`은 전혀 다른 질문일 수 있다. `import_job_posting`의 `text`에 현재 판, `comparison.previousText`에 직전 판, `comparison.previousAnswers`에 당시의 `id, questionId, text`를 전달한다. `postingChanges.items`는 양쪽 문항과 한도 변경을 보여 준다. 사용자가 확인한 쌍만 `comparison.confirmation.pairs`에 담고 미리보기의 세 지문을 함께 전달한다. `answerLinks`를 받은 답안만 새 문항에 복사한다.
+
+현재 공고 전문과 문항을 담은 `committee_review` 호출에 `postingContext.postingTitle`과 `reviewOptions.questionCoverage=true`를 추가하면 갈등·합의 및 실패·재발 방지 문항의 명시 요청을 답안과 대조한다. 카드는 원문 구간, 수동 확인이 필요한 요소, 양방향 대응이 유일한 자리 교환 후보를 반환한다. 승인한 이동·보완을 반영한 뒤 다시 검토한다. `export_submission_pack`에는 현재 공고 전문을 `postingContext.postingText`로 보낸다. 현재 공고와 검토본의 연결은 `postingContextStatus`, 문항 검토 범위는 `questionCoverageStatus`, 최종 판단은 `finalVerdict`에 표시된다. [빌더 호출 순서](bemyagent-builder-prompt.md)
+
 | 도구 | 필수 입력 | 선택 입력 | 결과 |
 |---|---|---|---|
 | `propose_verified_patches` | `answerId, text, facts` | `questionId, findings, styleIssues, limit, resumeText` | 원문에 적용할 수 있는 후보 최대 5개. 각 항목에 `patchId, reasonType, start, end, before, after, citedFactIds, charDelta, unverifiedClaimsAdded`가 있다. |

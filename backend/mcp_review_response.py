@@ -105,6 +105,24 @@ def _reductions(review):
         questions.pop()
         yield f"/defenseQuestions/{len(questions)}"
 
+    question_coverage = review.get("questionCoverage")
+    if question_coverage is not None:
+        items = question_coverage["items"]
+        for idx in reversed(range(len(items))):
+            elements = items[idx]["elements"]
+            while len(elements) > 1:
+                elements.pop()
+                items[idx]["omittedElements"] += 1
+                yield f"/questionCoverage/items/{idx}/elements/{len(elements)}"
+        while len(items) > 1:
+            items.pop()
+            question_coverage["omittedQuestions"] += 1
+            yield f"/questionCoverage/items/{len(items)}"
+        candidates = question_coverage["swapCandidates"]
+        while len(candidates) > 1:
+            candidates.pop()
+            yield f"/questionCoverage/swapCandidates/{len(candidates)}"
+
     assessment = review.get("sourceAssessment")
     if comparison is not None or (assessment is not None and submission):
         coverage = submission["claimCoverage"]
@@ -134,6 +152,14 @@ def _reductions(review):
 
     yield from _drop_findings(checks, "warning", kept=0)
     yield from _drop_findings(checks, "blocking", kept=0)
+    if question_coverage is not None:
+        if items := question_coverage["items"]:
+            items.pop()
+            question_coverage["omittedQuestions"] += 1
+            yield "/questionCoverage/items/0"
+        if question_coverage["swapCandidates"]:
+            question_coverage["swapCandidates"].pop()
+            yield "/questionCoverage/swapCandidates/0"
 
 
 def fit_review_response(result):

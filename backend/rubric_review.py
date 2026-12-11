@@ -868,7 +868,7 @@ def committee_review(arguments):
         )
         result["sourceAssessment"] = public_assessment(source_items)
     if "application" in arguments:
-        submission, form_comparison = audit_submission(
+        submission, form_comparison, question_coverage = audit_submission(
             arguments, safe_texts, source_index, source_items
         )
         result.update(
@@ -881,4 +881,6 @@ def committee_review(arguments):
         )
         if form_comparison is not None:
             result["formComparison"] = form_comparison
+        if question_coverage is not None:
+            result["questionCoverage"] = question_coverage
     return result

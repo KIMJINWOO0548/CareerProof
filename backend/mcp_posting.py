@@ -23,6 +23,7 @@ from .mcp_documents import (
     read_pages,
     read_report,
 )
+from .mcp_posting_changes import compare_postings
 from .mcp_privacy import reject_identifiers
 from .question_types import (
     LIMIT_CONTINUATION,
@@ -923,7 +924,7 @@ def import_job_posting(arguments: dict) -> dict:
     if field != "documentBase64":
         source_text = "\n".join(dict.fromkeys(part for part in report_parts if part))
         report = read_report(field, [(None, source_text)], html_table=html_table)
-    return {
+    result = {
         "title": arguments.get("title", title or row_title)[:200],
         "organization": arguments.get("organization", organization)[:200],
         "deadline": deadline or None,
@@ -935,6 +936,25 @@ def import_job_posting(arguments: dict) -> dict:
         "submissionRules": _submission_rules(policy_rows),
         "readReport": report,
     }
+    if comparison := arguments.get("comparison"):
+        if field != "text" or not comparison["previousText"].strip():
+            raise ToolFailure("INVALID_ARGUMENT", "arguments.comparison.previousText")
+        previous_text = normalize_text(comparison["previousText"])
+        previous_input = {"text": previous_text}
+        if "previousUrl" in comparison:
+            previous_input["url"] = comparison["previousUrl"]
+        previous = import_job_posting(previous_input)
+        result["postingChanges"] = compare_postings(
+            previous,
+            result,
+            previous_text,
+            text,
+            _posting_source_id(previous_text),
+            _posting_source_id(text),
+            comparison,
+            parsed_company=organization,
+        )
+    return result
 
 
 def resolve_posting_question_sources(
@@ -947,7 +967,7 @@ def resolve_posting_question_sources(
 def resolve_posting_question_snapshot(
     posting_text, questions, *, inspect_inventory=False
 ):
-    """Reuse the source lookup's parsing pass to inspect the question inventory."""
+    """Return bound sources and the parsed edition used to resolve them."""
     normalized = normalize_text(posting_text)
     source_id = _posting_source_id(normalized)
     anchored = []
@@ -962,14 +982,15 @@ def resolve_posting_question_snapshot(
         elif sources and all("sourceRef" not in source for source in sources):
             legacy.append(question)
     if not anchored and not legacy and not inspect_inventory:
-        return {}, []
+        return {}, {}
 
     try:
-        parsed = import_job_posting({"text": posting_text})["questions"]
+        edition = import_job_posting({"text": posting_text})
     except ToolFailure as error:
         if error.code == "NO_REQUIREMENTS":
-            return {}, []
+            return {}, {}
         raise
+    parsed = edition["questions"]
     by_id = {question["id"]: question for question in parsed}
     resolved = {}
     # A legacy quote carries no coordinates. Only an exact and unambiguous
@@ -1011,4 +1032,4 @@ def resolve_posting_question_snapshot(
         ]
         if supplied == original:
             resolved[question["id"]] = canonical["sources"]
-    return resolved, parsed
+    return resolved, edition
