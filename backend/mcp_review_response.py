@@ -105,13 +105,21 @@ def _reductions(review):
         questions.pop()
         yield f"/defenseQuestions/{len(questions)}"
 
-    if comparison is not None:
+    assessment = review.get("sourceAssessment")
+    if comparison is not None or (assessment is not None and submission):
         coverage = submission["claimCoverage"]
         claim_rows = coverage["checks"]
         while claim_rows:
             claim_rows.pop()
             coverage["omittedChecks"] += 1
             yield f"/submission/claimCoverage/checks/{len(claim_rows)}"
+    if assessment is not None:
+        items = assessment["items"]
+        while len(items) > 1:
+            items.pop()
+            assessment["omittedItems"] += 1
+            yield f"/sourceAssessment/items/{len(items)}"
+    if comparison is not None:
         items = comparison["items"]
         while len(items) > 1:
             items.pop()

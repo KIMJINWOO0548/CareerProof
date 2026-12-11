@@ -17,6 +17,104 @@ from backend.mcp_contract import (
 
 
 class ContractTests(unittest.TestCase):
+    def test_source_check_accepts_only_a_bounded_resume_snapshot(self):
+        tools = {tool["name"]: tool for tool in TOOLS}
+        for name in (
+            "match_requirements",
+            "style_check",
+            "committee_review",
+            "propose_verified_patches",
+            "export_submission_pack",
+        ):
+            with self.subTest(tool=name):
+                field = tools[name]["inputSchema"]["properties"]["sourceCheck"]
+                validator = Draft202012Validator(field)
+                validator.validate({"resumeText": "가" * 100_000})
+                for invalid in (
+                    {},
+                    {"url": "https://example.test"},
+                    {"resumeText": "가" * 100_001},
+                ):
+                    self.assertFalse(validator.is_valid(invalid))
+        with self.assertRaises(ToolFailure):
+            validate_input(
+                "style_check", {"text": "초안", "sourceCheck": {"resumeText": "  "}}
+            )
+        from tests.test_builder_mcp_analysis import fact, requirement
+
+        match = {
+            "requirements": [requirement("시험 경험")],
+            "sourceCheck": {"resumeText": "원문"},
+        }
+        validate_input("match_requirements", {**match, "facts": [fact("시험 경험")]})
+        with self.assertRaises(ToolFailure):
+            validate_input("match_requirements", {**match, "resumeText": "원문"})
+
+    def test_source_actions_reject_unbound_or_contradictory_replacements(self):
+        statuses = (
+            "supported",
+            "contradicted",
+            "source_conflict",
+            "indeterminate",
+            "not_assessed",
+        )
+        ref = {"factId": "f1", "role": "claim", "sourceSpan": {"start": 5, "end": 8}}
+        for compact in (False, True):
+            for tool in tools_for_profile(compact_quotes=compact):
+                if tool["name"] not in ("committee_review", "style_check"):
+                    continue
+                schema = tool["outputSchema"]
+                validator = Draft202012Validator(
+                    {
+                        "$defs": schema["$defs"],
+                        **schema["properties"]["sourceAssessment"],
+                    }
+                )
+                for status in statuses:
+                    for action in ("keep", "confirm_source", "propose_value"):
+                        for replacement in (False, True):
+                            item = {
+                                "answerId": "a1",
+                                "claimSpan": {"start": 0, "end": 3},
+                                "status": status,
+                                "reasonCode": "SOURCE_TEST",
+                                "action": action,
+                                "refs": [ref],
+                            }
+                            if replacement:
+                                item["replacement"] = "20%"
+                            assessment = {
+                                "scope": "resume_text",
+                                "ruleVersion": "source-check-1",
+                                "counts": {s: int(status == s) for s in statuses},
+                                "items": [item],
+                                "omittedItems": 0,
+                            }
+                            valid = (
+                                action == "keep"
+                                and status == "supported"
+                                or action == "confirm_source"
+                                and status != "supported"
+                                or action == "propose_value"
+                                and status == "contradicted"
+                            ) and replacement == (action == "propose_value")
+                            with self.subTest(
+                                tool=tool["name"],
+                                compact=compact,
+                                status=status,
+                                action=action,
+                                replacement=replacement,
+                            ):
+                                self.assertEqual(validator.is_valid(assessment), valid)
+                                if valid and action != "confirm_source":
+                                    item["refs"] = [
+                                        {
+                                            "role": "correction",
+                                            "sourceSpan": ref["sourceSpan"],
+                                        }
+                                    ]
+                                    self.assertFalse(validator.is_valid(assessment))
+
     def test_style_document_kind_uses_only_document_codes(self):
         tool = next(tool for tool in TOOLS if tool["name"] == "style_check")
         description = tool["inputSchema"]["properties"]["kind"]["description"]

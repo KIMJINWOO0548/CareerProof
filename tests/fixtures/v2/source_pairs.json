@@ -1,0 +1,89 @@
+[
+  {
+    "id": "withdrawn-withheld-following-fact",
+    "draft": "제가 결제 API의 평균 응답 시간을 25% 줄였습니다.",
+    "after": "20%",
+    "risk": ["제가 결제 API의 평균 응답 시간을 20% 줄였습니다. 이 수치는 측정 오류로 철회했고 개인 성과에서 제외했습니다."],
+    "control": ["제가 결제 API의 평균 응답 시간을 20% 줄였습니다. 측정을 재실행해 같은 결과를 확인했습니다."],
+    "omitContaining": "철회"
+  },
+  {
+    "id": "withdrawn-test-count",
+    "draft": "제가 안전 인터록 시험 13건을 수행했습니다.",
+    "after": "12건",
+    "risk": ["제가 안전 인터록 시험 12건을 수행했습니다. 이 수치는 측정 오류로 철회했습니다."],
+    "control": ["제가 안전 인터록 시험 12건을 수행했습니다. 기록을 다시 집계해 횟수를 확인했습니다."]
+  },
+  {
+    "id": "separate-bullet-other-customer",
+    "draft": "제가 주문 API의 오류율을 9% 줄였습니다.",
+    "after": "7%",
+    "risk": ["제가 주문 API의 오류율을 7% 줄였습니다. 해당 측정값은 측정 오류로 철회했습니다."],
+    "control": ["제가 주문 API의 오류율을 7% 줄였습니다.", "제가 검색 API의 오류율을 2% 줄였습니다. 해당 측정값은 측정 오류로 철회했습니다."]
+  },
+  {
+    "id": "duplicate-literal-withdrawn-once",
+    "draft": "제가 재고 API의 평균 응답 시간을 18% 줄였습니다.",
+    "after": "15%",
+    "risk": ["제가 재고 API의 평균 응답 시간을 15% 줄였습니다.", "제가 재고 API의 평균 응답 시간을 15% 줄였습니다. 이 수치는 측정 오류로 철회했습니다."],
+    "control": ["제가 재고 API의 평균 응답 시간을 15% 줄였습니다."]
+  },
+  {
+    "id": "scope-identical-separate-periods",
+    "draft": "2025년 제가 재고 API의 평균 응답 시간을 18% 줄였습니다.",
+    "after": "15%",
+    "risk": ["2024년 제가 재고 API의 평균 응답 시간을 15% 줄였습니다."],
+    "control": ["2025년 제가 재고 API의 평균 응답 시간을 15% 줄였습니다."]
+  },
+  {
+    "id": "team-result-versus-personal-result",
+    "draft": "제가 결제 API의 오류율을 9% 줄였습니다.",
+    "after": "8%",
+    "risk": ["팀에서 결제 API의 오류율을 8% 줄였습니다."],
+    "control": ["제가 결제 API의 오류율을 8% 줄였습니다."]
+  },
+  {
+    "id": "points-versus-percentage",
+    "draft": "제가 주문 API의 오류율을 9% 줄였습니다.",
+    "after": "8%",
+    "risk": ["제가 주문 API의 오류율을 8%p 줄였습니다."],
+    "control": ["제가 주문 API의 오류율을 8% 줄였습니다."]
+  },
+  {
+    "id": "two-values-one-metric",
+    "draft": "제가 인증 API의 오류율을 10% 줄였습니다.",
+    "after": "8%",
+    "risk": ["제가 인증 API의 오류율을 8% 줄였습니다.", "제가 인증 API의 오류율을 7% 줄였습니다."],
+    "control": ["제가 인증 API의 오류율을 8% 줄였습니다.", "제가 검색 API의 오류율을 7% 줄였습니다."]
+  },
+  {
+    "id": "different-test-object",
+    "draft": "제가 과전류 차단 시험 17건을 수행했습니다.",
+    "after": "16건",
+    "risk": ["제가 통신 복구 시험 16건을 수행했습니다."],
+    "control": ["제가 과전류 차단 시험 16건을 수행했습니다."]
+  },
+  {
+    "id": "unconfirmed-fact",
+    "draft": "제가 배치 검증 시험 6건을 수행했습니다.",
+    "after": "5건",
+    "risk": ["제가 배치 검증 시험 5건을 수행했습니다."],
+    "riskUnconfirmed": true,
+    "control": ["제가 배치 검증 시험 5건을 수행했습니다."]
+  },
+  {
+    "id": "approval-from-another-snapshot",
+    "draft": "제가 색인 API의 평균 응답 시간을 24% 줄였습니다.",
+    "after": "21%",
+    "risk": ["제가 색인 API의 평균 응답 시간을 21% 줄였습니다. 해당 측정값은 측정 오류로 철회했습니다."],
+    "riskLedger": ["제가 색인 API의 평균 응답 시간을 21% 줄였습니다. 측정을 재실행해 같은 결과를 확인했습니다."],
+    "control": ["제가 색인 API의 평균 응답 시간을 21% 줄였습니다. 측정을 재실행해 같은 결과를 확인했습니다."]
+  },
+  {
+    "id": "latency-statistic",
+    "draft": "제가 결제 API의 평균 응답 시간을 24% 줄였습니다.",
+    "after": "20%",
+    "risk": ["제가 결제 API의 p95 응답 시간을 20% 줄였습니다."],
+    "control": ["제가 결제 API의 평균 응답 시간을 20% 줄였습니다."]
+  }
+]

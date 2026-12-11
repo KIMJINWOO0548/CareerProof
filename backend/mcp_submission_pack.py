@@ -17,12 +17,23 @@ def _short_digest(value):
     return hashlib.sha256(encoded).hexdigest()[:32]
 
 
+def _source_digest(source_check):
+    from .mcp_source_assessment import RULE_VERSION
+
+    return _short_digest([RULE_VERSION, source_check["resumeText"]])
+
+
 def export_binding(answers, company, role, submission):
     """Identify reviewed final texts and stable decision fields, even after compacting."""
     coverage = submission["claimCoverage"]
     return _short_digest(
         [
             "submission-pack-1",
+            *(
+                [submission["exportSourceDigest"]]
+                if "exportSourceDigest" in submission
+                else []
+            ),
             company,
             role,
             sorted((a["id"], a.get("questionId", ""), a["text"]) for a in answers),
@@ -67,6 +78,8 @@ def bind_export_review(arguments, submission, *, questions, checked):
         }
     submission["exportLimits"] = limits
     submission["exportFactsDigest"] = _facts_digest(application.get("facts", []))
+    if "sourceCheck" in arguments:
+        submission["exportSourceDigest"] = _source_digest(arguments["sourceCheck"])
     submission["exportBinding"] = export_binding(
         arguments["answers"],
         arguments.get("organization", ""),
@@ -176,7 +189,7 @@ def _proposals(arguments, verified, checks):
 def _patches(arguments, verified, checks):
     text = arguments["text"]
     patches = []
-    if verified:
+    if any(fact["verified"] for fact in arguments["facts"]):
         priority = {
             "unverified_claim": 0,
             "blind_risk": 1,
@@ -226,7 +239,52 @@ def _patches(arguments, verified, checks):
     return patches
 
 
+def _source_review(arguments, answers):
+    """Use the same source and span decisions for proposal, defense and export."""
+    from .mcp_source_assessment import SourceIndex
+    from .style_rules import COUNT_CLAIM, MEASUREMENT, apply_source_to_checks
+
+    facts = arguments.get("facts", [])
+    index = SourceIndex(facts, arguments["sourceCheck"]["resumeText"])
+    verified = [fact for fact in _verified(facts) if fact["id"] in index.bound_ids]
+    grouped = {answer["id"]: [] for answer in answers}
+    for item in index.assess(answers):
+        grouped[item["answerId"]].append(item)
+    checks_by_answer = {}
+    for answer in answers:
+        text = answer["text"]
+        checks_by_answer[answer["id"]] = apply_source_to_checks(
+            text,
+            numeric_evidence(text, verified)["checks"],
+            grouped[answer["id"]],
+            verified,
+        )
+    # Whole-sentence insertions and quotes can bring along a second claim.
+    # In source mode numeric edits only use the independently approved span.
+    prose = [
+        fact
+        for fact in verified
+        if not MEASUREMENT.search(fact["text"])
+        and not COUNT_CLAIM.search(fact["text"])
+        and not _WITHDRAWN.search(fact["text"])
+    ]
+    return prose, checks_by_answer
+
+
 def propose_verified_patches(arguments):
+    if "sourceCheck" in arguments:
+        answer = {"id": arguments["answerId"], "text": arguments["text"]}
+        if "questionId" in arguments:
+            answer["questionId"] = arguments["questionId"]
+        prose, by_answer = _source_review(arguments, [answer])
+        return {
+            **{
+                key: arguments[key]
+                for key in ("answerId", "questionId")
+                if key in arguments
+            },
+            "patches": _patches(arguments, prose, by_answer[answer["id"]]),
+        }
     verified = (
         []
         if _withdrawn(arguments["facts"], arguments.get("resumeText", ""))
@@ -547,17 +605,29 @@ def export_submission_pack(arguments):
         if overrides and _answer_metrics(answer, original_limits)["exceedsLimit"]:
             row["exceedsLimit"] = True
         metrics.append(row)
-    withdrawn = _withdrawn(facts, arguments.get("resumeText", ""))
-    verified = [] if withdrawn else _verified(facts)
-    numeric_by_answer = {}
+    source_check = arguments.get("sourceCheck")
+    source_stamp = submission.get("exportSourceDigest")
+    actual_source = _source_digest(source_check) if source_check else None
+    if actual_source != source_stamp:
+        current, status = False, "stale" if stamp else "unbound"
+    withdrawn = not source_check and _withdrawn(facts, arguments.get("resumeText", ""))
+    if source_check and "facts" in arguments:
+        verified, numeric_by_answer = _source_review(arguments, answers)
+    else:
+        verified = [] if withdrawn else _verified(facts)
+        numeric_by_answer = {}
     counts = Counter()
     for answer in answers:
-        checks = []
-        if "facts" in arguments:
-            checks = numeric_evidence(answer["text"], verified)["checks"]
-        elif current:
-            checks = _reviewed_numbers(answer, submission["claimCoverage"])
-        numeric_by_answer[answer["id"]] = checks
+        if answer["id"] not in numeric_by_answer:
+            checks = []
+            if "facts" in arguments and not source_stamp:
+                checks = numeric_evidence(answer["text"], verified)["checks"]
+            elif current:
+                checks = _reviewed_numbers(answer, submission["claimCoverage"])
+            numeric_by_answer[answer["id"]] = checks
+        checks = numeric_by_answer[answer["id"]]
+        if not current and (source_stamp or source_check):
+            continue
         patches = _patches(
             {
                 "answerId": answer["id"],

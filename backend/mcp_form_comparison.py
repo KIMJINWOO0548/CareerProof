@@ -5,7 +5,7 @@ from collections import defaultdict
 from hashlib import sha256
 
 from .mcp_contract import ToolFailure, normalize_text
-from .style_rules import _number_spans, numeric_evidence
+from .style_rules import _number_spans, apply_source_to_checks, numeric_evidence
 
 RULE_VERSION = "form-comparison-1"
 DETAIL_LIMIT = 3
@@ -133,11 +133,18 @@ def _selected_result(fid, span, matches, provided):
     return result
 
 
-def _claim_changes(current, prior, selected, facts, *, safe_base):
+def _claim_changes(
+    current, prior, selected, facts, *, safe_base, source_index, answer_id, question_id
+):
     if not prior:
         return [], []
     previous = _group_claims(safe_base, prior)
     checks = numeric_evidence(current, facts)["checks"] if current is not None else []
+    if current is not None and source_index is not None:
+        items = source_index.assess(
+            [{"id": answer_id, "questionId": question_id, "text": current}]
+        )
+        checks = apply_source_to_checks(current, checks, items, facts)
     observed = _group_claims(current, checks) if current is not None else {}
     evidence = []
     changes = []
@@ -227,6 +234,7 @@ def compare_form(
     reviewed_digest,
     measure,
     inventory_confirmed,
+    source_index=None,
 ):
     entries = _entry_values(form, questions)
     selected_keys = _select(form, reviewed_digest)
@@ -299,6 +307,9 @@ def compare_form(
                 selections[qid],
                 facts,
                 safe_base=safe_texts[aid],
+                source_index=source_index,
+                answer_id=aid,
+                question_id=qid,
             )
             counts["unconfirmedEvidence"] += sum(
                 row["status"] != "matched" for row in evidence

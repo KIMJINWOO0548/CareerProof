@@ -350,6 +350,60 @@ async def grounded_review(url):
         return rendered
 
 
+async def source_review(url):
+    claim = "제가 결제 API의 평균 응답 시간을 25% 줄였습니다."
+    recorded = claim.replace("25%", "20%")
+    measured = "제가 결제 API의 평균 응답 시간을 500ms에서 400ms로 줄였습니다."
+    scenarios = [
+        (
+            "withdrawal",
+            [recorded + " 이 수치는 측정 오류로 철회했고 개인 성과에서 제외했습니다."],
+            "confirm_source",
+            None,
+        ),
+        ("recalculated", [measured], "propose_value", "20%"),
+        ("matched", [measured.replace("400ms", "375ms")], "keep", None),
+        ("conflict", [measured, claim], "confirm_source", None),
+    ]
+    observations = []
+    async with Client(url, timeout=30) as client:
+        for case, lines, action, replacement in scenarios:
+            resume = "프로젝트\n" + "\n".join("- " + line for line in lines)
+            ledger, _ = await checked_call(
+                client, "extract_resume_evidence", {"text": resume}
+            )
+            inputs = {
+                "text": claim,
+                "sourceCheck": {"resumeText": resume},
+                "facts": [
+                    dict(f, verified=True)
+                    for f in ledger["facts"]
+                    if "철회" not in f["text"]
+                ],
+            }
+            style, wire = await checked_call(client, "style_check", inputs)
+            (item,) = style["sourceAssessment"]["items"]
+            assert item["action"] == action, case
+            assert item.get("replacement") == replacement, case
+            span = item["claimSpan"]
+            assert claim[span["start"] : span["end"]] == "25%", case
+            patches, _ = await checked_call(
+                client, "propose_verified_patches", {**inputs, "answerId": "a1"}
+            )
+            assert [p["after"] for p in patches["patches"]] == (
+                [replacement] if replacement else []
+            ), case
+            observations.append(
+                {
+                    "case": case,
+                    "status": item["status"],
+                    "action": action,
+                    "styleResponseSha256": hashlib.sha256(wire.encode()).hexdigest(),
+                }
+            )
+    return observations
+
+
 async def verify(args):
     posting = (FIXTURES / "posting.txt").read_text(encoding="utf-8")
     document = FIXTURES / "resume.pdf"
@@ -370,10 +424,12 @@ async def verify(args):
     fixture_a = await application_review(args.url)
     replay = await application_review(args.url)
     assert replay == fixture_a
+    source_cases = await source_review(args.url)
     if args.compare_url:
         assert await pipeline(args.compare_url, resume, posting) == result
         assert await grounded_review(args.compare_url) == grounded
         assert await application_review(args.compare_url) == fixture_a
+        assert await source_review(args.compare_url) == source_cases
     if args.golden:
         expected = approved_golden_copy(
             json.loads(args.golden.read_text(encoding="utf-8"))
@@ -400,6 +456,12 @@ async def verify(args):
         )
     if args.evidence:
         # Only synthetic fixture verdicts and response fingerprints leave the runner.
+        source_replay = await source_review(args.url)
+        assert source_replay == source_cases
+        source_cases = [
+            {**case, "replaySha256": replayed["styleResponseSha256"]}
+            for case, replayed in zip(source_cases, source_replay, strict=True)
+        ]
         calls = []
         for (name, first), (_, second) in zip(fixture_a, replay, strict=True):
             row = {
@@ -416,7 +478,10 @@ async def verify(args):
                 )
             calls.append(row)
         args.evidence.write_text(
-            json.dumps({"fixture": "A", "calls": calls}, indent=2) + "\n",
+            json.dumps(
+                {"fixture": "A", "calls": calls, "sourceCases": source_cases}, indent=2
+            )
+            + "\n",
             encoding="utf-8",
         )
     print(

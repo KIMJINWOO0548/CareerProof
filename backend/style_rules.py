@@ -1202,6 +1202,56 @@ def numeric_evidence(text, facts, *, include_percentages=True):
     return _numeric_summary(checks)
 
 
+def apply_source_to_checks(text, checks, items, facts):
+    """Bind legacy numeric rows to the source assessment of this exact answer."""
+    by_span = {
+        (item["claimSpan"]["start"], item["claimSpan"]["end"]): item for item in items
+    }
+    verified = {fact["id"]: fact for fact in facts if fact.get("verified")}
+    result = []
+    for check in checks:
+        start, end = check["start"], check["end"]
+        item = by_span.get((start, end))
+        row = {
+            "start": start,
+            "end": end,
+            "claim": text[start:end],
+            "status": "review_required",
+            "code": "NUMERIC_SCOPE_AMBIGUOUS",
+            "evidence": [],
+        }
+        result.append(row)
+        if item is None or item["action"] == "confirm_source":
+            continue
+        supported = item["action"] == "keep" and item["status"] == "supported"
+        proposed = (
+            item["action"] == "propose_value" and item["status"] == "contradicted"
+        )
+        if not (supported or proposed):
+            continue
+        quantity = item["replacement"] if proposed else row["claim"]
+        ids = sorted(
+            {
+                ref["factId"]
+                for ref in item["refs"]
+                if ref["role"] in ("claim", "measurement")
+            }
+        )
+        if not ids or any(fid not in verified for fid in ids):
+            continue
+        for fid in ids:
+            fact = verified[fid]
+            evidence = {"factId": fid, "quote": fact["text"], "quantity": quantity}
+            if fact.get("page") is not None:
+                evidence["page"] = fact["page"]
+            row["evidence"].append(evidence)
+        if proposed:
+            row.update(status="mismatch", code="NUMERIC_MISMATCH", replacement=quantity)
+        else:
+            row.update(status="matched", code=None)
+    return result
+
+
 def _draft_digest(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -1303,7 +1353,9 @@ def _numeric_revision_supported(edit, correction, candidate):
     return set(edit["factIds"]) <= before_facts & after_facts
 
 
-def _check_revision(text, revision, supplied_facts, verified, candidate_evidence):
+def _check_revision(
+    text, revision, supplied_facts, verified, candidate_evidence, source_index=None
+):
     facts = {fact["id"]: fact["text"] for fact in verified}
     edits = _revision_edits(revision, {fact["id"] for fact in supplied_facts})
     result = {"answerId": revision["answerId"], "status": "checked", "edits": []}
@@ -1320,10 +1372,12 @@ def _check_revision(text, revision, supplied_facts, verified, candidate_evidence
                 "INVALID_ARGUMENT", f"arguments.revision.edits[{index}].after"
             )
 
-    original_checks = {
-        (entry["start"], entry["end"]): entry
-        for entry in numeric_evidence(revision["baseText"], verified)["checks"]
-    }
+    base = revision["baseText"]
+    prior = numeric_evidence(base, verified)["checks"]
+    if source_index is not None:
+        items = source_index.assess([{"id": revision["answerId"], "text": base}])
+        prior = apply_source_to_checks(base, prior, items, verified)
+    original_checks = {(entry["start"], entry["end"]): entry for entry in prior}
     candidate_checks = {
         (entry["start"], entry["end"]): entry for entry in candidate_evidence["checks"]
     }
@@ -1471,7 +1525,9 @@ def _evidence_topics(sentence):
     }
 
 
-def _retention_check(base, candidate, prior_checks, current_checks, facts):
+def _retention_check(
+    base, candidate, prior_checks, current_checks, facts, *, source_checked=False
+):
     sources = _action_sources(facts)
     candidate_parts = split_sentences(candidate)
     candidate_sentences = {_action_sentence(part["text"]) for part in candidate_parts}
@@ -1495,13 +1551,18 @@ def _retention_check(base, candidate, prior_checks, current_checks, facts):
             )
 
     checks = {}
-    numeric_starts = []
+    # In source mode an unresolved numeric sentence cannot be repurposed as
+    # an independently confirmed action simply by matching its literal text.
+    numeric_starts = (
+        sorted(start for start, _ in prior_checks) if source_checked else []
+    )
     for span, scope, period, quantity, ids, sentence in _number_spans(
         base, prior_checks
     ):
         if not ids:
             continue
-        numeric_starts.append(span[0])
+        if not source_checked:
+            numeric_starts.append(span[0])
         claim = (scope, period, quantity)
         pending = [
             fact_id for fact_id in ids if ("numeric", fact_id, *claim) not in checks
@@ -1537,10 +1598,16 @@ def _retention_check(base, candidate, prior_checks, current_checks, facts):
             )
 
     ordered = sorted(checks.items(), key=lambda item: (item[1][0], item[0][1]))
-    truncated = len(ordered) > _RETENTION_LIMIT
+    pending_source = (
+        sum(row["status"] == "review_required" for row in prior_checks.values())
+        if source_checked
+        else 0
+    )
+    truncated = len(ordered) + pending_source > _RETENTION_LIMIT
     evaluated = ordered[:_RETENTION_LIMIT]
+    pending_source = min(pending_source, _RETENTION_LIMIT - len(evaluated))
     lost = []
-    unresolved = 0
+    unresolved = pending_source
     for (kind, fact_id, *_), ((start, end), retained, uncertain) in evaluated:
         if retained:
             continue
@@ -1565,7 +1632,7 @@ def _retention_check(base, candidate, prior_checks, current_checks, facts):
         status = "retained" if evaluated else "not_evaluated"
     return {
         "status": status,
-        "evaluatedCount": len(evaluated),
+        "evaluatedCount": len(evaluated) + pending_source,
         "unresolvedCount": unresolved,
         "truncated": truncated,
     }, lost
@@ -1669,7 +1736,21 @@ def style_check(arguments):
     highlights = result["highlights"]
     highlights.sort(key=lambda item: (item["start"], item["end"], item["rule"]))
     abstain = result["abstain"]
+    source_index = None
+    if "sourceCheck" in arguments:
+        from .mcp_source_assessment import SourceIndex, public_assessment
+
+        source_index = SourceIndex(
+            arguments.get("facts", []), arguments["sourceCheck"]["resumeText"]
+        )
+        facts = [fact for fact in facts if fact["id"] in source_index.bound_ids]
+        aid = arguments.get("revision", {}).get("answerId", "draft")
+        source_items = source_index.assess([{"id": aid, "text": text}])
     numeric = numeric_evidence(text, facts)
+    if source_index is not None:
+        numeric = _numeric_summary(
+            apply_source_to_checks(text, numeric["checks"], source_items, facts)
+        )
     output = {
         "version": VERSION,
         "abstain": abstain,
@@ -1683,10 +1764,12 @@ def style_check(arguments):
         "draftDigest": _draft_digest(text),
         "warnings": warnings,
     }
+    if source_index is not None:
+        output["sourceAssessment"] = public_assessment(source_items)
     if "revision" in arguments:
         revision = arguments["revision"]
         check, prior_checks = _check_revision(
-            text, revision, arguments.get("facts", []), facts, numeric
+            text, revision, arguments.get("facts", []), facts, numeric, source_index
         )
         base = revision["baseText"]
         previous = count_text(base, limits) if prior_checks is not None else None
@@ -1703,7 +1786,12 @@ def style_check(arguments):
                 (entry["start"], entry["end"]): entry for entry in numeric["checks"]
             }
             retention, lost = _retention_check(
-                base, text, prior_checks, current_checks, facts
+                base,
+                text,
+                prior_checks,
+                current_checks,
+                facts,
+                source_checked=source_index is not None,
             )
         check.update(evidenceRetention=retention, lostEvidence=lost)
         output["revisionCheck"] = check

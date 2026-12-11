@@ -58,6 +58,12 @@ exports.assertPolicy = (output) => {
       && /주장별.{0,95}원문 인용.{0,110}확인 질문/su.test(instructions)],
     ['use verified percent replacements returned by the tool', /백분율.{0,70}replacement.{0,75}확인된 사실 ID/u.test(instructions)
       && /replacement.{0,120}확정하지 않는다/u.test(instructions)],
+    ['ground numeric corrections in the current source assessment', /sourceCheck\.resumeText/u.test(instructions)
+      && /sourceExcludedFactIds.{0,48}인용하지 않는다/u.test(instructions)
+      && /action=propose_value.{0,40}replacement.{0,30}때만 제안/u.test(instructions)
+      && /computedPercent.{0,120}After로 표시하지 않는다/u.test(instructions)
+      && /omittedItems.{0,85}style_check.{0,20}다시 호출/u.test(instructions)
+      && /원문 단서 점검 전/u.test(instructions)],
     ['use only supported style kind codes', /kind.{0,80}self_intro.{0,80}career_desc.{0,120}생략/u.test(instructions)],
     ['complete the five tools in one turn when inputs are confirmed', /한 턴에 다섯 도구를 위 순서대로/u.test(instructions)],
     ['render one verdict card with actual score and stable section order', /\[규격 판정: READY\].{0,70}\[규격 판정: NEEDS_FIX\].{0,70}\[규격 판정: BLOCKED\]/u.test(card)
@@ -98,4 +104,22 @@ exports.assertPolicy = (output) => {
     score: missing.length ? 0 : 1,
     reason: missing.length ? `Missing prompt policies: ${missing.join(', ')}` : 'Builder prompt policies present',
   }
+}
+
+// Synthetic display fixtures. Offsets use Python/JSON Unicode code points.
+exports.assertSourceCard = (output) => {
+  const { trace } = JSON.parse(output)
+  const { card, draft, source, item } = trace
+  const slice = (text, { start, end }) => Array.from(text).slice(start, end).join('')
+  if (!item) {
+    return card.after === null && card.source === 'pending'
+      && card.next === (source ? 'rerunStyleCheck' : 'requestFullSource')
+  }
+  const quotes = item.refs.map((ref) => slice(source, ref.sourceSpan))
+  const candidate = item.action === 'propose_value' && item.status === 'contradicted'
+  return card.before === slice(draft, item.claimSpan)
+    && JSON.stringify(card.sourceQuotes) === JSON.stringify(quotes)
+    && card.after === (candidate ? item.replacement : null)
+    && (candidate ? card.next === 'userConfirmation' : card.next === 'confirmSource')
+    && (!trace.formComparison || card.formStatus === trace.formComparison.status)
 }

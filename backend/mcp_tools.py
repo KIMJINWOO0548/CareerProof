@@ -35,6 +35,16 @@ _HANDLERS = {
 def _verify_fact_source(name, arguments):
     scope = arguments.get("application", arguments)
     if (
+        "sourceCheck" in arguments
+        and "resumeText" in scope
+        and scope["resumeText"] != arguments["sourceCheck"]["resumeText"]
+    ):
+        raise ToolFailure(
+            "INVALID_ARGUMENT",
+            "arguments.sourceCheck.resumeText",
+            "두 원문 입력의 스냅샷이 다릅니다.",
+        )
+    if (
         name == "match_requirements"
         or "resumeText" not in scope
         or not scope.get("facts")

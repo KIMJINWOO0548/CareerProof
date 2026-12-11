@@ -854,8 +854,23 @@ def committee_review(arguments):
         "personas": personas,
         "warnings": warnings,
     }
+    source_index = None
+    source_items = []
+    if "sourceCheck" in arguments:
+        from .mcp_source_assessment import SourceIndex, public_assessment
+
+        source_index = SourceIndex(
+            arguments.get("application", {}).get("facts", []),
+            arguments["sourceCheck"]["resumeText"],
+        )
+        source_items = source_index.assess(
+            [dict(answer, text=safe_texts[answer["id"]]) for answer in raw_answers]
+        )
+        result["sourceAssessment"] = public_assessment(source_items)
     if "application" in arguments:
-        submission, form_comparison = audit_submission(arguments, safe_texts)
+        submission, form_comparison = audit_submission(
+            arguments, safe_texts, source_index, source_items
+        )
         result.update(
             contract="application-review-2",
             features=["submission-1", "defense-1"],

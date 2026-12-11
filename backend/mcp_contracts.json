@@ -1344,6 +1344,22 @@
             "$ref": "#/$defs/Requirement"
           },
           "description": "공고에서 추출한 요건 목록."
+        },
+        "sourceCheck": {
+          "type": "object",
+          "properties": {
+            "resumeText": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100000,
+              "description": "사실 원장이 추출된 텍스트 이력서 전체 원문. 출처 좌표의 기준."
+            }
+          },
+          "required": [
+            "resumeText"
+          ],
+          "additionalProperties": false,
+          "description": "같은 이력서 스냅샷에서 정정 단서와 측정식을 대조하는 선택 입력."
         }
       },
       "required": [
@@ -1494,6 +1510,11 @@
             "other"
           ]
         }
+      },
+      "dependentRequired": {
+        "sourceCheck": [
+          "facts"
+        ]
       }
     },
     "outputSchema": {
@@ -1711,6 +1732,17 @@
             ],
             "additionalProperties": false
           }
+        },
+        "sourceExcludedFactIds": {
+          "type": "array",
+          "maxItems": 120,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 111
+          },
+          "description": "현재 원문에서 수치 근거를 확인할 수 없어 요건 대조에서 제외된 사실 ID."
         }
       },
       "required": [
@@ -2014,6 +2046,22 @@
         "formCheck": {
           "$ref": "#/$defs/FormCheck",
           "description": "선택한 기준 답안의 등록 또는 입력칸과의 비교."
+        },
+        "sourceCheck": {
+          "type": "object",
+          "properties": {
+            "resumeText": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100000,
+              "description": "사실 원장이 추출된 텍스트 이력서 전체 원문. 출처 좌표의 기준."
+            }
+          },
+          "required": [
+            "resumeText"
+          ],
+          "additionalProperties": false,
+          "description": "같은 이력서 스냅샷에서 정정 단서와 측정식을 대조하는 선택 입력."
         }
       },
       "required": [
@@ -2914,6 +2962,9 @@
         },
         "formComparison": {
           "$ref": "#/$defs/FormComparison"
+        },
+        "sourceAssessment": {
+          "$ref": "#/$defs/SourceAssessment"
         }
       },
       "required": [
@@ -3360,6 +3411,10 @@
                 "required": [],
                 "additionalProperties": false
               }
+            },
+            "exportSourceDigest": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
             }
           },
           "required": [
@@ -3839,6 +3894,350 @@
             "baselineSpan"
           ],
           "additionalProperties": false
+        },
+        "ResumeSpan": {
+          "type": "object",
+          "properties": {
+            "start": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 99999
+            },
+            "end": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            }
+          },
+          "required": [
+            "start",
+            "end"
+          ],
+          "additionalProperties": false,
+          "description": "이력서 원문 Unicode 코드포인트 반개구간."
+        },
+        "SourceClaimSpan": {
+          "type": "object",
+          "properties": {
+            "start": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 15999
+            },
+            "end": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16000
+            }
+          },
+          "required": [
+            "start",
+            "end"
+          ],
+          "additionalProperties": false,
+          "description": "수신한 답변 원문 Unicode 코드포인트 반개구간."
+        },
+        "SourceRef": {
+          "type": "object",
+          "properties": {
+            "factId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 111
+            },
+            "role": {
+              "enum": [
+                "claim",
+                "correction",
+                "measurement"
+              ]
+            },
+            "sourceSpan": {
+              "$ref": "#/$defs/ResumeSpan"
+            }
+          },
+          "required": [
+            "role",
+            "sourceSpan"
+          ],
+          "additionalProperties": false,
+          "if": {
+            "properties": {
+              "role": {
+                "enum": [
+                  "claim",
+                  "measurement"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "factId"
+            ]
+          }
+        },
+        "LatencyCalculation": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "const": "latency_decrease_percent"
+            },
+            "before": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+            },
+            "after": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+            },
+            "unit": {
+              "const": "ms"
+            },
+            "computedPercent": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+            }
+          },
+          "required": [
+            "operation",
+            "before",
+            "after",
+            "unit",
+            "computedPercent"
+          ],
+          "additionalProperties": false
+        },
+        "AssessedClaim": {
+          "type": "object",
+          "properties": {
+            "answerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 111
+            },
+            "questionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 111
+            },
+            "claimSpan": {
+              "$ref": "#/$defs/SourceClaimSpan"
+            },
+            "status": {
+              "enum": [
+                "supported",
+                "contradicted",
+                "source_conflict",
+                "indeterminate",
+                "not_assessed"
+              ]
+            },
+            "reasonCode": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[A-Z][A-Z0-9_]*$"
+            },
+            "action": {
+              "enum": [
+                "keep",
+                "confirm_source",
+                "propose_value"
+              ]
+            },
+            "refs": {
+              "type": "array",
+              "maxItems": 4,
+              "items": {
+                "$ref": "#/$defs/SourceRef"
+              }
+            },
+            "replacement": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "calculation": {
+              "$ref": "#/$defs/LatencyCalculation"
+            }
+          },
+          "required": [
+            "answerId",
+            "claimSpan",
+            "status",
+            "reasonCode",
+            "action",
+            "refs"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "action": {
+                    "const": "keep"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "const": "supported"
+                  },
+                  "refs": {
+                    "minItems": 1,
+                    "contains": {
+                      "properties": {
+                        "role": {
+                          "enum": [
+                            "claim",
+                            "measurement"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "factId"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "action": {
+                    "const": "confirm_source"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "contradicted",
+                      "source_conflict",
+                      "indeterminate",
+                      "not_assessed"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "action": {
+                    "const": "propose_value"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "const": "contradicted"
+                  },
+                  "refs": {
+                    "minItems": 1,
+                    "contains": {
+                      "properties": {
+                        "role": {
+                          "enum": [
+                            "claim",
+                            "measurement"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "factId"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "replacement"
+                ]
+              },
+              "else": {
+                "not": {
+                  "required": [
+                    "replacement"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "SourceAssessment": {
+          "type": "object",
+          "properties": {
+            "ruleVersion": {
+              "const": "source-check-1"
+            },
+            "scope": {
+              "const": "resume_text"
+            },
+            "counts": {
+              "type": "object",
+              "properties": {
+                "supported": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "contradicted": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "source_conflict": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "indeterminate": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "not_assessed": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "supported",
+                "contradicted",
+                "source_conflict",
+                "indeterminate",
+                "not_assessed"
+              ],
+              "additionalProperties": false
+            },
+            "items": {
+              "type": "array",
+              "maxItems": 3,
+              "items": {
+                "$ref": "#/$defs/AssessedClaim"
+              }
+            },
+            "omittedItems": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "ruleVersion",
+            "scope",
+            "counts",
+            "items",
+            "omittedItems"
+          ],
+          "additionalProperties": false,
+          "description": "원문 위치와 연결된 주장별 판정 및 전체 상태별 건수."
         }
       },
       "dependentRequired": {
@@ -3917,6 +4316,22 @@
           "minLength": 1,
           "maxLength": 100000,
           "description": "사실 ID와 본문을 재대조할 동일한 텍스트 이력서."
+        },
+        "sourceCheck": {
+          "type": "object",
+          "properties": {
+            "resumeText": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100000,
+              "description": "사실 원장이 추출된 텍스트 이력서 전체 원문. 출처 좌표의 기준."
+            }
+          },
+          "required": [
+            "resumeText"
+          ],
+          "additionalProperties": false,
+          "description": "같은 이력서 스냅샷에서 정정 단서와 측정식을 대조하는 선택 입력."
         }
       },
       "required": [
@@ -4443,6 +4858,9 @@
             ],
             "additionalProperties": false
           }
+        },
+        "sourceAssessment": {
+          "$ref": "#/$defs/SourceAssessment"
         }
       },
       "required": [
@@ -4987,6 +5405,350 @@
             "trimCandidates"
           ],
           "additionalProperties": false
+        },
+        "ResumeSpan": {
+          "type": "object",
+          "properties": {
+            "start": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 99999
+            },
+            "end": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            }
+          },
+          "required": [
+            "start",
+            "end"
+          ],
+          "additionalProperties": false,
+          "description": "이력서 원문 Unicode 코드포인트 반개구간."
+        },
+        "SourceClaimSpan": {
+          "type": "object",
+          "properties": {
+            "start": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 15999
+            },
+            "end": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16000
+            }
+          },
+          "required": [
+            "start",
+            "end"
+          ],
+          "additionalProperties": false,
+          "description": "수신한 답변 원문 Unicode 코드포인트 반개구간."
+        },
+        "SourceRef": {
+          "type": "object",
+          "properties": {
+            "factId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 111
+            },
+            "role": {
+              "enum": [
+                "claim",
+                "correction",
+                "measurement"
+              ]
+            },
+            "sourceSpan": {
+              "$ref": "#/$defs/ResumeSpan"
+            }
+          },
+          "required": [
+            "role",
+            "sourceSpan"
+          ],
+          "additionalProperties": false,
+          "if": {
+            "properties": {
+              "role": {
+                "enum": [
+                  "claim",
+                  "measurement"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "factId"
+            ]
+          }
+        },
+        "LatencyCalculation": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "const": "latency_decrease_percent"
+            },
+            "before": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+            },
+            "after": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+            },
+            "unit": {
+              "const": "ms"
+            },
+            "computedPercent": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+            }
+          },
+          "required": [
+            "operation",
+            "before",
+            "after",
+            "unit",
+            "computedPercent"
+          ],
+          "additionalProperties": false
+        },
+        "AssessedClaim": {
+          "type": "object",
+          "properties": {
+            "answerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 111
+            },
+            "questionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 111
+            },
+            "claimSpan": {
+              "$ref": "#/$defs/SourceClaimSpan"
+            },
+            "status": {
+              "enum": [
+                "supported",
+                "contradicted",
+                "source_conflict",
+                "indeterminate",
+                "not_assessed"
+              ]
+            },
+            "reasonCode": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[A-Z][A-Z0-9_]*$"
+            },
+            "action": {
+              "enum": [
+                "keep",
+                "confirm_source",
+                "propose_value"
+              ]
+            },
+            "refs": {
+              "type": "array",
+              "maxItems": 4,
+              "items": {
+                "$ref": "#/$defs/SourceRef"
+              }
+            },
+            "replacement": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "calculation": {
+              "$ref": "#/$defs/LatencyCalculation"
+            }
+          },
+          "required": [
+            "answerId",
+            "claimSpan",
+            "status",
+            "reasonCode",
+            "action",
+            "refs"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "action": {
+                    "const": "keep"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "const": "supported"
+                  },
+                  "refs": {
+                    "minItems": 1,
+                    "contains": {
+                      "properties": {
+                        "role": {
+                          "enum": [
+                            "claim",
+                            "measurement"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "factId"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "action": {
+                    "const": "confirm_source"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "contradicted",
+                      "source_conflict",
+                      "indeterminate",
+                      "not_assessed"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "action": {
+                    "const": "propose_value"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "const": "contradicted"
+                  },
+                  "refs": {
+                    "minItems": 1,
+                    "contains": {
+                      "properties": {
+                        "role": {
+                          "enum": [
+                            "claim",
+                            "measurement"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "factId"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "replacement"
+                ]
+              },
+              "else": {
+                "not": {
+                  "required": [
+                    "replacement"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "SourceAssessment": {
+          "type": "object",
+          "properties": {
+            "ruleVersion": {
+              "const": "source-check-1"
+            },
+            "scope": {
+              "const": "resume_text"
+            },
+            "counts": {
+              "type": "object",
+              "properties": {
+                "supported": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "contradicted": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "source_conflict": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "indeterminate": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "not_assessed": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "supported",
+                "contradicted",
+                "source_conflict",
+                "indeterminate",
+                "not_assessed"
+              ],
+              "additionalProperties": false
+            },
+            "items": {
+              "type": "array",
+              "maxItems": 3,
+              "items": {
+                "$ref": "#/$defs/AssessedClaim"
+              }
+            },
+            "omittedItems": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "ruleVersion",
+            "scope",
+            "counts",
+            "items",
+            "omittedItems"
+          ],
+          "additionalProperties": false,
+          "description": "원문 위치와 연결된 주장별 판정 및 전체 상태별 건수."
         }
       }
     },
@@ -5049,6 +5811,22 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 100000
+        },
+        "sourceCheck": {
+          "type": "object",
+          "properties": {
+            "resumeText": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100000,
+              "description": "사실 원장이 추출된 텍스트 이력서 전체 원문. 출처 좌표의 기준."
+            }
+          },
+          "required": [
+            "resumeText"
+          ],
+          "additionalProperties": false,
+          "description": "같은 이력서 스냅샷에서 정정 단서와 측정식을 대조하는 선택 입력."
         }
       },
       "required": [
@@ -5405,6 +6183,22 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 100000
+        },
+        "sourceCheck": {
+          "type": "object",
+          "properties": {
+            "resumeText": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100000,
+              "description": "사실 원장이 추출된 텍스트 이력서 전체 원문. 출처 좌표의 기준."
+            }
+          },
+          "required": [
+            "resumeText"
+          ],
+          "additionalProperties": false,
+          "description": "같은 이력서 스냅샷에서 정정 단서와 측정식을 대조하는 선택 입력."
         }
       },
       "required": [
@@ -5808,6 +6602,11 @@
                 "required": [],
                 "additionalProperties": false
               }
+            },
+            "exportSourceDigest": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$",
+              "description": "위원회 검토에 사용한 원문 스냅샷과 규칙 버전의 연결값."
             }
           },
           "required": [

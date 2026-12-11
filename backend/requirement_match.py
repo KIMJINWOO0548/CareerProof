@@ -581,6 +581,31 @@ def _add_keyword_details(result, items, unverified):
             remaining -= size
 
 
+def _checked_card_facts(facts, resume_text):
+    from .mcp_source_assessment import SourceIndex
+    from .style_rules import COUNT_CLAIM, PERCENTAGE_CLAIM
+
+    index = SourceIndex(facts, resume_text)
+    excluded = {fact["id"] for fact in facts if fact["id"] not in index.bound_ids}
+    excluded.update(index.unsafe_measurement_ids)
+    metric_facts = [
+        fact
+        for fact in facts
+        if fact["id"] not in excluded
+        and (PERCENTAGE_CLAIM.search(fact["text"]) or COUNT_CLAIM.search(fact["text"]))
+    ]
+    for item in index.assess(metric_facts):
+        if item["status"] != "supported":
+            excluded.add(item["answerId"])
+        excluded.update(
+            ref["factId"]
+            for ref in item["refs"]
+            if ref["role"] == "correction" and ref.get("factId")
+        )
+    excluded.intersection_update(fact["id"] for fact in facts)
+    return [fact for fact in facts if fact["id"] not in excluded], sorted(excluded)
+
+
 def match_requirements(arguments):
     requirements, coverage, scope_warning = _requirement_scope(
         arguments["requirements"], arguments.get("selectedRole", "")
@@ -592,6 +617,11 @@ def match_requirements(arguments):
         facts = extract_resume_evidence({"text": arguments["resumeText"]})["facts"]
     if not facts:
         raise ToolFailure("NO_FACTS", "arguments.resumeText")
+    excluded = []
+    if "sourceCheck" in arguments:
+        facts, excluded = _checked_card_facts(
+            facts, arguments["sourceCheck"]["resumeText"]
+        )
     candidates = []
     for fact in facts:
         text = fact["text"]
@@ -676,6 +706,8 @@ def match_requirements(arguments):
         "keywordCoverage": keyword_coverage | {"items": []},
         "unverifiedKeywords": [],
     }
+    if "sourceCheck" in arguments:
+        result["sourceExcludedFactIds"] = excluded
     _add_cards(result, card_sources)
     _add_keyword_details(result, keyword_coverage["items"], unverified)
     return result

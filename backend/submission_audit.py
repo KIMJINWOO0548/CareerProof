@@ -12,6 +12,7 @@ from .mcp_form_comparison import compare_form
 from .mcp_privacy import resident_id_findings
 from .question_types import QUESTION_LABEL, REQUIREMENT_LABEL, parse_limit
 from .style_rules import (
+    apply_source_to_checks,
     count_evidence,
     count_text,
     percentage_evidence,
@@ -499,7 +500,7 @@ def _group_check(check_id, findings, status, question_order):
     }
 
 
-def audit_submission(arguments, safe_texts):
+def audit_submission(arguments, safe_texts, source_index=None, source_items=()):
     application = arguments["application"]
     form = arguments.get("formCheck")
     questions, scope, answers = _application_mapping(application, arguments["answers"])
@@ -523,6 +524,8 @@ def audit_submission(arguments, safe_texts):
         ]
     } - {""}
     facts = [fact for fact in application.get("facts", []) if fact["verified"]]
+    if source_index is not None:
+        facts = [fact for fact in facts if fact["id"] in source_index.bound_ids]
     findings = {check_id: [] for check_id in CHECKS}
     checked = []
     claims = []
@@ -573,12 +576,22 @@ def audit_submission(arguments, safe_texts):
         org_applicable |= observed
         _record_sentences(sentence_index, question, answer, safe)
         counts = count_evidence(safe, facts)
+        percentages = percentage_evidence(safe, facts)
+        units = unit_evidence(safe, facts)
+        if source_index is not None:
+            items = [item for item in source_items if item["answerId"] == answer["id"]]
+            for result in (counts, percentages, units):
+                result["checks"] = apply_source_to_checks(
+                    safe, result["checks"], items, facts
+                )
+            findings["numeric_evidence"].extend(
+                _numeric_findings(question, answer, safe, percentages, metric=True)
+            )
+            numeric_applicable |= bool(percentages["checks"])
         findings["numeric_evidence"].extend(
             _numeric_findings(question, answer, safe, counts)
         )
         numeric_applicable |= bool(counts["checks"])
-        percentages = percentage_evidence(safe, facts)
-        units = unit_evidence(safe, facts)
         findings["numeric_evidence"].extend(
             _numeric_findings(question, answer, safe, units, metric=True)
         )
@@ -624,9 +637,16 @@ def audit_submission(arguments, safe_texts):
         and blind_known
         and all(item["status"] != "unknown" for item in checks)
     )
+    digest_input = {
+        key: value for key, value in arguments.items() if key != "formCheck"
+    }
+    if source_index is not None:
+        from .mcp_source_assessment import RULE_VERSION
+
+        digest_input["sourceRuleVersion"] = RULE_VERSION
     reviewed_digest = hashlib.sha256(
         json.dumps(
-            {key: value for key, value in arguments.items() if key != "formCheck"},
+            digest_input,
             sort_keys=True,
             ensure_ascii=False,
             separators=(",", ":"),
@@ -701,6 +721,7 @@ def audit_submission(arguments, safe_texts):
             reviewed_digest=reviewed_digest,
             measure=measure,
             inventory_confirmed=inventory_confirmed,
+            source_index=source_index,
         )
     from .mcp_submission_pack import bind_export_review
 

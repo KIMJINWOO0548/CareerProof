@@ -47,9 +47,17 @@ v2 합성 테스트는 다섯 도구를 실제 로컬 HTTP로 호출한다. 픽�
 
 채용 폼 대조는 `committee_review`의 선택 입력 `formCheck`로 실행한다. `baseline`으로 사용자가 선택한 답안과 확인된 근거를 등록한 뒤, 그 응답의 비교 키와 같은 기준 자료를 `compare`로 전달한다. `entries`에는 복사한 문항 값만 넣는다. 전체 제공 범위와 문항별 결과는 `formComparison`, 기준 답안의 규격과 점수는 기존 `submission`과 `total`에 있다. [최종 입력 대조 설계와 재현 사례](specs/bemyagent-final-entry-verification-design.md)
 
+### 원문에 적힌 성과 수치 대조
+
+텍스트 이력서 전체를 `extract_resume_evidence`에 전달하고 지원자가 확인한 사실 ID를 선택한다. 동일한 원문을 `sourceCheck: {"resumeText": "…"}`로 문체 검사·위원회·요건 매칭·수정 제안·출고에 전달할 수 있다. 위원회의 사실 목록은 `application.facts`에 둔다. PDF에서 새로 확보한 텍스트는 새 원장으로 추출하고, 그 원장에서 사실을 다시 확인한다.
+
+예를 들어 초안은 “결제 API의 평균 응답 시간을 25% 줄였습니다”이고 확인한 원문에는 500ms에서 400ms로 줄였다고 적혀 있다. 같은 API·측정 조건의 감소율은 20%다. 이 경우에만 근거 위치와 함께 `propose_value`가 가능하다. 같은 원문의 요약에 25%라고 적혀 있거나 원래 성과를 철회한 문장이 이어지면 `confirm_source`와 원문 위치를 표시한다. 원문·규칙이 바뀐 폼 기준과 출고본은 다시 검토한다.
+
+`sourceAssessment.counts`는 상태별 전체 건수다. `items`는 우선순위가 높은 최대 세 건이며, `omittedItems`는 나머지 건수다. `sourceSpan`과 `claimSpan`은 각각 원본 이력서와 답안의 Unicode 코드포인트 반개구간이다. `not_assessed`는 해당 규칙 범위 밖의 수치다. 기존 점수·규격·폼 복사 일치와 함께 이 값을 별도로 읽는다. 요건 카드의 `sourceExcludedFactIds`는 원문에서 근거로 확정할 수 없어 제외한 사실들이다.
+
 ### CI 재현 증빙
 
-`Verify`의 `careerproof-mcp-build` 아티팩트에는 두 파일이 있다. `careerproof-mcp-release.json`은 커밋, 이미지 다이제스트, 빌더 프롬프트의 Git 객체 ID와 실행 프로필을 기록한다. `careerproof-mcp-replay.json`은 합성 픽스처 A의 실제 도구 호출 순서, 두 실행의 응답 SHA-256, 위원회 단계별 차단·경고 개수를 담는다. 빌더에서 발급한 주소와 Playground 실행 ID는 운영 인수 때 별도로 기록한다.
+`Verify`의 `careerproof-mcp-build` 아티팩트에는 두 파일이 있다. `careerproof-mcp-release.json`은 커밋, 이미지 다이제스트, 빌더 프롬프트의 Git 객체 ID와 실행 프로필을 기록한다. `careerproof-mcp-replay.json`은 합성 픽스처 A의 실제 도구 호출 순서, 두 실행의 응답 SHA-256, 위원회 단계별 차단·경고 개수를 담는다. `sourceCases`에는 철회·재계산·일치·원문 충돌을 담은 합성 사례 네 건의 판정과 문체 검사 응답 해시가 있다. 빌더에서 발급한 주소와 Playground 실행 ID는 운영 인수 때 별도로 기록한다.
 
 ### Playground 인수
 

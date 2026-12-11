@@ -771,6 +771,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
+      "sourceCheck": {"type":"object","properties":{"resumeText":{"type":"string","minLength":1,"maxLength":100000,"description":"사실 원장이 추출된 텍스트 이력서 전체 원문. 출처 좌표의 기준."}},"required":["resumeText"],"additionalProperties":false,"description":"같은 이력서 스냅샷에서 정정 단서와 측정식을 대조하는 선택 입력."},
       "facts": {"type":"array","minItems":1,"maxItems":200,"items":{"$ref":"#/$defs/Fact"},"description": "이력서 사실 목록. resumeText와 상호 배타적이며 미확인 사실은 확정 근거에서 제외."},
       "resumeText": {"type":"string","minLength":1,"maxLength":100000,"description": "사실 목록 대신 추출할 이력서 원문. 생성되는 사실의 초기 상태는 미확인."},
       "selectedRole": {"type":"string","minLength":1,"maxLength":120,"description": "검토할 공고상의 직무."},
@@ -778,6 +779,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
     },
     "required": ["requirements"],
     "additionalProperties": false,
+    "dependentRequired": {"sourceCheck":["facts"]},
     "oneOf": [{"required":["facts"]},{"required":["resumeText"]}],
     "$defs": {
       "Fact": {
@@ -814,6 +816,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
+      "sourceExcludedFactIds": {"type":"array","maxItems":120,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":111},"description":"현재 원문에서 수치 근거를 확인할 수 없어 요건 대조에서 제외된 사실 ID."},
       "dataOrigin": {
         "type": "string",
         "const": "untrusted_external_text"
@@ -1069,6 +1072,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
+      "sourceCheck": {"type":"object","properties":{"resumeText":{"type":"string","minLength":1,"maxLength":100000,"description":"사실 원장이 추출된 텍스트 이력서 전체 원문. 출처 좌표의 기준."}},"required":["resumeText"],"additionalProperties":false,"description":"같은 이력서 스냅샷에서 정정 단서와 측정식을 대조하는 선택 입력."},
       "answers": {"type":"array","minItems":1,"maxItems":10,"items":{"$ref":"#/$defs/Answer"},"description": "문항별 답변 목록. 본문 합계 한도는 40,000자이며 폼 대조 시 입력칸 본문과 합산."},
       "requirements": {"type":"array","minItems":0,"maxItems":60,"items":{"$ref":"#/$defs/Requirement"},"description": "공고에서 추출한 요건 목록."},
       "organization": {"type":"string","minLength":1,"maxLength":200,"description": "지원 대상 기관의 이름."},
@@ -1284,6 +1288,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
+      "sourceAssessment": {"$ref":"#/$defs/SourceAssessment"},
       "dataOrigin": {
         "type": "string",
         "const": "untrusted_external_text"
@@ -1332,6 +1337,32 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
     "required": ["engine","total","personas","warnings","dataOrigin"],
     "additionalProperties": false,
     "$defs": {
+      "ResumeSpan": {"type":"object","properties":{"start":{"type":"integer","minimum":0,"maximum":99999},"end":{"type":"integer","minimum":1,"maximum":100000}},"required":["start","end"],"additionalProperties":false,"description":"이력서 원문 Unicode 코드포인트 반개구간."},
+      "SourceClaimSpan": {"type":"object","properties":{"start":{"type":"integer","minimum":0,"maximum":15999},"end":{"type":"integer","minimum":1,"maximum":16000}},"required":["start","end"],"additionalProperties":false,"description":"수신한 답변 원문 Unicode 코드포인트 반개구간."},
+      "SourceRef": {"type":"object","properties":{"factId":{"type":"string","minLength":1,"maxLength":111},"role":{"enum":["claim","correction","measurement"]},"sourceSpan":{"$ref":"#/$defs/ResumeSpan"}},"required":["role","sourceSpan"],"additionalProperties":false,"if":{"properties":{"role":{"enum":["claim","measurement"]}}},"then":{"required":["factId"]}},
+      "LatencyCalculation": {"type":"object","properties":{"operation":{"const":"latency_decrease_percent"},"before":{"type":"string","minLength":1,"maxLength":80,"pattern":"^[0-9]+(?:\\.[0-9]+)?$"},"after":{"type":"string","minLength":1,"maxLength":80,"pattern":"^[0-9]+(?:\\.[0-9]+)?$"},"unit":{"const":"ms"},"computedPercent":{"type":"string","minLength":1,"maxLength":80,"pattern":"^[0-9]+(?:\\.[0-9]+)?$"}},"required":["operation","before","after","unit","computedPercent"],"additionalProperties":false},
+      "AssessedClaim": {
+        "type": "object",
+        "properties": {
+          "answerId": {"type":"string","minLength":1,"maxLength":111},
+          "questionId": {"type":"string","minLength":1,"maxLength":111},
+          "claimSpan": {"$ref":"#/$defs/SourceClaimSpan"},
+          "status": {"enum":["supported","contradicted","source_conflict","indeterminate","not_assessed"]},
+          "reasonCode": {"type":"string","minLength":1,"maxLength":64,"pattern":"^[A-Z][A-Z0-9_]*$"},
+          "action": {"enum":["keep","confirm_source","propose_value"]},
+          "refs": {"type":"array","maxItems":4,"items":{"$ref":"#/$defs/SourceRef"}},
+          "replacement": {"type":"string","minLength":1,"maxLength":80},
+          "calculation": {"$ref":"#/$defs/LatencyCalculation"}
+        },
+        "required": ["answerId","claimSpan","status","reasonCode","action","refs"],
+        "additionalProperties": false,
+        "allOf": [
+          {"if":{"properties":{"action":{"const":"keep"}}},"then":{"properties":{"status":{"const":"supported"},"refs":{"minItems":1,"contains":{"properties":{"role":{"enum":["claim","measurement"]}},"required":["factId"]}}}}},
+          {"if":{"properties":{"action":{"const":"confirm_source"}}},"then":{"properties":{"status":{"enum":["contradicted","source_conflict","indeterminate","not_assessed"]}}}},
+          {"if":{"properties":{"action":{"const":"propose_value"}}},"then":{"properties":{"status":{"const":"contradicted"},"refs":{"minItems":1,"contains":{"properties":{"role":{"enum":["claim","measurement"]}},"required":["factId"]}}},"required":["replacement"]},"else":{"not":{"required":["replacement"]}}}
+        ]
+      },
+      "SourceAssessment": {"type":"object","properties":{"ruleVersion":{"const":"source-check-1"},"scope":{"const":"resume_text"},"counts":{"type":"object","properties":{"supported":{"type":"integer","minimum":0},"contradicted":{"type":"integer","minimum":0},"source_conflict":{"type":"integer","minimum":0},"indeterminate":{"type":"integer","minimum":0},"not_assessed":{"type":"integer","minimum":0}},"required":["supported","contradicted","source_conflict","indeterminate","not_assessed"],"additionalProperties":false},"items":{"type":"array","maxItems":3,"items":{"$ref":"#/$defs/AssessedClaim"}},"omittedItems":{"type":"integer","minimum":0}},"required":["ruleVersion","scope","counts","items","omittedItems"],"additionalProperties":false,"description":"원문 위치와 연결된 주장별 판정 및 전체 상태별 건수."},
       "Persona": {
         "type": "object",
         "properties": {
@@ -1528,6 +1559,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
           },
           "checks": {"type":"array","minItems":0,"maxItems":12,"items":{"$ref":"#/$defs/SubmissionCheck"}},
           "reviewedDigest": {"type":"string","pattern":"^[a-f0-9]{32}-[a-f0-9]{32}$"},
+          "exportSourceDigest": {"type":"string","pattern":"^[a-f0-9]{32}$"},
           "exportBinding": {"type":"string","pattern":"^[a-f0-9]{32}$"},
           "exportFactsDigest": {"type":"string","pattern":"^[a-f0-9]{32}$"},
           "exportLimits": {"type":"object","maxProperties":10,"propertyNames":{"pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},"additionalProperties":{"type":"object","properties":{"maxChars":{"type":"integer","minimum":1,"maximum":100000,"description":"최대 글자 수."},"maxBytes":{"type":"integer","minimum":1,"maximum":300000,"description":"최대 바이트 수."},"maxLines":{"type":"integer","minimum":1,"maximum":2000,"description":"최대 줄 수."},"byteEncoding":{"type":"string","enum":["utf8","cp949"],"description":"바이트 분량 계측에 적용할 문자 인코딩."},"includeSpaces":{"type":"boolean","description":"분량 계산의 공백 포함 여부."},"minChars":{"type":"integer","minimum":0,"maximum":100000,"description":"최대 글자 수."},"minBytes":{"type":"integer","minimum":0,"maximum":300000,"description":"최대 바이트 수."},"minLines":{"type":"integer","minimum":0,"maximum":2000,"description":"최대 줄 수."}},"required":[],"additionalProperties":false}}
@@ -1721,6 +1753,7 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
+      "sourceCheck": {"type":"object","properties":{"resumeText":{"type":"string","minLength":1,"maxLength":100000,"description":"사실 원장이 추출된 텍스트 이력서 전체 원문. 출처 좌표의 기준."}},"required":["resumeText"],"additionalProperties":false,"description":"같은 이력서 스냅샷에서 정정 단서와 측정식을 대조하는 선택 입력."},
       "text": {"type":"string","minLength":1,"maxLength":16000,"description": "분석할 원문."},
       "kind": {"type":"string","description":"문서 유형 코드. self_intro는 자기소개서, career_desc는 경력기술서입니다. 생략 시 기본값은 self_intro입니다.","enum":["self_intro","career_desc"]},
       "facts": {"type":"array","minItems":0,"maxItems":40,"items":{"$ref":"#/$defs/Fact"},"description": "이력서 사실 원장. verified는 사용자의 원문 확인 상태."},
@@ -1802,6 +1835,7 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
+      "sourceAssessment": {"$ref":"#/$defs/SourceAssessment"},
       "dataOrigin": {
         "type": "string",
         "const": "untrusted_external_text"
@@ -1902,6 +1936,32 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
       "properties": {"total":{"type":"integer"},"axes":{"type":"object"}}
     },
     "$defs": {
+      "ResumeSpan": {"type":"object","properties":{"start":{"type":"integer","minimum":0,"maximum":99999},"end":{"type":"integer","minimum":1,"maximum":100000}},"required":["start","end"],"additionalProperties":false,"description":"이력서 원문 Unicode 코드포인트 반개구간."},
+      "SourceClaimSpan": {"type":"object","properties":{"start":{"type":"integer","minimum":0,"maximum":15999},"end":{"type":"integer","minimum":1,"maximum":16000}},"required":["start","end"],"additionalProperties":false,"description":"수신한 답변 원문 Unicode 코드포인트 반개구간."},
+      "SourceRef": {"type":"object","properties":{"factId":{"type":"string","minLength":1,"maxLength":111},"role":{"enum":["claim","correction","measurement"]},"sourceSpan":{"$ref":"#/$defs/ResumeSpan"}},"required":["role","sourceSpan"],"additionalProperties":false,"if":{"properties":{"role":{"enum":["claim","measurement"]}}},"then":{"required":["factId"]}},
+      "LatencyCalculation": {"type":"object","properties":{"operation":{"const":"latency_decrease_percent"},"before":{"type":"string","minLength":1,"maxLength":80,"pattern":"^[0-9]+(?:\\.[0-9]+)?$"},"after":{"type":"string","minLength":1,"maxLength":80,"pattern":"^[0-9]+(?:\\.[0-9]+)?$"},"unit":{"const":"ms"},"computedPercent":{"type":"string","minLength":1,"maxLength":80,"pattern":"^[0-9]+(?:\\.[0-9]+)?$"}},"required":["operation","before","after","unit","computedPercent"],"additionalProperties":false},
+      "AssessedClaim": {
+        "type": "object",
+        "properties": {
+          "answerId": {"type":"string","minLength":1,"maxLength":111},
+          "questionId": {"type":"string","minLength":1,"maxLength":111},
+          "claimSpan": {"$ref":"#/$defs/SourceClaimSpan"},
+          "status": {"enum":["supported","contradicted","source_conflict","indeterminate","not_assessed"]},
+          "reasonCode": {"type":"string","minLength":1,"maxLength":64,"pattern":"^[A-Z][A-Z0-9_]*$"},
+          "action": {"enum":["keep","confirm_source","propose_value"]},
+          "refs": {"type":"array","maxItems":4,"items":{"$ref":"#/$defs/SourceRef"}},
+          "replacement": {"type":"string","minLength":1,"maxLength":80},
+          "calculation": {"$ref":"#/$defs/LatencyCalculation"}
+        },
+        "required": ["answerId","claimSpan","status","reasonCode","action","refs"],
+        "additionalProperties": false,
+        "allOf": [
+          {"if":{"properties":{"action":{"const":"keep"}}},"then":{"properties":{"status":{"const":"supported"},"refs":{"minItems":1,"contains":{"properties":{"role":{"enum":["claim","measurement"]}},"required":["factId"]}}}}},
+          {"if":{"properties":{"action":{"const":"confirm_source"}}},"then":{"properties":{"status":{"enum":["contradicted","source_conflict","indeterminate","not_assessed"]}}}},
+          {"if":{"properties":{"action":{"const":"propose_value"}}},"then":{"properties":{"status":{"const":"contradicted"},"refs":{"minItems":1,"contains":{"properties":{"role":{"enum":["claim","measurement"]}},"required":["factId"]}}},"required":["replacement"]},"else":{"not":{"required":["replacement"]}}}
+        ]
+      },
+      "SourceAssessment": {"type":"object","properties":{"ruleVersion":{"const":"source-check-1"},"scope":{"const":"resume_text"},"counts":{"type":"object","properties":{"supported":{"type":"integer","minimum":0},"contradicted":{"type":"integer","minimum":0},"source_conflict":{"type":"integer","minimum":0},"indeterminate":{"type":"integer","minimum":0},"not_assessed":{"type":"integer","minimum":0}},"required":["supported","contradicted","source_conflict","indeterminate","not_assessed"],"additionalProperties":false},"items":{"type":"array","maxItems":3,"items":{"$ref":"#/$defs/AssessedClaim"}},"omittedItems":{"type":"integer","minimum":0}},"required":["ruleVersion","scope","counts","items","omittedItems"],"additionalProperties":false,"description":"원문 위치와 연결된 주장별 판정 및 전체 상태별 건수."},
       "RevisionCheck": {
         "type": "object",
         "properties": {
