@@ -174,7 +174,7 @@ class Signals:
             required = []
             for requirement in requirements:
                 required.extend(words(requirement))
-            required = list(dict.fromkeys(required))
+            required = sorted(set(required))
             if required:
                 present = set(words(self.text)) | {
                     term.lower() for term in self.tech_terms

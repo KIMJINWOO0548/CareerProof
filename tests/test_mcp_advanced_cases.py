@@ -198,10 +198,11 @@ class AdvancedRevisionCases(unittest.TestCase):
     def test_digest_is_for_exact_unmodified_text(self):
         original = "첫 줄 🙂\r\n두 번째 줄"
         result = call_tool("style_check", {"text": original})
-        self.assertEqual(result["draftDigest"], digest(original))
+        self.assertEqual(result["draftDigest"].replace("-", ""), digest(original))
         self.assertNotIn("revisionCheck", result)
         self.assertNotEqual(
-            result["draftDigest"], digest(original.replace("\r\n", "\n"))
+            result["draftDigest"].replace("-", ""),
+            digest(original.replace("\r\n", "\n")),
         )
 
     def test_count_revision_replays_full_candidate_canonically(self):

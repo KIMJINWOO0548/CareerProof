@@ -4,6 +4,7 @@ import unittest
 from backend.mcp_content_guard import project_result
 from backend.mcp_contract import normalize_text
 from backend.mcp_posting import import_job_posting, resolve_posting_question_sources
+from backend.mcp_wire import canonical_references
 
 QUESTION = (
     "필수: 직무 역량을 갖추기 위한 경험을 작성하세요. 당시의 협업 방식과 안전 검사 절차, "
@@ -28,13 +29,15 @@ class PostingSourceRefTests(unittest.TestCase):
         ref = source["sourceRef"]
         normalized = normalize_text(raw)
         self.assertEqual(ref["view"], "provided_text")
-        self.assertRegex(ref["sourceId"], r"^[a-f0-9]{64}$")
+        self.assertRegex(ref["sourceId"], r"^[a-f0-9]{32}-[a-f0-9]{32}$")
         self.assertNotIn("page", ref)
         self.assertEqual(normalized[ref["start"] : ref["end"]], QUESTION)
         self.assertLess(len(source["quote"]), len(QUESTION))
         self.assertEqual(
-            resolve_posting_question_sources(normalized, [question]),
-            {"q1": [{**source, "quote": QUESTION}]},
+            resolve_posting_question_sources(
+                normalized, canonical_references([question])
+            ),
+            canonical_references({"q1": [{**source, "quote": QUESTION}]}),
         )
 
     def test_identical_numbered_questions_keep_their_own_locations(self):

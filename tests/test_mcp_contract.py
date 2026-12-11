@@ -95,8 +95,23 @@ class ContractTests(unittest.TestCase):
         }
         self.assertEqual(len(expected), 5)
         self.assertEqual(
-            list(TOOLS), [dict(tool, annotations=annotations) for tool in expected]
+            list(TOOLS[:5]), [dict(tool, annotations=annotations) for tool in expected]
         )
+        self.assertEqual(
+            [tool["name"] for tool in TOOLS[5:]],
+            ["propose_verified_patches", "export_submission_pack"],
+        )
+
+    def test_publishing_inputs_require_source_and_review_fields(self):
+        validate_input(
+            "propose_verified_patches", {"answerId": "a1", "text": "초안", "facts": []}
+        )
+        for name, args in [
+            ("propose_verified_patches", {"answerId": "a1", "text": "초안"}),
+            ("export_submission_pack", {"companyName": "새빛", "answers": []}),
+        ]:
+            with self.subTest(name=name), self.assertRaises(ToolFailure):
+                validate_input(name, args)
 
     def test_validation_errors_are_stable_and_do_not_echo_input(self):
         cases = [

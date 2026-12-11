@@ -26,7 +26,7 @@ MCP-Protocol-Version: 2025-06-18
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
 HTTP 200
 [Asserts]
-jsonpath "$.result.tools" count == 5
+jsonpath "$.result.tools" count == 7
 
 POST {{base_url}}/mcp
 Content-Type: application/json
@@ -37,7 +37,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.result.isError" == false
 jsonpath "$.result.structuredContent.abstain" == true
-jsonpath "$.result.structuredContent.draftDigest" matches "^[a-f0-9]{64}$"
+jsonpath "$.result.structuredContent.draftDigest" matches "^[a-f0-9]{32}-[a-f0-9]{32}$"
 jsonpath "$.result.structuredContent.revisionCheck" not exists
 jsonpath "$.result.structuredContent.numericEvidence.status" == "review_required"
 jsonpath "$.result.structuredContent.numericEvidence.checks[0].claim" == "12건"

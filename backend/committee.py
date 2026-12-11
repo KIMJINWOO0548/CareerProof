@@ -13,12 +13,22 @@ import re
 import time
 import unicodedata
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from statistics import median
 
-from .drafts import (CLOUD_PROVIDERS, DraftError, FACT_ID, MODEL_NAME, PRICING, masked_context,
-                     request_cloud_json, request_json, text_field, token_count, usage_cost)
-
-from pathlib import Path
+from .drafts import (
+    CLOUD_PROVIDERS,
+    FACT_ID,
+    MODEL_NAME,
+    PRICING,
+    DraftError,
+    masked_context,
+    request_cloud_json,
+    request_json,
+    text_field,
+    token_count,
+    usage_cost,
+)
 
 RUBRIC = json.loads((Path(__file__).resolve().parent.parent / "frontend" / "rubric.json").read_text(encoding="utf-8"))
 ROLES = tuple((r["id"], r["label"], tuple(c["weight"] for c in r["criteria"]), tuple(c["label"] for c in r["criteria"])) for r in RUBRIC["roles"])
@@ -50,7 +60,7 @@ L4에는 deductions=[]를 쓰세요. 짧고 독립적으로 평가하고 JSON만
 def _inputs(data):
     if not isinstance(data, dict) or data.get("confirmed") is not True:
         raise DraftError(422, "평가 전송 동의를 확인하세요.")
-    if data.get("scope") not in ("question", "application") or data.get("mode") not in ("fast", "deep"):
+    if data.get("scope") not in ("question", "application") or data.get("mode") not in ("deterministic", "fast", "deep"):
         raise DraftError(422, "평가 범위와 모드를 확인하세요.")
     answers = data.get("answers")
     if not isinstance(answers, list) or not 1 <= len(answers) <= 10 or (data["scope"] == "question" and len(answers) != 1):
@@ -73,7 +83,7 @@ def _inputs(data):
     fields.extend({"id": f"r{i}", "text": text_field(t, 2000)} for i, t in enumerate(req))
     fields.append({"id": "portfolio", "text": text_field(data.get("portfolio", ""), 12000, allow_blank=True)})
     for name in ("brief", "formatRules"):
-        fields.append({"id": name, "text": text_field(data.get(name, ""), 6000, allow_blank=True)})
+        fields.append({"id": name, "text": text_field(data.get(name, ""), 12000, allow_blank=True)})
     if sum(len(f["text"]) for f in fields) > 40000:
         raise DraftError(422, "평가 입력은 합계 40,000자까지입니다.")
     masked, _ = masked_context({"question": "위원회 평가", "facts": fields}, data.get("redactTerms", []))
@@ -154,6 +164,19 @@ def _parse_persona(raw, role, originals, context):
 
 def review_application(data, key=None, send=request_json):
     originals, contexts = _inputs(data)
+    if data["mode"] == "deterministic":
+        # This path shares the MCP's 15 criterion scores and skips every
+        # provider, consented model transport and paid budget calculation.
+        from .rubric_review import committee_review
+
+        return committee_review({
+            "answers": [
+                {"id": item["id"], "title": item.get("title", ""), "text": item["text"]}
+                for item in data["answers"]
+            ],
+            "organization": text_field(data.get("organization", ""), 200, allow_blank=True),
+            "requirements": [{"text": value} for value in data.get("requirements", [])],
+        })
     provider, model = data.get("provider"), text_field(data.get("model"), 120)
     cloud = provider in CLOUD_PROVIDERS
     if provider not in ("ollama", *CLOUD_PROVIDERS) or not MODEL_NAME.fullmatch(model):
@@ -256,7 +279,7 @@ def review_application(data, key=None, send=request_json):
         return {"value": round(sum(p["score"] for p in persons), 3), "max": sum(p["max"] for p in persons), "coverage": list(coverage(persons))}
     observed = [summary([rr[r[0]] for r in ROLES if r[0] in rr]) for rr in rounds if rr]
     # Keep only equal coverage for a meaningful median; choose the most complete coverage.
-    chosen_coverage = max(observed, key=lambda t: (t["max"], len(t["coverage"]))) ["coverage"] if observed else []
+    chosen_coverage = max(observed, key=lambda t: (t["max"], len(t["coverage"]), t["coverage"]))["coverage"] if observed else []
     paired = [t for t in observed if t["coverage"] == chosen_coverage]
     total = {"value": round(median(t["value"] for t in paired), 3) if paired else None,
              "max": paired[0]["max"] if paired else 0, "samples": len(paired),
@@ -268,7 +291,7 @@ def review_application(data, key=None, send=request_json):
         if not ss:
             personas.append({"id": rid, "label": label, "valid": False, "score": None, "max": 0, "criteria": [], "deductions": [], "samples": 0, "complete": False, "range": None})
             continue
-        best = max(ss, key=lambda p: p["max"])
+        best = max(ss, key=lambda p: (p["max"], coverage([p])))
         same = [p for p in ss if coverage([p]) == coverage([best])]
         chosen = sorted(same, key=lambda p: p["score"])[len(same)//2]
         personas.append({**chosen, "score": round(median(p["score"] for p in same), 3), "samples": len(same), "complete": chosen["max"] == sum(c["weight"] for c in chosen["criteria"]), "range": [min(p["score"] for p in same), max(p["score"] for p in same)] if data["mode"] == "deep" and len(same) >= 2 else None})

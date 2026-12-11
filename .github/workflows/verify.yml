@@ -68,16 +68,17 @@ jobs:
         run: |
           docker compose up -d --build
           docker buildx build --load --metadata-file "$RUNNER_TEMP/careerproof-mcp-build.json" -f Dockerfile.mcp -t careerproof-mcp:verify .
-          jq --arg commit "$GITHUB_SHA" '. + {commit: $commit, committeeEngine: "deterministic-rubric-1", styleEngine: "ko-rules-3-py"}' \
+          jq --arg commit "$GITHUB_SHA" --arg prompt "$(git rev-parse HEAD:docs/bemyagent-builder-prompt.md)" '. + {commit: $commit, promptBlob: $prompt, compactQuotes: false, toolCount: 7, committeeEngine: "deterministic-rubric-1", styleEngine: "ko-rules-3-py"}' \
             "$RUNNER_TEMP/careerproof-mcp-build.json" > "$RUNNER_TEMP/careerproof-mcp-release.json"
-          docker run -d --name careerproof-mcp-verify --read-only --cap-drop ALL --security-opt no-new-privileges --memory 512m --cpus 2 -p 127.0.0.1:8000:8000 careerproof-mcp:verify
+          docker run -d --name careerproof-mcp-verify --read-only --cap-drop ALL --security-opt no-new-privileges --memory 512m --cpus 2 -e 'FASTMCP_HTTP_ALLOWED_HOSTS=["careerproof.test"]' -p 127.0.0.1:8000:8000 careerproof-mcp:verify
           curl -fsS --max-time 2 --retry 30 --retry-all-errors --retry-max-time 30 --retry-delay 1 http://127.0.0.1:8000/health
           curl -fsS --max-time 2 --retry 30 --retry-all-errors --retry-max-time 30 --retry-delay 1 http://127.0.0.1:8765/ > /dev/null
       - name: Test MCP HTTP and the existing 8765 API
         run: |
           truncate -s 8388609 "$RUNNER_TEMP/oversized.json"
           hurl --test --file-root "$RUNNER_TEMP" --variable base_url=http://127.0.0.1:8000 scripts/mcp-smoke.hurl
-          python scripts/mcp_smoke.py --golden tests/fixtures/mcp/expected.json
+          hurl --test --variable ingress_host=careerproof.test --variable base_url=http://127.0.0.1:8000 scripts/mcp-ingress.hurl
+          python scripts/mcp_smoke.py --golden tests/fixtures/mcp/expected.json --evidence "$RUNNER_TEMP/careerproof-mcp-replay.json"
           python scripts/container_smoke.py
       - name: Check isolation and replay with no network egress
         run: |
@@ -106,7 +107,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: careerproof-mcp-build
-          path: ${{ runner.temp }}/careerproof-mcp-release.json
+          path: |
+            ${{ runner.temp }}/careerproof-mcp-release.json
+            ${{ runner.temp }}/careerproof-mcp-replay.json
       - if: failure()
         run: |
           docker logs careerproof-mcp-verify || true

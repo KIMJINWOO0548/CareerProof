@@ -5,6 +5,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from fastmcp import Client
@@ -43,14 +44,21 @@ async def checked_call(client, name, arguments):
     text = result.content[0].text
     assert value == json.loads(text) and text == canonical_json(value), name
     assert value["dataOrigin"] == "untrusted_external_text", name
+    assert not re.search(r"[A-Za-z0-9/]{60,}", text), name
     return value, text
 
 
-def approved_golden_copy(value):
+def approved_golden_copy(value, field=None):
     if isinstance(value, dict):
-        return {key: approved_golden_copy(item) for key, item in value.items()}
+        return {key: approved_golden_copy(item, key) for key, item in value.items()}
     if isinstance(value, list):
-        return [approved_golden_copy(item) for item in value]
+        return [approved_golden_copy(item, field) for item in value]
+    # Keep the original approved fixture. Only the public spelling of the
+    # digest changes; the whole SHA-256 and every referenced ordinal must match.
+    if isinstance(value, str) and field in {"id", "factId", "factIds", "draftDigest"}:
+        return re.sub(
+            r"^((?:f-)?[a-f0-9]{32})([a-f0-9]{32}(?:-[1-9][0-9]*)?)$", r"\1-\2", value
+        )
     return APPROVED_COPY.get(value, value) if isinstance(value, str) else value
 
 
@@ -82,13 +90,13 @@ async def application_review(url):
     fixture_path = FIXTURES.parent / "v2/fixture_a.json"
     fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
     identifier, stages = fixture_a_stages(fixture)
-    trace = {}
+    trace = []
     async with Client(url, timeout=30) as client:
 
         async def call(name, arguments):
             value, serialized = await checked_call(client, name, arguments)
             assert identifier not in serialized
-            trace.setdefault(name, []).append(serialized)
+            trace.append((name, serialized))
             return value
 
         resume = await call("extract_resume_evidence", {"text": fixture["resume"]})
@@ -139,8 +147,36 @@ async def application_review(url):
             )
             if not expected["blocking"]:
                 assert style["numericEvidence"]["status"] == "matched"
-        ready, ready_text = await checked_call(client, "committee_review", arguments)
-        assert ready == review and ready_text == trace["committee_review"][-1]
+        ready = await call("committee_review", arguments)
+        assert ready == review
+        proposed = await call(
+            "propose_verified_patches",
+            {
+                "answerId": "a1",
+                "text": fact["text"].replace("12건", "13건"),
+                "facts": facts,
+            },
+        )
+        assert any(
+            patch["before"] == "13건"
+            and patch["after"] == "12건"
+            and fact["id"] in patch["citedFactIds"]
+            and patch["unverifiedClaimsAdded"] == 0
+            for patch in proposed["patches"]
+        )
+        pack = await call(
+            "export_submission_pack",
+            {
+                "postingTitle": "합성 공고",
+                "companyName": job["organization"],
+                "selectedRole": fixture["role"],
+                "answers": drafts,
+                "facts": facts,
+                "submission": ready["submission"],
+                "defenseQuestions": ready.get("defenseQuestions", []),
+            },
+        )
+        assert pack["finalVerdict"] == "READY" and "12건" in pack["markdownSummary"]
     return trace
 
 
@@ -161,6 +197,8 @@ async def pipeline(url, resume_arguments, posting):
             "match_requirements",
             "committee_review",
             "style_check",
+            "propose_verified_patches",
+            "export_submission_pack",
         }
         rendered = {}
 
@@ -207,9 +245,8 @@ async def pipeline(url, resume_arguments, posting):
                     assert criterion["quote"] and criterion["quote"] in ANSWER
         style = await call("style_check", text=ANSWER, facts=resume["facts"][:40])
         assert style["abstain"] and style["total"] is None
-        assert (
-            style["draftDigest"] == hashlib.sha256(ANSWER.encode("utf-8")).hexdigest()
-        )
+        digest = hashlib.sha256(ANSWER.encode("utf-8")).hexdigest()
+        assert style["draftDigest"] == f"{digest[:32]}-{digest[32:]}"
         rendered["error"] = await assert_snapshot_required(
             client, "https://example.test/jobs"
         )
@@ -331,7 +368,8 @@ async def verify(args):
     grounded = await grounded_review(args.url)
     assert await grounded_review(args.url) == grounded
     fixture_a = await application_review(args.url)
-    assert await application_review(args.url) == fixture_a
+    replay = await application_review(args.url)
+    assert replay == fixture_a
     if args.compare_url:
         assert await pipeline(args.compare_url, resume, posting) == result
         assert await grounded_review(args.compare_url) == grounded
@@ -360,6 +398,27 @@ async def verify(args):
             + "\n",
             encoding="utf-8",
         )
+    if args.evidence:
+        # Only synthetic fixture verdicts and response fingerprints leave the runner.
+        calls = []
+        for (name, first), (_, second) in zip(fixture_a, replay, strict=True):
+            row = {
+                "tool": name,
+                "firstSha256": hashlib.sha256(first.encode()).hexdigest(),
+                "replaySha256": hashlib.sha256(second.encode()).hexdigest(),
+            }
+            if name == "committee_review":
+                result = json.loads(first)["submission"]
+                row.update(
+                    verdict=result["verdict"],
+                    blocking=result["counts"]["blocking"],
+                    warnings=result["counts"]["warnings"],
+                )
+            calls.append(row)
+        args.evidence.write_text(
+            json.dumps({"fixture": "A", "calls": calls}, indent=2) + "\n",
+            encoding="utf-8",
+        )
     print(
         "CareerProof MCP pipeline, evidence cards, revision check, and fixture A replay passed."
     )
@@ -372,4 +431,7 @@ if __name__ == "__main__":
     parser.add_argument("--text-resume", action="store_true")
     parser.add_argument("--golden", type=Path)
     parser.add_argument("--write-result", type=Path)
+    parser.add_argument(
+        "--evidence", type=Path, help="Write synthetic fixture A replay evidence"
+    )
     asyncio.run(verify(parser.parse_args()))

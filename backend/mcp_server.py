@@ -5,6 +5,7 @@ import ctypes
 import json
 import logging
 import os
+import shutil
 import signal
 import sys
 from contextlib import suppress
@@ -13,7 +14,7 @@ import uvicorn
 from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.tools.base import Tool, ToolResult
-from starlette.datastructures import Headers
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware import Middleware
 from starlette.responses import JSONResponse, Response
 
@@ -25,6 +26,7 @@ from backend.mcp_contract import (
     tool_timeout,
 )
 from backend.mcp_tools import verify_assets
+from backend.mcp_wire import LONG_RUN
 
 BODY_LIMIT = 8 * 1024 * 1024
 RESPONSE_LIMIT = 2 * 1024 * 1024
@@ -81,6 +83,16 @@ async def execute(name, arguments):
         if process.returncode:
             return False, failure("UNAVAILABLE")
         record = json.loads(output)
+        if not record["ok"] and record["value"]["code"] in {
+            "INTERNAL_ERROR",
+            "OUTPUT_INVALID",
+        }:
+            logging.getLogger(__name__).error(
+                "MCP %s failed: %s (%s)",
+                name,
+                record["value"]["code"],
+                record.get("exceptionType", "contract"),
+            )
         return record["ok"], record["value"]
     finally:
         process = await spawn
@@ -128,7 +140,10 @@ def classify(message):
     rid = message.get("id")
     if isinstance(rid, str):
         try:
-            if len(json.dumps(rid).encode()) >= RESPONSE_LIMIT - 512:
+            if (
+                LONG_RUN.search(rid)
+                or len(json.dumps(rid).encode()) >= RESPONSE_LIMIT - 512
+            ):
                 return None, rpc_error(None, -32600, "Invalid request ID")
             rid.encode("utf-8")
         except UnicodeError:
@@ -271,7 +286,10 @@ class Transport:
         if rejection:
             return rejection
         if name and self.active >= 4:
-            return Response(status_code=429)
+            response = failed_response(message["id"], "UNAVAILABLE")
+            response.status_code = 429
+            response.headers["Retry-After"] = "1"
+            return response
         if name:
             # Keep raw applicant data out of SDK parsers and diagnostic messages.
             # The worker validates the original arguments, including invalid Unicode.
@@ -279,6 +297,12 @@ class Transport:
                 "arguments", {}
             )
             body = json.dumps(message).encode()
+            # SDK body limits apply to its rewritten envelope. The original
+            # incoming wire body has already passed our independent 8 MiB cap.
+            forwarded = MutableHeaders(scope=scope)
+            forwarded["content-length"] = str(len(body))
+            if "transfer-encoding" in forwarded:
+                del forwarded["transfer-encoding"]
             self.active += 1
         try:
             events, rejection = await self.dispatch(
@@ -295,6 +319,12 @@ class Transport:
 
 def create_app():
     verify_assets()
+    if os.environ.get("CAREERPROOF_MCP_HOST") in {"0.0.0.0", "::"} and not json.loads(
+        os.environ.get("FASTMCP_HTTP_ALLOWED_HOSTS", "[]")
+    ):
+        logging.getLogger(__name__).warning(
+            "Public bind with loopback-only Host protection. Configure FASTMCP_HTTP_ALLOWED_HOSTS for ingress."
+        )
     if sys.platform.startswith("linux"):
         if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:
             raise RuntimeError("Cannot supervise worker descendants")
@@ -313,6 +343,13 @@ def create_app():
     @server.custom_route("/health", methods=["GET"])
     async def health(request):
         return JSONResponse({"status": "ok"})
+
+    @server.custom_route("/ready", methods=["GET"])
+    async def ready(request):
+        pdf_ready = all(shutil.which(binary) for binary in ("pdftotext", "pdfinfo"))
+        return JSONResponse(
+            {"pdfReady": pdf_ready}, status_code=200 if pdf_ready else 503
+        )
 
     return server.http_app(
         path="/mcp",

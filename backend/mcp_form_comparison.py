@@ -139,26 +139,20 @@ def _claim_changes(current, prior, selected, facts, *, safe_base):
     previous = _group_claims(safe_base, prior)
     checks = numeric_evidence(current, facts)["checks"] if current is not None else []
     observed = _group_claims(current, checks) if current is not None else {}
-    quantities = {value for rows in observed.values() for _, value, _ in rows}
-    current_claims = {row["claim"] for row in checks}
     evidence = []
     changes = []
     for scope, before_rows in previous.items():
         after_rows = observed.get(scope, [])
-        for span, quantity, check in before_rows:
+        for span, _, check in before_rows:
             if span in selected:
                 evidence.append(
                     _selected_result(
                         selected[span], span, after_rows, current is not None
                     )
                 )
-            if current is None or check["status"] == "matched":
+            if current is None:
                 continue
-            if (
-                not after_rows
-                and check["claim"] not in current_claims
-                and quantity not in quantities
-            ):
+            if not after_rows:
                 changes.append({"status": "withdrawn", "baselineSpan": _span(*span)})
             elif check.get("replacement") and len(before_rows) == len(after_rows) == 1:
                 after_span, after_value, after_check = after_rows[0]

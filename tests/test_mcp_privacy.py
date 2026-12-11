@@ -12,6 +12,21 @@ LABELED = f"주민등록번호: {IDENTIFIER}"
 
 
 class PrivacyTests(unittest.TestCase):
+    def test_unlabelled_date_number_variants_keep_original_spans(self):
+        for sep in ("", " ", ".", "\u200b-"):
+            with self.subTest(sep=sep):
+                value = "000229" + sep + "3" + "0" * 6
+                text = f"🙂 {value} 끝"
+                self.assertEqual(
+                    resident_id_findings(text), [(2, 2 + len(value), True)]
+                )
+                self.assertEqual(
+                    mask_identifiers(text), "🙂 " + "*" * len(value) + " 끝"
+                )
+                with self.assertRaises(ToolFailure):
+                    call_tool("style_check", {"text": text})
+        self.assertFalse(resident_id_findings("991332" + "1" + "0" * 6))
+
     def test_mask_spans_keep_source_coordinates(self):
         text = f"한글 {LABELED} 이후 본문"
         start = text.index(IDENTIFIER)
@@ -31,6 +46,32 @@ class PrivacyTests(unittest.TestCase):
     def test_safe_number_not_resembling_identifier_is_kept(self):
         text = "시험 12건, 기간 2026-12-06, 사업 등록 번호 123-45-67890"
         self.assertEqual(mask_identifiers(text), text)
+
+    def test_contacts_in_an_experience_are_not_returned(self):
+        for contact in ("nobody@example.test", "010 0000 0000"):
+            text = f"제가 {contact}로 결과를 전달했습니다."
+            with self.subTest(contact=contact):
+                self.assertNotIn(contact, mask_identifiers(text))
+                with self.assertRaises(ToolFailure):
+                    call_tool(
+                        "extract_resume_evidence", {"text": "프로젝트\n- " + text}
+                    )
+
+    def test_optional_source_binding_checks_original_content(self):
+        resume = "프로젝트\n- 제가 안전 인터록 시험 12건을 수행했습니다."
+        fact = call_tool("extract_resume_evidence", {"text": resume})["facts"][0]
+        args = {
+            "resumeText": resume,
+            "text": fact["text"],
+            "facts": [dict(fact, verified=True)],
+        }
+        self.assertEqual(
+            call_tool("style_check", args)["numericEvidence"]["status"], "matched"
+        )
+        args["facts"][0]["text"] = fact["text"].replace("12건", "19건")
+        with self.assertRaises(ToolFailure) as raised:
+            call_tool("style_check", args)
+        self.assertEqual(raised.exception.code, "INVALID_ARGUMENT")
 
     def test_tool_inputs_and_extracted_sources_fail_closed(self):
         evidence = {

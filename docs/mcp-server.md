@@ -1,6 +1,6 @@
 # CareerProof 빌더용 MCP 서버
 
-2026 비 마이 에이전트의 Claude 5.5 Agent에서 이력서 사실 추출, 공고 구조화, 요건 매칭, 위원회 심사, 문체 점검을 연결한다. MCP 서버는 모델 키 없이 전달받은 공고 텍스트·HTML·텍스트 PDF를 구조화하고, URL은 원문의 출처로 유지한다.
+2026 비 마이 에이전트의 Claude 5.5 Agent에서 이력서 사실 추출, 공고 구조화, 요건 매칭, 위원회 심사, 문체 점검을 연결한다. 7도구 버전은 이어서 근거가 있는 수정안을 제안하고, 재검토한 최종 답안의 제출 전 점검 패키지를 만든다. MCP는 무상태로 실행하며 모델 키가 필요하지 않다.
 
 ## 로컬 실행
 
@@ -26,9 +26,14 @@ v2 합성 테스트는 다섯 도구를 실제 로컬 HTTP로 호출한다. 픽�
 | Dockerfile | `Dockerfile.mcp` |
 | 컨테이너 포트 | `8000` |
 | 상태 확인 | `GET /health` |
+| PDF 준비 상태 | `GET /ready`에서 Poppler 실행 파일 두 개가 있으면 200, 미설치 시 503 |
 | 도구 카드 주소 | `https://<빌더 호스트>/mcp` |
 | Agent | Claude 5.5, 파일 업로드 활성화, CareerProof MCP 카드 |
 | 시스템 지시문 | [빌더 시스템 지시문](bemyagent-builder-prompt.md)의 전문 |
+
+공개 Ingress에는 실제 전달되는 도메인만 등록한다. 예를 들어 로컬 인수용 가상 도메인은 `FASTMCP_HTTP_ALLOWED_HOSTS='["careerproof.test"]'`다. 모든 인터페이스로 바인딩하면서 목록을 비워 두면 서버가 시작 경고를 남긴다. MCP 주소의 끝은 `/mcp`이고 POST 요청에는 `Accept: application/json, text/event-stream`을 사용한다. 429 응답의 `Retry-After`는 초 단위다. 도구는 순차 호출할 수 있다. 운영 인수 기록은 실제 빌더가 발급한 주소에서 얻어야 한다.
+
+문항 규격의 `ready`는 명시된 형식 검사 결과다. 지원자 경험 전체의 사실 확인 여부는 `claimCoverage`와 확인된 사실 범위를 함께 읽는다. `verified`는 사용자의 확인 상태다. 텍스트 원본을 제공하는 선택 경로는 그 스냅샷에서 사실을 다시 추출해 일치 여부를 검사한다. 대시 없는 생년월일 형식 식별번호도 검사하며, 지원 건의 답변 본문은 제출 감사에서 마스킹한 뒤 원문 위치를 표시한다. 개인 이메일·국내 휴대전화 번호가 인용에 남으면 반환을 보류한다. 주소의 자동 판독은 지원 범위 밖이다.
 
 빌더의 공개 호스트가 정해지면 `FASTMCP_HTTP_ALLOWED_HOSTS`에 해당 호스트를 JSON 문자열 배열로 설정한다. 빌더가 Origin을 보내는 경우 `FASTMCP_HTTP_ALLOWED_ORIGINS`에 사용을 허용한 전체 Origin을 JSON 문자열 배열로 지정한다. 값은 인그레스에서 서버에 실제로 전달하는 Host·Origin과 맞춘다. 원본 바이트 바인딩을 확인하고 PDF에는 `filename`과 `documentBase64`를 넘긴다. 바인딩이 없으면 업로드에서 제공한 원문 텍스트 또는 사용자가 확인한 원문을 `text`로 전달한다. [배포 설계](specs/bemyagent-mcp-design.md)
 
@@ -41,6 +46,10 @@ v2 합성 테스트는 다섯 도구를 실제 로컬 HTTP로 호출한다. 픽�
 지원 건 응답의 `submission.formatVerdict`는 규격 결과이고, `submission.claimCoverage`는 시험 건수와 백분율 주장 대조 범위다. 확인된 사실의 대상·주체·기간·단위가 일치할 때 수치 불일치와 대체값을 반환한다. 텍스트 공고의 `questions[].sources[].sourceRef`는 NFC·LF 정규화 본문의 코드포인트 범위다. 발췌가 잘렸다면 처음 도구에 사용한 전체 텍스트를 `application.postingText`로 보내 동일 스냅샷의 문항 근거를 확인한다. [추가 고도화 설계](specs/bemyagent-mcp-next-quality-design.md)
 
 채용 폼 대조는 `committee_review`의 선택 입력 `formCheck`로 실행한다. `baseline`으로 사용자가 선택한 답안과 확인된 근거를 등록한 뒤, 그 응답의 비교 키와 같은 기준 자료를 `compare`로 전달한다. `entries`에는 복사한 문항 값만 넣는다. 전체 제공 범위와 문항별 결과는 `formComparison`, 기준 답안의 규격과 점수는 기존 `submission`과 `total`에 있다. [최종 입력 대조 설계와 재현 사례](specs/bemyagent-final-entry-verification-design.md)
+
+### CI 재현 증빙
+
+`Verify`의 `careerproof-mcp-build` 아티팩트에는 두 파일이 있다. `careerproof-mcp-release.json`은 커밋, 이미지 다이제스트, 빌더 프롬프트의 Git 객체 ID와 실행 프로필을 기록한다. `careerproof-mcp-replay.json`은 합성 픽스처 A의 실제 도구 호출 순서, 두 실행의 응답 SHA-256, 위원회 단계별 차단·경고 개수를 담는다. 빌더에서 발급한 주소와 Playground 실행 ID는 운영 인수 때 별도로 기록한다.
 
 ### Playground 인수
 
@@ -56,3 +65,16 @@ docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --me
 ```
 
 기존 8765 작업대의 Docker Compose와 함께 실행할 수 있다. 인수 시 가상 PDF의 실제 쪽수, 공고 원문과 직무별 요건 ID, 300자 미만 점수 보류, 같은 인자의 정규 결과를 확인한다. `promptfoo eval -c tests/promptfoo/bemyagent.yaml --no-cache --no-write`는 저장소 지시문의 필수 규칙과 고정 호출 기록의 기대 분기를 오프라인에서 대조한다. 실제 모델의 파일 전달, 도구 호출 선택, 수정안 품질은 Playground에서 확인한다. [구현 계획](superpowers/plans/2026-12-04-bemyagent-mcp-implementation.md)
+
+## 검토 후 수정과 최종본 출고
+
+| 도구 | 필수 입력 | 선택 입력 | 결과 |
+|---|---|---|---|
+| `propose_verified_patches` | `answerId, text, facts` | `questionId, findings, styleIssues, limit, resumeText` | 원문에 적용할 수 있는 후보 최대 5개. 각 항목에 `patchId, reasonType, start, end, before, after, citedFactIds, charDelta, unverifiedClaimsAdded`가 있다. |
+| `export_submission_pack` | `postingTitle, companyName, selectedRole, answers, submission` | `facts, defenseQuestions, resumeText` | `finalVerdict, reviewStatus, answerMetrics, patchSummary, interviewDefensePack, markdownSummary`. |
+
+수정 도구는 `facts`에서 확인된 사실만 사용한다. `findings`는 `committee_review.submission.checks[].findings[]`의 개별 지적, `styleIssues`는 `style_check.highlights[]`의 개별 문체 지적을 받는다. 문항·답변과 원문 인용이 같은 위치에서만 연결한다. 수치 대조로 확인된 25% → 20% 같은 교정, 독립된 블라인드 라벨, 확인된 사실 문장을 유지한 상투어 삭제 등을 제안한다. `reasonType=missing_evidence`와 단일 확인 사실 ID가 지정된 경우에는 근거 확인용 자리표시 문장을 그 사실의 원문으로 교체할 수 있다. `start/end`는 받은 초안의 Unicode 코드포인트 반개구간이다. 각 후보의 `before`가 최신 원문과 정확히 일치할 때만 사용자가 적용한다. 인용이 투영 과정에서 변형될 후보는 생략된다.
+
+최종본으로 `committee_review`를 다시 호출한 후 해당 `submission`을 출고 도구에 전달한다. `answers`는 위원회의 `id, questionId, text`를 유지한다. 위원회가 확인한 글자·바이트·줄 제한을 자동으로 사용하며, `answers[].limits`에 새 한도를 주면 재검토 대상으로 표시한다. `utf8Bytes`는 붙여넣은 원문의 실제 UTF-8 바이트 수다. `remaining`은 각 공고 한도에서 해당 공백·인코딩 규칙으로 측정한 사용량을 뺀 값이다. 한도가 없으면 해당 단위는 `null`이다. CP949 인코딩 불가와 한도 위반은 `BLOCKED`다.
+
+`reviewStatus=current`는 답안·문항·회사·직무·위원회의 결론과 선택적으로 다시 제공한 사실 원장이 검토값에 연결됐다는 뜻이다. 변경 시 `stale`, 연결 키가 없는 이전 검토 결과는 `unbound`이며 두 경우 모두 `READY`를 보류한다. 연결 키는 결정론적인 변경 감지값이다. `patchSummary`는 현재 최종 원문에 아직 남은 제안 건수를 사유별로 보여 준다. 지원자가 이전에 몇 건을 적용했는지는 입력에서 알 수 없다. 면접 자료에는 수치가 어긋난 문항과 감점 기준을 먼저 싣고, 해당 답변 구간에서 다시 확인한 사실 ID와 답변 뼈대를 연결한다. 최종 마크다운은 사용자가 복사해 검토할 수 있는 문항별 본문을 포함하며 실제 채용 사이트 제출은 지원자가 진행한다. [버전별 JSON 계약](../backend/mcp_contracts.json) · [검증 사례](../tests/test_mcp_submission_pack.py)

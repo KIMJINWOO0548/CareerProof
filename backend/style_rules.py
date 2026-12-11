@@ -18,6 +18,7 @@ import math
 import re
 import unicodedata
 from bisect import bisect_left, bisect_right
+from decimal import Context, Decimal
 
 from .mcp_contract import ToolFailure, normalize_text
 
@@ -300,7 +301,7 @@ _COUNT_TRAILING = "이상|이하|미만|초과|가량|정도|내외|까지|부�
 COUNT_CLAIM = re.compile(
     r"(?P<amount>(?<![a-z0-9.,])[-+−]?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?|"
     rf"(?P<native>(?<![가-힣a-z0-9])(?:(?:{_NATIVE_TENS})(?:\s*(?:{_NATIVE_ONES}))?|{_NATIVE_ONES}))(?=\s*건))"
-    r"\s*(?P<unit>만\s*건|건|회|명|개)"
+    r"\s*(?P<unit>만\s*건|건|회|명|개(?!월)|번)"
     rf"(?=$|[^가-힣a-z0-9]|[을를이가은는도만과와에의]|으로|씩|보다|{_COUNT_TRAILING})",
     re.IGNORECASE,
 )
@@ -315,6 +316,31 @@ COUNT_QUALIFIER = re.compile(
     r"[0-9,]+\s*[~∼–—±-]\s*$"
 )
 COUNT_TRAILING_QUALIFIER = re.compile(rf"^(?:{_COUNT_TRAILING})\s*")
+WITHDRAWN_MEASUREMENT = re.compile(
+    r"\s*(?:이|해당|앞선)\s*(?:수치|측정값|측정치)(?:는|를|을)?\s*"
+    r"(?:측정\s*오류로\s*)?(?:철회|취소)(?:했|하였|됐|되었)"
+)
+UNIT_CLAIM = re.compile(
+    r"(?P<amount>(?<![a-z0-9.,])[-+−]?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)[ \t]*"
+    r"(?P<unit>개월|년|밀리초|ms|초|s|배)"
+    rf"(?=$|[^가-힣a-z0-9]|[을를이가은는도만과와에의로]|간|동안|씩|보다|{_COUNT_TRAILING})",
+    re.IGNORECASE,
+)
+UNIT_DIMENSIONS = {
+    "년": ("개월", 12),
+    "개월": ("개월", 1),
+    "초": ("ms", 1000),
+    "s": ("ms", 1000),
+    "밀리초": ("ms", 1),
+    "ms": ("ms", 1),
+    "배": ("배", 1),
+}
+UNIT_ACTION = re.compile(
+    r"^(?:간|동안|만큼|까지|으로|로|을|를|이|가)?\s*"
+    r"(?:(?:근무|참여|재직|운영|수행|소요|측정|기록|유지|개선|단축|감소|증가|달성)"
+    r"(?:했습니다|하였습니다|했다|하였음|했음|되었습니다|됐다|됐습니다)"
+    r"|(?:줄였|낮췄|늘렸|높였)(?:습니다|다|음)|걸렸(?:습니다|다)|였습니다|입니다)[.!?]?$"
+)
 PERCENTAGE_CLAIM = re.compile(
     r"(?P<amount>(?<![a-z0-9.,])[-+−]?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)[ \t]*"
     r"(?P<unit>%[ \t]*p|(?:%|퍼센트)[ \t]*포인트|%|퍼센트)(?![a-z0-9])",
@@ -776,8 +802,8 @@ def score_text(text, kind="self_intro", facts=None):
     cliche = 30 * len(cliche_hits) / len(parts)
     deficit = 40 * len(missing) / len(SPECIFICITY)
     result["axes"] = {
-        "pattern": round(pattern * 10) / 10,
-        "cliche": round(cliche * 10) / 10,
+        "pattern": _round(pattern * 10) / 10,
+        "cliche": _round(cliche * 10) / 10,
         "specificity_deficit": deficit,
     }
     result["total"] = _round(pattern + cliche + deficit)
@@ -864,12 +890,7 @@ def _scoped_sentences(original, find_claims):
 
 
 def _find_count_claims(sentence):
-    test_topic = COUNT_TOPIC.search(sentence)
-    return [
-        match
-        for match in COUNT_CLAIM.finditer(sentence)
-        if test_topic or (match["unit"] == "건" and not match["native"])
-    ]
+    return list(COUNT_CLAIM.finditer(sentence))
 
 
 def _count_sentences(original):
@@ -882,6 +903,63 @@ def _find_percentage_claims(sentence):
 
 def _percentage_sentences(original):
     return _scoped_sentences(original, _find_percentage_claims)
+
+
+def _find_unit_claims(sentence):
+    # Calendar labels identify the observation period, not a duration claim.
+    return [
+        match
+        for match in UNIT_CLAIM.finditer(sentence)
+        if not (match["unit"] == "년" and re.fullmatch(_PERIOD_YEAR, match["amount"]))
+    ]
+
+
+def _unit_sentences(original):
+    return _scoped_sentences(original, _find_unit_claims)
+
+
+def _unit_scope(sentence, claims):
+    before = COUNT_PERIOD.sub("", sentence[: claims[0].start()]).strip()
+    after = COUNT_PERIOD.sub("", sentence[claims[-1].end() :]).strip()
+    before = COUNT_QUALIFIER.sub("", before).strip()
+    after = COUNT_TRAILING_QUALIFIER.sub("", after).strip()
+    target = OTHER_SUBJECT.sub("", TEAM_SUBJECT.sub("", SELF_SUBJECT.sub("", before)))
+    dimension, _ = UNIT_DIMENSIONS[claims[0]["unit"].lower()]
+    if dimension == "개월":
+        after = re.sub(r"^(?:간|동안)\s*", "", after)
+    if (
+        not UNIT_ACTION.fullmatch(after)
+        or not re.search(r"[가-힣a-zA-Z]{2}", target)
+        or PERCENTAGE_UNCLEAR_SCOPE.search(before)
+        or _actor_of(sentence) == "mixed"
+        or (SELF_SUBJECT.search(sentence) and TEAM_SUBJECT.search(sentence))
+    ):
+        return None
+    # Preserve the particle and action. A change of 300ms and a final value
+    # of 300ms are different claims even when both concern the same endpoint.
+    return ("unit", dimension, " ".join(before.split()), re.sub(r"[\s.!?]+", "", after))
+
+
+def _unit_quantity(sentence, claims):
+    claim = claims[0]
+    raw = claim["amount"].replace(",", "")
+    if (
+        len(claims) != 1
+        or len(raw) > 18
+        or not EXACT_PERCENTAGE.fullmatch(claim["amount"])
+        or COUNT_QUALIFIER.search(sentence[: claim.start()].rstrip())
+        or COUNT_TRAILING_QUALIFIER.match(sentence[claim.end() :].lstrip())
+    ):
+        return None
+    dimension, multiplier = UNIT_DIMENSIONS[claim["unit"].lower()]
+    # At most 18 input characters plus the three digits from the ms scale.
+    # Use a private decimal context even when a desktop caller changed its own.
+    arithmetic = Context(prec=24)
+    amount = format(
+        arithmetic.normalize(arithmetic.multiply(Decimal(raw), Decimal(multiplier))),
+        "f",
+    )
+    return amount + dimension
 
 
 def _count_scope(sentence, claims):
@@ -959,9 +1037,26 @@ def _percentage_quantity(sentence, claims):
     return amount + _percentage_unit(claim)
 
 
+def _withdrawal_follows(fact, end, by_id):
+    tail = fact["text"][end:].strip()
+    if not tail:
+        # Generated fact ordinals reflect extraction order. Caller array order
+        # alone cannot establish sentence adjacency.
+        match = re.fullmatch(r"(f-[a-f0-9]{32}-?[a-f0-9]{32})-([0-9]+)", fact["id"])
+        if match:
+            following = by_id.get(f"{match[1]}-{int(match[2]) + 1}")
+            origin_fields = ("source", "page", "section", "period")
+            if following and all(
+                fact.get(k) == following.get(k) for k in origin_fields
+            ):
+                tail = following["text"]
+    return WITHDRAWN_MEASUREMENT.match(tail)
+
+
 def _index_quantities(facts, sentences, scope_of, quantity_of):
     by_scope = {}
     has_quantities = False
+    by_id = {fact["id"]: fact for fact in facts}
     for fact in sorted(facts, key=lambda item: item["id"]):
         label = unicodedata.normalize("NFKC", fact.get("period", "")).strip()
         stated = COUNT_PERIOD_HEADING.fullmatch(label)
@@ -978,13 +1073,14 @@ def _index_quantities(facts, sentences, scope_of, quantity_of):
             entry = None
             if quantity is not None:
                 start, end = project(part["start"], part["end"])
-                entry = {
-                    "factId": fact["id"],
-                    "quote": fact["text"][start:end],
-                    "quantity": quantity,
-                }
-                if fact.get("page") is not None:
-                    entry["page"] = fact["page"]
+                if not _withdrawal_follows(fact, end, by_id):
+                    entry = {
+                        "factId": fact["id"],
+                        "quote": fact["text"][start:end],
+                        "quantity": quantity,
+                    }
+                    if fact.get("page") is not None:
+                        entry["page"] = fact["page"]
             period = _consistent_period(fact_period, inline_period)
             by_scope.setdefault(scope, []).append((period, entry))
     return by_scope, has_quantities
@@ -1084,13 +1180,25 @@ def percentage_evidence(text, facts):
     )
 
 
-def numeric_evidence(text, facts, *, include_percentages=True):
-    checks = _numeric_checks(
-        text, facts, _count_sentences, _count_scope, _count_quantity
+def count_evidence(text, facts):
+    return _numeric_summary(
+        _numeric_checks(text, facts, _count_sentences, _count_scope, _count_quantity)
     )
+
+
+def unit_evidence(text, facts):
+    return _numeric_summary(
+        _numeric_checks(text, facts, _unit_sentences, _unit_scope, _unit_quantity)
+    )
+
+
+def numeric_evidence(text, facts, *, include_percentages=True):
+    facts = [fact for fact in facts if fact.get("verified") is True]
+    checks = count_evidence(text, facts)["checks"]
+    checks.extend(unit_evidence(text, facts)["checks"])
     if include_percentages:
         checks.extend(percentage_evidence(text, facts)["checks"])
-        checks.sort(key=lambda check: (check["start"], check["end"]))
+    checks.sort(key=lambda check: (check["start"], check["end"]))
     return _numeric_summary(checks)
 
 
@@ -1328,6 +1436,9 @@ def _number_spans(text, checks):
         _quantity_spans(
             text, checks, _percentage_sentences, _percentage_scope, _percentage_quantity
         )
+    )
+    spans.extend(
+        _quantity_spans(text, checks, _unit_sentences, _unit_scope, _unit_quantity)
     )
     return sorted(spans, key=lambda item: item[0])
 

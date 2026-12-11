@@ -12,10 +12,11 @@ from .mcp_form_comparison import compare_form
 from .mcp_privacy import resident_id_findings
 from .question_types import QUESTION_LABEL, REQUIREMENT_LABEL, parse_limit
 from .style_rules import (
+    count_evidence,
     count_text,
-    numeric_evidence,
     percentage_evidence,
     split_sentences,
+    unit_evidence,
 )
 
 CHECKS = (
@@ -134,11 +135,9 @@ def _bind_posting_sources(application, questions, *, inspect_inventory=False):
     for question_id, question in questions.items():
         if question_id in sources:
             bound[question_id] = dict(question, sources=sources[question_id])
-        elif any("sourceRef" in item for item in question.get("sources", [])):
-            # A source from another snapshot cannot supply this posting's rules.
-            bound[question_id] = dict(question, sources=[])
         else:
-            bound[question_id] = question
+            # An unmatched source cannot establish posting-derived rules.
+            bound[question_id] = dict(question, sources=[])
     return bound, set(sources), canonical
 
 
@@ -417,7 +416,7 @@ def _duplicates(index):
             )
 
 
-def _numeric_findings(question, answer, safe, numeric):
+def _numeric_findings(question, answer, safe, numeric, *, metric=False):
     findings = []
     for check in numeric["checks"]:
         if check["status"] == "matched":
@@ -429,6 +428,10 @@ def _numeric_findings(question, answer, safe, numeric):
         else:
             detail = "시험 건수의 근거를 현재 확인된 사실로 대조하기 어렵습니다."
             fix = "시험 대상, 횟수, 기간에 대응하는 확인된 사실이 필요합니다."
+        if metric or not check["claim"].endswith("건"):
+            if check["status"] != "mismatch":
+                detail = "현재 확인된 사실에서 같은 범위의 수치를 확인하기 어렵습니다."
+            fix = "측정 대상·단위·기간과 원문 수치의 확인이 필요합니다."
         reference = _reference(safe, check["start"], check["end"])
         if ids:
             reference["factIds"] = ids
@@ -569,12 +572,23 @@ def audit_submission(arguments, safe_texts):
         findings["organization"].extend(org_findings)
         org_applicable |= observed
         _record_sentences(sentence_index, question, answer, safe)
-        counts = numeric_evidence(safe, facts, include_percentages=False)
+        counts = count_evidence(safe, facts)
         findings["numeric_evidence"].extend(
             _numeric_findings(question, answer, safe, counts)
         )
         numeric_applicable |= bool(counts["checks"])
         percentages = percentage_evidence(safe, facts)
+        units = unit_evidence(safe, facts)
+        findings["numeric_evidence"].extend(
+            _numeric_findings(question, answer, safe, units, metric=True)
+        )
+        numeric_applicable |= bool(units["checks"])
+        for row in units["checks"]:
+            token = unicodedata.normalize("NFKC", row["claim"])
+            kind = "duration" if token.endswith(("년", "개월")) else "metric"
+            claims.append(
+                dict(row, kind=kind, questionId=question_id, answerId=answer["id"])
+            )
         for kind, result in (("test_count", counts), ("percentage", percentages)):
             claims.extend(
                 dict(row, kind=kind, questionId=question_id, answerId=answer["id"])
@@ -688,4 +702,7 @@ def audit_submission(arguments, safe_texts):
             measure=measure,
             inventory_confirmed=inventory_confirmed,
         )
+    from .mcp_submission_pack import bind_export_review
+
+    bind_export_review(arguments, submission, questions=questions, checked=checked)
     return submission, comparison

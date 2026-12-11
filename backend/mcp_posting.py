@@ -951,6 +951,7 @@ def resolve_posting_question_snapshot(
     normalized = normalize_text(posting_text)
     source_id = _posting_source_id(normalized)
     anchored = []
+    legacy = []
     for question in questions:
         sources = question.get("sources", [])
         if sources and all(
@@ -958,7 +959,9 @@ def resolve_posting_question_snapshot(
             for source in sources
         ):
             anchored.append(question)
-    if not anchored and not inspect_inventory:
+        elif sources and all("sourceRef" not in source for source in sources):
+            legacy.append(question)
+    if not anchored and not legacy and not inspect_inventory:
         return {}, []
 
     try:
@@ -969,6 +972,29 @@ def resolve_posting_question_snapshot(
         raise
     by_id = {question["id"]: question for question in parsed}
     resolved = {}
+    # A legacy quote carries no coordinates. Only an exact and unambiguous
+    # source in the supplied snapshot can establish a posted requirement.
+    if legacy:
+        by_quotes = Counter(
+            tuple(source["quote"] for source in question["sources"])
+            for question in parsed
+        )
+        for question in legacy:
+            canonical = by_id.get(question["id"])
+            if canonical is None or any(
+                question.get(key) != canonical.get(key)
+                for key in ("role", "scope", "text")
+            ):
+                continue
+            quotes = tuple(source["quote"] for source in question["sources"])
+            if by_quotes[quotes] == 1 and [
+                (source["requirementId"], source["quote"])
+                for source in question["sources"]
+            ] == [
+                (source["requirementId"], source["quote"])
+                for source in canonical["sources"]
+            ]:
+                resolved[question["id"]] = canonical["sources"]
     for question in anchored:
         canonical = by_id.get(question["id"])
         if canonical is None or any(

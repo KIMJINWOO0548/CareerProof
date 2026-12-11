@@ -129,7 +129,7 @@ class FormComparisonTests(unittest.TestCase):
             registered["submission"]["reviewedDigest"], baseline["baseReviewedDigest"]
         )
         self.assertEqual(registered["total"], regular["total"])
-        self.assertRegex(baseline["selectionDigest"], r"^[0-9a-f]{64}$")
+        self.assertRegex(baseline["selectionDigest"], r"^[0-9a-f]{32}-[0-9a-f]{32}$")
 
     def test_restored_form_is_identical_and_repeatable(self):
         values = {"q1": LATENCY, "q2": TRIALS}

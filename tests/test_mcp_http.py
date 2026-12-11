@@ -75,6 +75,19 @@ class HTTPTests(unittest.TestCase):
     def call(self, name, args):
         return self.post(rpc("tools/call", {"name": name, "arguments": args}))
 
+    def test_forwarded_envelope_has_its_own_content_length(self):
+        # JSON whitespace is valid. Exercise a supported request in the same
+        # wire size range as a base64 PDF without a multi-megabyte fixture.
+        message = rpc(
+            "tools/call", {"name": "style_check", "arguments": {"text": "문체 점검"}}
+        )
+        body = json.dumps(message).encode() + b" " * (4 * 1024 * 1024)
+        response = self.client.post(
+            "/mcp", content=body, headers={"Content-Type": "application/json"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["result"]["isError"])
+
     def success(self, name, args):
         reply = self.call(name, args)
         self.assertEqual(reply.status_code, 200)
@@ -128,6 +141,42 @@ class HTTPTests(unittest.TestCase):
             {"answers": [{"id": "a1", "text": "보고서를 작성하고 검토했습니다."}]},
         )
         self.success("style_check", {"text": "보고서를 작성했습니다."})
+
+    def test_verified_patches_then_export_the_reviewed_answers(self):
+        from tests.test_mcp_form_comparison import LATENCY, form_fixture
+
+        args, _ = form_fixture(self.success)
+        facts = args["application"]["facts"]
+        draft = LATENCY.replace("20%", "25%")
+        patches = self.success(
+            "propose_verified_patches",
+            {
+                "answerId": "a1",
+                "questionId": "q1",
+                "facts": facts,
+                "text": draft,
+            },
+        )["patches"]
+        patch = patches[0]
+        self.assertEqual((patch["before"], patch["after"]), ("25%", "20%"))
+        self.assertEqual(patch["before"], draft[patch["start"] : patch["end"]])
+        self.assertEqual(patch["unverifiedClaimsAdded"], 0)
+        self.assertIn(facts[0]["id"], patch["citedFactIds"])
+        review = self.success("committee_review", args)
+        pack = self.success(
+            "export_submission_pack",
+            {
+                "postingTitle": "시스템 검증",
+                "companyName": args["organization"],
+                "selectedRole": args["application"]["selectedRole"],
+                "answers": args["answers"],
+                "submission": review["submission"],
+                "facts": facts,
+                "defenseQuestions": review.get("defenseQuestions", []),
+            },
+        )
+        self.assertEqual(pack["finalVerdict"], "READY")
+        self.assertIn("20%", pack["markdownSummary"])
 
     def test_v2_fixture_a_rechecks_the_same_application(self):
         fixture = json.loads(
@@ -755,8 +804,15 @@ time.sleep(60)
                     ):
                         time.sleep(0.01)
                     self.assertEqual(len(list(Path(directory).iterdir())), 4)
+                    busy = self.call("style_check", {"text": "busy"})
                     self.assertEqual(
-                        self.call("style_check", {"text": "busy"}).status_code, 429
+                        (busy.status_code, busy.headers["Retry-After"]), (429, "1")
+                    )
+                    self.assertTrue(busy.json()["result"]["isError"])
+                    self.assertTrue(
+                        json.loads(busy.json()["result"]["content"][0]["text"])[
+                            "retryable"
+                        ]
                     )
                     self.assertEqual(self.client.get("/health").status_code, 200)
                     for future in futures:

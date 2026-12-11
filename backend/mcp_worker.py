@@ -15,9 +15,11 @@ def main():
         output = b'{"ok":true,"value":' + payload + b"}"
     except ToolFailure as error:
         output = encode_result({"ok": False, "value": error.as_dict()})
-    except Exception:  # noqa: BLE001 -- hide private input at the process boundary
-        error = ToolFailure("UNAVAILABLE", retryable=True)
-        output = encode_result({"ok": False, "value": error.as_dict()})
+    except Exception as exc:  # noqa: BLE001 -- no applicant data in diagnostics
+        error = ToolFailure("INTERNAL_ERROR")
+        output = encode_result(
+            {"ok": False, "value": error.as_dict(), "exceptionType": type(exc).__name__}
+        )
     sys.stdout.buffer.write(output)
 
 

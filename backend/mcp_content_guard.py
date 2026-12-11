@@ -5,6 +5,7 @@ import re
 import unicodedata
 
 from .mcp_contract import ToolFailure, argument_field, iter_text
+from .mcp_wire import LONG_RUN, public_reference
 
 _CONTROL = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]"
@@ -177,8 +178,10 @@ def project_result(result, *, omit_quotes=()):
             return [
                 project(item, (*path, index), field) for index, item in enumerate(value)
             ]
-        if not isinstance(value, str) or field not in _DISPLAY_FIELDS:
+        if not isinstance(value, str):
             return value
+        if field not in _DISPLAY_FIELDS:
+            return public_reference(field, value)
         # Posting question source and limit quotes are reused as policy evidence.
         # Preserve labels such as 필수: for the committee's scope checks.
         flat = _flatten_excerpt(
@@ -186,7 +189,13 @@ def project_result(result, *, omit_quotes=()):
         )
         if not flat and value.strip():
             raise ToolFailure("UNSAFE_CONTENT")
-        truncated = len(flat) > EXCERPT_LIMIT
+        excerpt = _clip_excerpt(flat)
+        long_run = LONG_RUN.search(excerpt)
+        if long_run:
+            # Keep a literal source prefix. Inserting punctuation into evidence
+            # would create words (and replacement patches) absent from its source.
+            excerpt = excerpt[: long_run.start() + 32]
+        truncated = excerpt != flat
         if flat != value or truncated:
             pointer = "/" + "/".join(
                 str(part).replace("~", "~0").replace("/", "~1") for part in path
@@ -194,7 +203,7 @@ def project_result(result, *, omit_quotes=()):
             changes.append(
                 {"path": pointer, "flattened": flat != value, "truncated": truncated}
             )
-        return _clip_excerpt(flat)
+        return excerpt
 
     public = project(result)
     public["dataOrigin"] = "untrusted_external_text"

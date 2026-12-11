@@ -94,9 +94,9 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
-      "text": {"type":"string","minLength":1,"maxLength":100000},
-      "filename": {"type":"string","minLength":1,"maxLength":255},
-      "documentBase64": {"type":"string","minLength":1,"maxLength":6990508,"contentEncoding":"base64"}
+      "text": {"type":"string","minLength":1,"maxLength":100000,"description": "분석할 원문."},
+      "filename": {"type":"string","minLength":1,"maxLength":255,"description": "첨부 원본 파일명과 확장자. documentBase64와 한 쌍."},
+      "documentBase64": {"type":"string","minLength":1,"maxLength":6990508,"contentEncoding":"base64","description": "파일 원본 바이트의 Base64 표현. filename과 한 쌍."}
     },
     "required": [],
     "additionalProperties": false,
@@ -349,7 +349,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
             "section": {"$ref":"#/$defs/FactSection"},
             "title": {"type":"string","minLength":0,"maxLength":200},
             "period": {"type":"string","minLength":0,"maxLength":120},
-            "factIds": {"type":"array","minItems":0,"maxItems":120,"items":{"type":"string","minLength":1,"maxLength":100}}
+            "factIds": {"type":"array","minItems":0,"maxItems":120,"items":{"type":"string","minLength":1,"maxLength":111}}
           },
           "required": ["section","title","period","factIds"],
           "additionalProperties": false
@@ -367,7 +367,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "Fact": {
         "type": "object",
         "properties": {
-          "id": {"type":"string","minLength":1,"maxLength":100},
+          "id": {"type":"string","minLength":1,"maxLength":111},
           "text": {"type":"string","minLength":1,"maxLength":4000},
           "source": {"type":"string","minLength":1,"maxLength":500},
           "page": {"anyOf":[{"type":"integer","minimum":1,"maximum":30},{"type":"null"}],"default":null},
@@ -391,18 +391,18 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
 ```json
 {
   "name": "import_job_posting",
-  "description": "채용 공고 텍스트·HTML·PDF에서 회사·마감일·직무별 요건과 자기소개서 문항·분량 규칙을 추출합니다. URL은 원문의 출처입니다.",
+  "description": "취득한 공고 텍스트·HTML·PDF 중 한 원문에서 직무 요건과 문항을 추출합니다. 출처 URL 단독 호출은 SNAPSHOT_REQUIRED입니다.",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
-      "text": {"type":"string","minLength":1,"maxLength":50000},
-      "html": {"type":"string","minLength":1,"maxLength":1000000},
-      "url": {"type":"string","minLength":1,"maxLength":4096,"pattern":"^https://"},
-      "title": {"type":"string","minLength":1,"maxLength":200},
-      "organization": {"type":"string","minLength":1,"maxLength":200},
-      "documentBase64": {"type":"string","minLength":1,"maxLength":6990508,"contentEncoding":"base64"},
-      "filename": {"type":"string","minLength":1,"maxLength":255}
+      "text": {"type":"string","minLength":1,"maxLength":50000,"description": "분석할 원문."},
+      "html": {"type":"string","minLength":1,"maxLength":1000000,"description": "취득한 채용 공고 HTML 원문."},
+      "url": {"type":"string","minLength":1,"maxLength":4096,"pattern":"^https://","description": "공고 출처 URL. 단독 호출은 SNAPSHOT_REQUIRED."},
+      "title": {"type":"string","minLength":1,"maxLength":200,"description": "명시한 공고 제목. 입력 시 추출된 제목을 대체."},
+      "organization": {"type":"string","minLength":1,"maxLength":200,"description": "명시한 기관명. 입력 시 추출된 기관명을 대체."},
+      "documentBase64": {"type":"string","minLength":1,"maxLength":6990508,"contentEncoding":"base64","description": "파일 원본 바이트의 Base64 표현. filename과 한 쌍."},
+      "filename": {"type":"string","minLength":1,"maxLength":255,"description": "첨부 원본 파일명과 확장자. documentBase64와 한 쌍."}
     },
     "required": [],
     "additionalProperties": false,
@@ -682,7 +682,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "Requirement": {
         "type": "object",
         "properties": {
-          "id": {"type":"string","minLength":1,"maxLength":100},
+          "id": {"type":"string","minLength":1,"maxLength":111},
           "text": {"type":"string","minLength":1,"maxLength":2000},
           "category": {"type":"string","enum":["responsibilities","qualifications","preferred","questions","context"]},
           "role": {"type":"string","minLength":0,"maxLength":120},
@@ -722,9 +722,9 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
             "items": {
               "type": "object",
               "properties": {
-                "requirementId": {"type":"string","minLength":1,"maxLength":100},
+                "requirementId": {"type":"string","minLength":1,"maxLength":111},
                 "quote": {"type":"string","minLength":1,"maxLength":2000},
-                "sourceRef": {"type":"object","properties":{"sourceId":{"type":"string","pattern":"^[a-f0-9]{64}$"},"view":{"type":"string","const":"provided_text"},"start":{"type":"integer","minimum":0,"maximum":49999},"end":{"type":"integer","minimum":1,"maximum":50000}},"required":["sourceId","view","start","end"],"additionalProperties":false}
+                "sourceRef": {"type":"object","properties":{"sourceId":{"type":"string","pattern":"^[a-f0-9]{32}-[a-f0-9]{32}$"},"view":{"type":"string","const":"provided_text"},"start":{"type":"integer","minimum":0,"maximum":49999},"end":{"type":"integer","minimum":1,"maximum":50000}},"required":["sourceId","view","start","end"],"additionalProperties":false}
               },
               "required": ["requirementId","quote"],
               "additionalProperties": false
@@ -771,10 +771,10 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
-      "facts": {"type":"array","minItems":1,"maxItems":200,"items":{"$ref":"#/$defs/Fact"}},
-      "resumeText": {"type":"string","minLength":1,"maxLength":100000},
-      "selectedRole": {"type":"string","minLength":1,"maxLength":120},
-      "requirements": {"type":"array","minItems":1,"maxItems":60,"items":{"$ref":"#/$defs/Requirement"}}
+      "facts": {"type":"array","minItems":1,"maxItems":200,"items":{"$ref":"#/$defs/Fact"},"description": "이력서 사실 목록. resumeText와 상호 배타적이며 미확인 사실은 확정 근거에서 제외."},
+      "resumeText": {"type":"string","minLength":1,"maxLength":100000,"description": "사실 목록 대신 추출할 이력서 원문. 생성되는 사실의 초기 상태는 미확인."},
+      "selectedRole": {"type":"string","minLength":1,"maxLength":120,"description": "검토할 공고상의 직무."},
+      "requirements": {"type":"array","minItems":1,"maxItems":60,"items":{"$ref":"#/$defs/Requirement"},"description": "공고에서 추출한 요건 목록."}
     },
     "required": ["requirements"],
     "additionalProperties": false,
@@ -783,14 +783,14 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "Fact": {
         "type": "object",
         "properties": {
-          "id": {"type":"string","minLength":1,"maxLength":100},
-          "text": {"type":"string","minLength":1,"maxLength":4000},
-          "source": {"type":"string","minLength":1,"maxLength":500},
-          "page": {"anyOf":[{"type":"integer","minimum":1,"maximum":30},{"type":"null"}],"default":null},
-          "verified": {"type":"boolean"},
-          "section": {"$ref":"#/$defs/FactSection"},
-          "period": {"type":"string","minLength":0,"maxLength":120},
-          "technologies": {"type":"array","minItems":0,"maxItems":30,"items":{"type":"string","minLength":1,"maxLength":60}}
+          "id": {"type":"string","minLength":1,"maxLength":111,"description": "현재 목록에서 유일한 항목 ID."},
+          "text": {"type":"string","minLength":1,"maxLength":4000,"description": "분석할 원문."},
+          "source": {"type":"string","minLength":1,"maxLength":500,"description": "사실·요건 또는 규격이 어디에서 왔는지 나타내는 출처."},
+          "page": {"anyOf":[{"type":"integer","minimum":1,"maximum":30},{"type":"null"}],"default":null,"description": "원문 쪽수. 위치가 없으면 null."},
+          "verified": {"type":"boolean","description": "사용자가 해당 사실 원문을 직접 확인했는지 여부. 추출 직후에는 false."},
+          "section": {"$ref":"#/$defs/FactSection","description": "이력서에서 사실을 추출한 섹션."},
+          "period": {"type":"string","minLength":0,"maxLength":120,"description": "사실에 명시된 기간. 표기가 없으면 빈 문자열."},
+          "technologies": {"type":"array","minItems":0,"maxItems":30,"items":{"type":"string","minLength":1,"maxLength":60},"description": "원문에서 인식된 기술 목록. 표기가 없으면 빈 배열."}
         },
         "required": ["id","text","source","verified","section","period","technologies"],
         "additionalProperties": false
@@ -798,11 +798,11 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "Requirement": {
         "type": "object",
         "properties": {
-          "id": {"type":"string","minLength":1,"maxLength":100},
-          "text": {"type":"string","minLength":1,"maxLength":2000},
-          "category": {"type":"string","enum":["responsibilities","qualifications","preferred","questions","context"]},
-          "role": {"type":"string","minLength":0,"maxLength":120},
-          "section": {"type":"string","minLength":1,"maxLength":120}
+          "id": {"type":"string","minLength":1,"maxLength":111,"description": "현재 목록에서 유일한 항목 ID."},
+          "text": {"type":"string","minLength":1,"maxLength":2000,"description": "분석할 원문."},
+          "category": {"type":"string","enum":["responsibilities","qualifications","preferred","questions","context"],"description": "공고의 요건 분류."},
+          "role": {"type":"string","minLength":0,"maxLength":120,"description": "공고 문항 또는 요건이 속한 직무."},
+          "section": {"type":"string","minLength":1,"maxLength":120,"description": "이력서에서 사실을 추출한 섹션."}
         },
         "required": ["id","text","category","role","section"],
         "additionalProperties": false
@@ -891,7 +891,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
                   "items": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 100
+                    "maxLength": 111
                   }
                 },
                 "factIds": {
@@ -900,7 +900,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
                   "items": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 100
+                    "maxLength": 111
                   }
                 }
               },
@@ -940,7 +940,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
               "items": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 100
+                "maxLength": 111
               }
             },
             "factIds": {
@@ -949,7 +949,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
               "items": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 100
+                "maxLength": 111
               }
             },
             "status": {
@@ -979,7 +979,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
         "maxItems": 60,
         "items": {
           "type": "object",
-          "properties": {"requirementId":{"type":"string","minLength":1,"maxLength":100},"action":{"type":"string","minLength":1,"maxLength":500}},
+          "properties": {"requirementId":{"type":"string","minLength":1,"maxLength":111},"action":{"type":"string","minLength":1,"maxLength":500}},
           "required": ["requirementId","action"],
           "additionalProperties": false
         }
@@ -992,7 +992,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "Match": {
         "type": "object",
         "properties": {
-          "requirementId": {"type":"string","minLength":1,"maxLength":100},
+          "requirementId": {"type":"string","minLength":1,"maxLength":111},
           "status": {"type":"string","enum":["met","partial","missing","unknown"]},
           "evidence": {"type":"array","minItems":0,"maxItems":3,"items":{"$ref":"#/$defs/Evidence"}},
           "missingTerms": {"type":"array","minItems":0,"maxItems":1000,"items":{"type":"string","minLength":1,"maxLength":2000}}
@@ -1003,7 +1003,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "RequirementCard": {
         "type": "object",
         "properties": {
-          "requirementId": {"type":"string","minLength":1,"maxLength":100},
+          "requirementId": {"type":"string","minLength":1,"maxLength":111},
           "category": {"type":"string","enum":["responsibilities","qualifications","preferred"]},
           "role": {"type":"string","minLength":0,"maxLength":120},
           "status": {"type":"string","enum":["met","partial","missing","unknown"]},
@@ -1017,7 +1017,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "CardEvidence": {
         "type": "object",
         "properties": {
-          "factId": {"type":"string","minLength":1,"maxLength":100},
+          "factId": {"type":"string","minLength":1,"maxLength":111},
           "quote": {"type":"string","minLength":1,"maxLength":300},
           "start": {"type":"integer","minimum":0,"maximum":3999},
           "end": {"type":"integer","minimum":1,"maximum":4000},
@@ -1045,7 +1045,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "Evidence": {
         "type": "object",
         "properties": {
-          "factId": {"type":"string","minLength":1,"maxLength":100},
+          "factId": {"type":"string","minLength":1,"maxLength":111},
           "quote": {"type":"string","minLength":1,"maxLength":300},
           "verified": {"type":"boolean"}
         },
@@ -1069,12 +1069,12 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
-      "answers": {"type":"array","minItems":1,"maxItems":10,"items":{"$ref":"#/$defs/Answer"}},
-      "requirements": {"type":"array","minItems":0,"maxItems":60,"items":{"$ref":"#/$defs/Requirement"}},
-      "organization": {"type":"string","minLength":1,"maxLength":200},
-      "formatRules": {"$ref":"#/$defs/Limits"},
-      "application": {"$ref":"#/$defs/Application"},
-      "formCheck": {"$ref":"#/$defs/FormCheck"}
+      "answers": {"type":"array","minItems":1,"maxItems":10,"items":{"$ref":"#/$defs/Answer"},"description": "문항별 답변 목록. 본문 합계 한도는 40,000자이며 폼 대조 시 입력칸 본문과 합산."},
+      "requirements": {"type":"array","minItems":0,"maxItems":60,"items":{"$ref":"#/$defs/Requirement"},"description": "공고에서 추출한 요건 목록."},
+      "organization": {"type":"string","minLength":1,"maxLength":200,"description": "지원 대상 기관의 이름."},
+      "formatRules": {"$ref":"#/$defs/Limits","description": "분량 측정 단위와 문서 규격."},
+      "application": {"$ref":"#/$defs/Application","description": "직무·문항·정책·사실을 묶은 지원 건. 지정 시 답변마다 대응하는 questionId가 필요함."},
+      "formCheck": {"$ref":"#/$defs/FormCheck","description": "선택한 기준 답안의 등록 또는 입력칸과의 비교."}
     },
     "required": ["answers"],
     "dependentRequired": {"formCheck":["application"]},
@@ -1083,10 +1083,10 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "Answer": {
         "type": "object",
         "properties": {
-          "id": {"type":"string","minLength":1,"maxLength":100},
-          "title": {"type":"string","minLength":0,"maxLength":1000},
-          "text": {"type":"string","minLength":1,"maxLength":12000},
-          "questionId": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"}
+          "id": {"type":"string","minLength":1,"maxLength":111,"description": "현재 목록에서 유일한 항목 ID."},
+          "title": {"type":"string","minLength":0,"maxLength":1000,"description": "표시용 제목."},
+          "text": {"type":"string","minLength":1,"maxLength":12000,"description": "분석할 원문."},
+          "questionId": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$","description": "이 공고의 문항 ID. application이 있는 답변에서는 등록된 문항 하나와 대응."}
         },
         "required": ["id","text"],
         "additionalProperties": false
@@ -1094,11 +1094,11 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "Requirement": {
         "type": "object",
         "properties": {
-          "id": {"type":"string","minLength":1,"maxLength":100},
-          "text": {"type":"string","minLength":1,"maxLength":2000},
-          "category": {"type":"string","enum":["responsibilities","qualifications","preferred","questions","context"]},
-          "role": {"type":"string","minLength":0,"maxLength":120},
-          "section": {"type":"string","minLength":1,"maxLength":120}
+          "id": {"type":"string","minLength":1,"maxLength":111,"description": "현재 목록에서 유일한 항목 ID."},
+          "text": {"type":"string","minLength":1,"maxLength":2000,"description": "분석할 원문."},
+          "category": {"type":"string","enum":["responsibilities","qualifications","preferred","questions","context"],"description": "공고의 요건 분류."},
+          "role": {"type":"string","minLength":0,"maxLength":120,"description": "공고 문항 또는 요건이 속한 직무."},
+          "section": {"type":"string","minLength":1,"maxLength":120,"description": "이력서에서 사실을 추출한 섹션."}
         },
         "required": ["id","text","category","role","section"],
         "additionalProperties": false
@@ -1106,11 +1106,11 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "Limits": {
         "type": "object",
         "properties": {
-          "maxChars": {"type":"integer","minimum":1,"maximum":100000},
-          "maxBytes": {"type":"integer","minimum":1,"maximum":300000},
-          "maxLines": {"type":"integer","minimum":1,"maximum":2000},
-          "byteEncoding": {"type":"string","enum":["utf8","cp949"]},
-          "includeSpaces": {"type":"boolean"}
+          "maxChars": {"type":"integer","minimum":1,"maximum":100000,"description": "최대 글자 수."},
+          "maxBytes": {"type":"integer","minimum":1,"maximum":300000,"description": "최대 바이트 수."},
+          "maxLines": {"type":"integer","minimum":1,"maximum":2000,"description": "최대 줄 수."},
+          "byteEncoding": {"type":"string","enum":["utf8","cp949"],"description": "바이트 분량 계측에 적용할 문자 인코딩."},
+          "includeSpaces": {"type":"boolean","description": "분량 계산의 공백 포함 여부."}
         },
         "required": [],
         "additionalProperties": false
@@ -1118,12 +1118,13 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "Application": {
         "type": "object",
         "properties": {
-          "selectedRole": {"anyOf":[{"type":"string","minLength":0,"maxLength":120},{"type":"null"}]},
-          "questionSetStatus": {"enum":["confirmed","partial","unknown"]},
-          "questions": {"type":"array","minItems":0,"maxItems":60,"items":{"$ref":"#/$defs/ApplicationQuestion"}},
-          "policy": {"$ref":"#/$defs/ApplicationPolicy"},
-          "postingText": {"type":"string","minLength":1,"maxLength":50000},
-          "facts": {"type":"array","minItems":0,"maxItems":40,"items":{"$ref":"#/$defs/Fact"}}
+          "selectedRole": {"anyOf":[{"type":"string","minLength":0,"maxLength":120},{"type":"null"}],"description": "검토할 공고상의 직무."},
+          "questionSetStatus": {"enum":["confirmed","partial","unknown"],"description": "해당 직무의 문항 목록 확인 상태."},
+          "questions": {"type":"array","minItems":0,"maxItems":60,"items":{"$ref":"#/$defs/ApplicationQuestion"},"description": "선택한 직무에 적용되는 공고 문항."},
+          "policy": {"$ref":"#/$defs/ApplicationPolicy","description": "지원 대상 기관의 제출·블라인드 정책."},
+          "postingText": {"type":"string","minLength":1,"maxLength":50000,"description": "공고 문항 및 제한을 다시 대조할 동일한 공고 텍스트."},
+          "facts": {"type":"array","minItems":0,"maxItems":40,"items":{"$ref":"#/$defs/Fact"},"description": "이력서 사실 원장. verified는 사용자의 원문 확인 상태."},
+          "resumeText": {"type":"string","minLength":1,"maxLength":100000,"description":"사실 ID와 본문을 재대조할 동일한 텍스트 이력서."}
         },
         "required": ["selectedRole","questionSetStatus","questions","policy"],
         "additionalProperties": false
@@ -1131,10 +1132,11 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "ApplicationQuestion": {
         "type": "object",
         "properties": {
-          "id": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},
-          "text": {"type":"string","minLength":1,"maxLength":2000},
+          "id": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$","description": "현재 목록에서 유일한 항목 ID."},
+          "text": {"type":"string","minLength":1,"maxLength":2000,"description": "분석할 원문."},
           "type": {
-            "enum": ["ai_digital","challenge","collaboration","personality","decision","motivation","aspiration","business_understanding","company_fit","values_fit","job_competency","growth","other"]
+            "enum": ["ai_digital","challenge","collaboration","personality","decision","motivation","aspiration","business_understanding","company_fit","values_fit","job_competency","growth","other"],
+            "description": "공고 문항 유형."
           },
           "secondaryTypes": {
             "type": "array",
@@ -1142,15 +1144,16 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
             "maxItems": 2,
             "items": {
               "enum": ["ai_digital","challenge","collaboration","personality","decision","motivation","aspiration","business_understanding","company_fit","values_fit","job_competency","growth","other"]
-            }
+            },
+            "description": "해당 문항의 보조 유형."
           },
-          "typeBasis": {"type":"array","minItems":0,"maxItems":30,"items":{"type":"string","minLength":1,"maxLength":120}},
-          "confidence": {"enum":["low","medium","high"]},
-          "suggestedElements": {"type":"array","minItems":0,"maxItems":12,"items":{"type":"string","minLength":1,"maxLength":80}},
-          "limit": {"anyOf":[{"$ref":"#/$defs/QuestionLimit"},{"type":"null"}]},
-          "scope": {"enum":["role","common","unscoped"]},
-          "role": {"type":"string","minLength":0,"maxLength":120},
-          "required": {"anyOf":[{"type":"boolean"},{"type":"null"}]},
+          "typeBasis": {"type":"array","minItems":0,"maxItems":30,"items":{"type":"string","minLength":1,"maxLength":120},"description": "문항 유형 분류에 쓰인 표현."},
+          "confidence": {"enum":["low","medium","high"],"description": "공고 문항 유형 추론의 신뢰 수준."},
+          "suggestedElements": {"type":"array","minItems":0,"maxItems":12,"items":{"type":"string","minLength":1,"maxLength":80},"description": "문항 유형에 대응하는 답변 요소."},
+          "limit": {"anyOf":[{"$ref":"#/$defs/QuestionLimit"},{"type":"null"}],"description": "해당 문항의 분량과 산정 기준."},
+          "scope": {"enum":["role","common","unscoped"],"description": "문항 또는 요건의 직무 적용 범위."},
+          "role": {"type":"string","minLength":0,"maxLength":120,"description": "공고 문항 또는 요건이 속한 직무."},
+          "required": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description": "필수 문항 여부. 확인할 수 없으면 null."},
           "sources": {
             "type": "array",
             "minItems": 1,
@@ -1158,15 +1161,16 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
             "items": {
               "type": "object",
               "properties": {
-                "requirementId": {"type":"string","minLength":1,"maxLength":100},
-                "quote": {"type":"string","minLength":1,"maxLength":2000},
-                "sourceRef": {"type":"object","properties":{"sourceId":{"type":"string","pattern":"^[a-f0-9]{64}$"},"view":{"type":"string","const":"provided_text"},"start":{"type":"integer","minimum":0,"maximum":49999},"end":{"type":"integer","minimum":1,"maximum":50000}},"required":["sourceId","view","start","end"],"additionalProperties":false}
+                "requirementId": {"type":"string","minLength":1,"maxLength":111,"description": "공고 스냅샷 안의 요건 ID."},
+                "quote": {"type":"string","minLength":1,"maxLength":2000,"description": "사실·요건·정책의 원문 발췌."},
+                "sourceRef": {"type":"object","properties":{"sourceId":{"type":"string","pattern":"^[a-f0-9]{32}-?[a-f0-9]{32}$","description": "정규화한 공고 원문 스냅샷 참조."},"view":{"type":"string","const":"provided_text","description": "참조 좌표가 적용되는 원문 표현."},"start":{"type":"integer","minimum":0,"maximum":49999,"description": "Unicode 코드포인트 기준 시작 위치. 구간에 포함."},"end":{"type":"integer","minimum":1,"maximum":50000,"description": "Unicode 코드포인트 기준 끝 위치. 구간에 미포함."}},"required":["sourceId","view","start","end"],"additionalProperties":false,"description": "원문 스냅샷과 그 안의 정확한 범위."}
               },
               "required": ["requirementId","quote"],
               "additionalProperties": false
-            }
+            },
+            "description": "공고에서 문항을 찾은 출처 목록."
           },
-          "requiredSource": {"enum":["posting","user_confirmed"]}
+          "requiredSource": {"enum":["posting","user_confirmed"],"description": "필수 여부의 근거 출처."}
         },
         "required": ["id","text","type","secondaryTypes","typeBasis","confidence","suggestedElements","limit","scope","role","required","sources"],
         "additionalProperties": false
@@ -1174,16 +1178,17 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "ApplicationPolicy": {
         "type": "object",
         "properties": {
-          "blindMode": {"anyOf":[{"type":"boolean"},{"type":"null"}]},
+          "blindMode": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description": "블라인드 정책 적용 여부."},
           "blindKinds": {
             "type": "array",
             "minItems": 0,
             "maxItems": 7,
-            "items": {"enum":["birth","gender","school","family","region","physical","photo"]}
+            "items": {"enum":["birth","gender","school","family","region","physical","photo"]},
+            "description": "블라인드 기준에 포함된 정보 유형."
           },
-          "source": {"anyOf":[{"enum":["posting","user_confirmed"]},{"type":"null"}]},
-          "quote": {"anyOf":[{"type":"string","minLength":1,"maxLength":2000},{"type":"null"}]},
-          "organizationAliases": {"type":"array","minItems":0,"maxItems":10,"items":{"type":"string","minLength":1,"maxLength":200}}
+          "source": {"anyOf":[{"enum":["posting","user_confirmed"]},{"type":"null"}],"description": "사실·요건 또는 규격이 어디에서 왔는지 나타내는 출처."},
+          "quote": {"anyOf":[{"type":"string","minLength":1,"maxLength":2000},{"type":"null"}],"description": "사실·요건·정책의 원문 발췌."},
+          "organizationAliases": {"type":"array","minItems":0,"maxItems":10,"items":{"type":"string","minLength":1,"maxLength":200},"description": "동일 기관으로 확인된 다른 표기."}
         },
         "required": ["blindMode","blindKinds","source","quote"],
         "additionalProperties": false
@@ -1191,17 +1196,17 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "QuestionLimit": {
         "type": "object",
         "properties": {
-          "source": {"enum":["posting","user_confirmed"]},
-          "quote": {"type":"string","minLength":1,"maxLength":2000},
-          "status": {"enum":["confirmed","unconfirmed","unrestricted"]},
-          "maxChars": {"type":"integer","minimum":1,"maximum":100000},
-          "minChars": {"type":"integer","minimum":1,"maximum":100000},
-          "maxBytes": {"type":"integer","minimum":1,"maximum":300000},
-          "minBytes": {"type":"integer","minimum":1,"maximum":300000},
-          "maxLines": {"type":"integer","minimum":1,"maximum":2000},
-          "minLines": {"type":"integer","minimum":1,"maximum":2000},
-          "includeSpaces": {"anyOf":[{"type":"boolean"},{"type":"null"}]},
-          "byteEncoding": {"anyOf":[{"enum":["utf8","cp949"]},{"type":"null"}]}
+          "source": {"enum":["posting","user_confirmed"],"description": "사실·요건 또는 규격이 어디에서 왔는지 나타내는 출처."},
+          "quote": {"type":"string","minLength":1,"maxLength":2000,"description": "사실·요건·정책의 원문 발췌."},
+          "status": {"enum":["confirmed","unconfirmed","unrestricted"],"description": "공고 규격의 확인 상태."},
+          "maxChars": {"type":"integer","minimum":1,"maximum":100000,"description": "최대 글자 수."},
+          "minChars": {"type":"integer","minimum":1,"maximum":100000,"description": "최소 글자 수."},
+          "maxBytes": {"type":"integer","minimum":1,"maximum":300000,"description": "최대 바이트 수."},
+          "minBytes": {"type":"integer","minimum":1,"maximum":300000,"description": "최소 바이트 수."},
+          "maxLines": {"type":"integer","minimum":1,"maximum":2000,"description": "최대 줄 수."},
+          "minLines": {"type":"integer","minimum":1,"maximum":2000,"description": "최소 줄 수."},
+          "includeSpaces": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description": "분량 계산의 공백 포함 여부."},
+          "byteEncoding": {"anyOf":[{"enum":["utf8","cp949"]},{"type":"null"}],"description": "바이트 분량 계측에 적용할 문자 인코딩."}
         },
         "required": ["source","quote","status"],
         "additionalProperties": false
@@ -1209,46 +1214,48 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "Fact": {
         "type": "object",
         "properties": {
-          "id": {"type":"string","minLength":1,"maxLength":100},
-          "text": {"type":"string","minLength":1,"maxLength":4000},
-          "source": {"type":"string","minLength":1,"maxLength":500},
-          "page": {"anyOf":[{"type":"integer","minimum":1,"maximum":30},{"type":"null"}],"default":null},
-          "verified": {"type":"boolean"},
-          "section": {"$ref":"#/$defs/FactSection"},
-          "period": {"type":"string","minLength":0,"maxLength":120},
-          "technologies": {"type":"array","minItems":0,"maxItems":30,"items":{"type":"string","minLength":1,"maxLength":60}}
+          "id": {"type":"string","minLength":1,"maxLength":111,"description": "현재 목록에서 유일한 항목 ID."},
+          "text": {"type":"string","minLength":1,"maxLength":4000,"description": "분석할 원문."},
+          "source": {"type":"string","minLength":1,"maxLength":500,"description": "사실·요건 또는 규격이 어디에서 왔는지 나타내는 출처."},
+          "page": {"anyOf":[{"type":"integer","minimum":1,"maximum":30},{"type":"null"}],"default":null,"description": "원문 쪽수. 위치가 없으면 null."},
+          "verified": {"type":"boolean","description": "사용자가 해당 사실 원문을 직접 확인했는지 여부. 추출 직후에는 false."},
+          "section": {"$ref":"#/$defs/FactSection","description": "이력서에서 사실을 추출한 섹션."},
+          "period": {"type":"string","minLength":0,"maxLength":120,"description": "사실에 명시된 기간. 표기가 없으면 빈 문자열."},
+          "technologies": {"type":"array","minItems":0,"maxItems":30,"items":{"type":"string","minLength":1,"maxLength":60},"description": "원문에서 인식된 기술 목록. 표기가 없으면 빈 배열."}
         },
         "required": ["id","text","source","verified","section","period","technologies"],
         "additionalProperties": false
       },
       "FactSection": {"type":"string","enum":["summary","experience","education","projects","skills","other"]},
-      "FormDigest": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"},
+      "FormDigest": {"type":"string","minLength":64,"maxLength":65,"pattern":"^[a-f0-9]{32}-?[a-f0-9]{32}$"},
       "FormCheck": {
                      "type": "object",
                      "properties": {
-                       "mode": {"enum":["baseline","compare"]},
-                       "baseReviewedDigest": {"$ref":"#/$defs/FormDigest"},
-                       "selectionDigest": {"$ref":"#/$defs/FormDigest"},
-                       "ruleVersion": {"type":"string","minLength":1,"maxLength":80},
-                       "keep": {"type":"array","maxItems":30,"items":{"$ref":"#/$defs/FormKeep"}},
+                       "mode": {"enum":["baseline","compare"],"description": "기준 답안 등록 또는 현재 입력칸 대조 방식."},
+                       "baseReviewedDigest": {"$ref":"#/$defs/FormDigest","description": "기준 지원 건의 위원회 검토 참조."},
+                       "selectionDigest": {"$ref":"#/$defs/FormDigest","description": "유지할 사실과 문항 선택 목록의 참조."},
+                       "ruleVersion": {"type":"string","minLength":1,"maxLength":80,"description": "기준 등록 때의 비교 규칙 버전."},
+                       "keep": {"type":"array","maxItems":30,"items":{"$ref":"#/$defs/FormKeep"},"description": "특정 문항에서 유지할 사실 ID와 원문 구간."},
                        "entries": {
                          "type": "array",
                          "maxItems": 10,
                          "items": {
                            "type": "object",
                            "properties": {
-                             "questionId": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},
-                             "value": {"type":"string","minLength":0,"maxLength":16000}
+                             "questionId": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$","description": "이 공고의 문항 ID. application이 있는 답변에서는 등록된 문항 하나와 대응."},
+                             "value": {"type":"string","minLength":0,"maxLength":16000,"description": "입력칸에서 복사한 원문. 빈 문자열은 명시적으로 빈 입력칸."}
                            },
                            "required": ["questionId","value"],
                            "additionalProperties": false
-                         }
+                         },
+                         "description": "실제 채용 폼에서 복사한 문항별 값."
                        },
                        "blankQuestionIds": {
                          "type": "array",
                          "maxItems": 10,
                          "items": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},
-                         "uniqueItems": true
+                         "uniqueItems": true,
+                         "description": "기준 등록 시 비워 두기로 확인된 선택 문항 ID."
                        }
                      },
                      "required": ["mode","keep"],
@@ -1262,11 +1269,11 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "FormKeep": {
                     "type": "object",
                     "properties": {
-                      "questionId": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},
-                      "answerId": {"type":"string","minLength":1,"maxLength":100},
-                      "factId": {"type":"string","minLength":1,"maxLength":100},
-                      "start": {"type":"integer","minimum":0,"maximum":16000},
-                      "end": {"type":"integer","minimum":0,"maximum":16000}
+                      "questionId": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$","description": "이 공고의 문항 ID. application이 있는 답변에서는 등록된 문항 하나와 대응."},
+                      "answerId": {"type":"string","minLength":1,"maxLength":111,"description": "대상 답변의 고유 ID."},
+                      "factId": {"type":"string","minLength":1,"maxLength":111,"description": "이력서 사실 ID."},
+                      "start": {"type":"integer","minimum":0,"maximum":16000,"description": "Unicode 코드포인트 기준 시작 위치. 구간에 포함."},
+                      "end": {"type":"integer","minimum":0,"maximum":16000,"description": "Unicode 코드포인트 기준 끝 위치. 구간에 미포함."}
                     },
                     "required": ["questionId","answerId","factId","start","end"],
                     "additionalProperties": false
@@ -1339,11 +1346,11 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "Criterion": {
         "type": "object",
         "properties": {
-          "id": {"type":"string","minLength":1,"maxLength":100},
+          "id": {"type":"string","minLength":1,"maxLength":111},
           "level": {"type":"string","enum":["L1","L2","L3","L4"]},
           "weight": {"type":"integer","minimum":1,"maximum":100},
           "points": {"type":"number","minimum":0,"maximum":100},
-          "answerId": {"anyOf":[{"type":"string","minLength":1,"maxLength":100},{"type":"null"}]},
+          "answerId": {"anyOf":[{"type":"string","minLength":1,"maxLength":111},{"type":"null"}]},
           "quote": {"type":"string","minLength":0,"maxLength":500},
           "reason": {"type":"string","minLength":0,"maxLength":500},
           "fix": {"type":"string","minLength":0,"maxLength":500}
@@ -1392,17 +1399,14 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
                     "answerId": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 100
+                      "maxLength": 111
                     },
                     "questionId": {
                       "type": "string",
                       "pattern": "^q(?:[1-9]|[1-5][0-9]|60)$"
                     },
                     "kind": {
-                      "enum": [
-                        "test_count",
-                        "percentage"
-                      ]
+                      "enum": ["test_count","percentage","duration","metric"]
                     },
                     "claim": {
                       "type": "string",
@@ -1443,7 +1447,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
                           "factId": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 100
+                            "maxLength": 111
                           },
                           "quantity": {
                             "type": "string",
@@ -1523,7 +1527,10 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
             "additionalProperties": false
           },
           "checks": {"type":"array","minItems":0,"maxItems":12,"items":{"$ref":"#/$defs/SubmissionCheck"}},
-          "reviewedDigest": {"type":"string","pattern":"^[a-f0-9]{64}$"}
+          "reviewedDigest": {"type":"string","pattern":"^[a-f0-9]{32}-[a-f0-9]{32}$"},
+          "exportBinding": {"type":"string","pattern":"^[a-f0-9]{32}$"},
+          "exportFactsDigest": {"type":"string","pattern":"^[a-f0-9]{32}$"},
+          "exportLimits": {"type":"object","maxProperties":10,"propertyNames":{"pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},"additionalProperties":{"type":"object","properties":{"maxChars":{"type":"integer","minimum":1,"maximum":100000,"description":"최대 글자 수."},"maxBytes":{"type":"integer","minimum":1,"maximum":300000,"description":"최대 바이트 수."},"maxLines":{"type":"integer","minimum":1,"maximum":2000,"description":"최대 줄 수."},"byteEncoding":{"type":"string","enum":["utf8","cp949"],"description":"바이트 분량 계측에 적용할 문자 인코딩."},"includeSpaces":{"type":"boolean","description":"분량 계산의 공백 포함 여부."},"minChars":{"type":"integer","minimum":0,"maximum":100000,"description":"최대 글자 수."},"minBytes":{"type":"integer","minimum":0,"maximum":300000,"description":"최대 바이트 수."},"minLines":{"type":"integer","minimum":0,"maximum":2000,"description":"최대 줄 수."}},"required":[],"additionalProperties":false}}
         },
         "required": ["verdict","counts","coverage","checks","reviewedDigest","formatVerdict","claimCoverage"],
         "additionalProperties": false
@@ -1545,19 +1552,19 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
           "severity": {"enum":["blocking","warning"]},
           "detail": {"type":"string","minLength":1,"maxLength":500},
           "fix": {"type":"string","minLength":1,"maxLength":500},
-          "answerId": {"type":"string","minLength":1,"maxLength":100},
+          "answerId": {"type":"string","minLength":1,"maxLength":111},
           "questionId": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},
           "start": {"type":"integer","minimum":0,"maximum":12000},
           "end": {"type":"integer","minimum":0,"maximum":12000},
           "quote": {"type":"string","minLength":1,"maxLength":500},
           "redacted": {"type":"boolean"},
-          "factIds": {"type":"array","minItems":0,"maxItems":40,"items":{"type":"string","minLength":1,"maxLength":100}},
-          "requirementIds": {"type":"array","minItems":0,"maxItems":60,"items":{"type":"string","minLength":1,"maxLength":100}},
+          "factIds": {"type":"array","minItems":0,"maxItems":40,"items":{"type":"string","minLength":1,"maxLength":111}},
+          "requirementIds": {"type":"array","minItems":0,"maxItems":60,"items":{"type":"string","minLength":1,"maxLength":111}},
           "sourceQuote": {"type":"string","minLength":1,"maxLength":500},
           "related": {
             "type": "object",
             "properties": {
-              "answerId": {"type":"string","minLength":1,"maxLength":100},
+              "answerId": {"type":"string","minLength":1,"maxLength":111},
               "questionId": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},
               "start": {"type":"integer","minimum":0,"maximum":12000},
               "end": {"type":"integer","minimum":0,"maximum":12000},
@@ -1575,18 +1582,18 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
         "properties": {
           "question": {"type":"string","minLength":1,"maxLength":500},
           "why": {"type":"string","minLength":1,"maxLength":500},
-          "answerId": {"type":"string","minLength":1,"maxLength":100},
+          "answerId": {"type":"string","minLength":1,"maxLength":111},
           "start": {"type":"integer","minimum":0,"maximum":12000},
           "end": {"type":"integer","minimum":0,"maximum":12000},
           "quote": {"type":"string","minLength":1,"maxLength":500},
-          "criterionId": {"type":"string","minLength":1,"maxLength":100},
-          "factIds": {"type":"array","minItems":0,"maxItems":40,"items":{"type":"string","minLength":1,"maxLength":100}},
+          "criterionId": {"type":"string","minLength":1,"maxLength":111},
+          "factIds": {"type":"array","minItems":0,"maxItems":40,"items":{"type":"string","minLength":1,"maxLength":111}},
           "redacted": {"type":"boolean"}
         },
         "required": ["question","why","answerId","quote","start","end"],
         "additionalProperties": false
       },
-      "FormDigest": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"},
+      "FormDigest": {"type":"string","minLength":65,"maxLength":65,"pattern":"^[a-f0-9]{32}-[a-f0-9]{32}$"},
       "FormSpan": {
                     "type": "object",
                     "properties": {
@@ -1644,7 +1651,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
                           "unmapped"
                         ]
                       },
-                      "answerId": {"type":"string","minLength":1,"maxLength":100},
+                      "answerId": {"type":"string","minLength":1,"maxLength":111},
                       "otherQuestionId": {"type":"string","pattern":"^q(?:[1-9]|[1-5][0-9]|60)$"},
                       "baselineSpan": {"$ref":"#/$defs/FormSpan"},
                       "currentSpan": {"$ref":"#/$defs/FormSpan"},
@@ -1666,7 +1673,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "FormEvidence": {
                         "type": "object",
                         "properties": {
-                          "factId": {"type":"string","minLength":1,"maxLength":100},
+                          "factId": {"type":"string","minLength":1,"maxLength":111},
                           "status": {"enum":["matched","review_required","mismatch","not_provided"]},
                           "baselineSpan": {"$ref":"#/$defs/FormSpan"},
                           "currentSpan": {"$ref":"#/$defs/FormSpan"},
@@ -1681,7 +1688,7 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
                              "status": {"enum":["withdrawn","corrected"]},
                              "baselineSpan": {"$ref":"#/$defs/FormSpan"},
                              "currentSpan": {"$ref":"#/$defs/FormSpan"},
-                             "factId": {"type":"string","minLength":1,"maxLength":100}
+                             "factId": {"type":"string","minLength":1,"maxLength":111}
                            },
                            "required": ["status","baselineSpan"],
                            "additionalProperties": false
@@ -1714,11 +1721,12 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
-      "text": {"type":"string","minLength":1,"maxLength":16000},
+      "text": {"type":"string","minLength":1,"maxLength":16000,"description": "분석할 원문."},
       "kind": {"type":"string","description":"문서 유형 코드. self_intro는 자기소개서, career_desc는 경력기술서입니다. 생략 시 기본값은 self_intro입니다.","enum":["self_intro","career_desc"]},
-      "facts": {"type":"array","minItems":0,"maxItems":40,"items":{"$ref":"#/$defs/Fact"}},
-      "limits": {"$ref":"#/$defs/Limits"},
-      "revision": {"$ref":"#/$defs/Revision"}
+      "facts": {"type":"array","minItems":0,"maxItems":40,"items":{"$ref":"#/$defs/Fact"},"description": "이력서 사실 원장. verified는 사용자의 원문 확인 상태."},
+      "limits": {"$ref":"#/$defs/Limits","description": "답변의 글자·바이트·줄 수 측정 기준."},
+      "revision": {"$ref":"#/$defs/Revision","description": "기준 초안과 변경 구간의 재검증 정보."},
+      "resumeText": {"type":"string","minLength":1,"maxLength":100000,"description":"사실 ID와 본문을 재대조할 동일한 텍스트 이력서."}
     },
     "required": ["text"],
     "additionalProperties": false,
@@ -1726,14 +1734,14 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
       "Fact": {
         "type": "object",
         "properties": {
-          "id": {"type":"string","minLength":1,"maxLength":100},
-          "text": {"type":"string","minLength":1,"maxLength":4000},
-          "source": {"type":"string","minLength":1,"maxLength":500},
-          "page": {"anyOf":[{"type":"integer","minimum":1,"maximum":30},{"type":"null"}],"default":null},
-          "verified": {"type":"boolean"},
-          "section": {"$ref":"#/$defs/FactSection"},
-          "period": {"type":"string","minLength":0,"maxLength":120},
-          "technologies": {"type":"array","minItems":0,"maxItems":30,"items":{"type":"string","minLength":1,"maxLength":60}}
+          "id": {"type":"string","minLength":1,"maxLength":111,"description": "현재 목록에서 유일한 항목 ID."},
+          "text": {"type":"string","minLength":1,"maxLength":4000,"description": "분석할 원문."},
+          "source": {"type":"string","minLength":1,"maxLength":500,"description": "사실·요건 또는 규격이 어디에서 왔는지 나타내는 출처."},
+          "page": {"anyOf":[{"type":"integer","minimum":1,"maximum":30},{"type":"null"}],"default":null,"description": "원문 쪽수. 위치가 없으면 null."},
+          "verified": {"type":"boolean","description": "사용자가 해당 사실 원문을 직접 확인했는지 여부. 추출 직후에는 false."},
+          "section": {"$ref":"#/$defs/FactSection","description": "이력서에서 사실을 추출한 섹션."},
+          "period": {"type":"string","minLength":0,"maxLength":120,"description": "사실에 명시된 기간. 표기가 없으면 빈 문자열."},
+          "technologies": {"type":"array","minItems":0,"maxItems":30,"items":{"type":"string","minLength":1,"maxLength":60},"description": "원문에서 인식된 기술 목록. 표기가 없으면 빈 배열."}
         },
         "required": ["id","text","source","verified","section","period","technologies"],
         "additionalProperties": false
@@ -1741,11 +1749,11 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
       "Limits": {
         "type": "object",
         "properties": {
-          "maxChars": {"type":"integer","minimum":1,"maximum":100000},
-          "maxBytes": {"type":"integer","minimum":1,"maximum":300000},
-          "maxLines": {"type":"integer","minimum":1,"maximum":2000},
-          "byteEncoding": {"type":"string","enum":["utf8","cp949"]},
-          "includeSpaces": {"type":"boolean"}
+          "maxChars": {"type":"integer","minimum":1,"maximum":100000,"description": "최대 글자 수."},
+          "maxBytes": {"type":"integer","minimum":1,"maximum":300000,"description": "최대 바이트 수."},
+          "maxLines": {"type":"integer","minimum":1,"maximum":2000,"description": "최대 줄 수."},
+          "byteEncoding": {"type":"string","enum":["utf8","cp949"],"description": "바이트 분량 계측에 적용할 문자 인코딩."},
+          "includeSpaces": {"type":"boolean","description": "분량 계산의 공백 포함 여부."}
         },
         "required": [],
         "additionalProperties": false
@@ -1754,11 +1762,11 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
       "Revision": {
         "type": "object",
         "properties": {
-          "answerId": {"type":"string","minLength":1,"maxLength":100},
-          "baseText": {"type":"string","minLength":1,"maxLength":16000},
-          "baseDigest": {"type":"string","pattern":"^[a-f0-9]{64}$","minLength":64,"maxLength":64},
-          "requirements": {"type":"array","minItems":0,"maxItems":60,"items":{"$ref":"#/$defs/Requirement"}},
-          "edits": {"type":"array","minItems":1,"maxItems":3,"items":{"$ref":"#/$defs/RevisionEdit"}}
+          "answerId": {"type":"string","minLength":1,"maxLength":111,"description": "대상 답변의 고유 ID."},
+          "baseText": {"type":"string","minLength":1,"maxLength":16000,"description": "수정하기 전의 정확한 초안."},
+          "baseDigest": {"type":"string","pattern":"^[a-f0-9]{32}-?[a-f0-9]{32}$","minLength":64,"maxLength":65,"description": "수정 전 초안의 SHA-256 참조."},
+          "requirements": {"type":"array","minItems":0,"maxItems":60,"items":{"$ref":"#/$defs/Requirement"},"description": "공고에서 추출한 요건 목록."},
+          "edits": {"type":"array","minItems":1,"maxItems":3,"items":{"$ref":"#/$defs/RevisionEdit"},"description": "기준 초안에 대한 개별 변경 구간."}
         },
         "required": ["answerId","baseText","baseDigest","requirements","edits"],
         "additionalProperties": false
@@ -1766,12 +1774,12 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
       "RevisionEdit": {
         "type": "object",
         "properties": {
-          "start": {"type":"integer","minimum":0,"maximum":16000},
-          "end": {"type":"integer","minimum":0,"maximum":16000},
-          "before": {"type":"string","minLength":0,"maxLength":16000},
-          "after": {"type":"string","minLength":0,"maxLength":16000},
-          "factIds": {"type":"array","minItems":0,"maxItems":40,"items":{"type":"string","minLength":1,"maxLength":100},"uniqueItems":true},
-          "requirementIds": {"type":"array","minItems":0,"maxItems":60,"items":{"type":"string","minLength":1,"maxLength":100},"uniqueItems":true}
+          "start": {"type":"integer","minimum":0,"maximum":16000,"description": "Unicode 코드포인트 기준 시작 위치. 구간에 포함."},
+          "end": {"type":"integer","minimum":0,"maximum":16000,"description": "Unicode 코드포인트 기준 끝 위치. 구간에 미포함."},
+          "before": {"type":"string","minLength":0,"maxLength":16000,"description": "수정 전 원문의 해당 구간."},
+          "after": {"type":"string","minLength":0,"maxLength":16000,"description": "수정 후 해당 구간의 실제 문자열."},
+          "factIds": {"type":"array","minItems":0,"maxItems":40,"items":{"type":"string","minLength":1,"maxLength":111},"uniqueItems":true,"description": "연결된 이력서 사실 ID 목록."},
+          "requirementIds": {"type":"array","minItems":0,"maxItems":60,"items":{"type":"string","minLength":1,"maxLength":111},"uniqueItems":true,"description": "연결된 공고 요건 ID 목록."}
         },
         "required": ["start","end","before","after","factIds","requirementIds"],
         "additionalProperties": false
@@ -1779,11 +1787,11 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
       "Requirement": {
         "type": "object",
         "properties": {
-          "id": {"type":"string","minLength":1,"maxLength":100},
-          "text": {"type":"string","minLength":1,"maxLength":2000},
-          "category": {"type":"string","enum":["responsibilities","qualifications","preferred","questions","context"]},
-          "role": {"type":"string","minLength":0,"maxLength":120},
-          "section": {"type":"string","minLength":1,"maxLength":120}
+          "id": {"type":"string","minLength":1,"maxLength":111,"description": "현재 목록에서 유일한 항목 ID."},
+          "text": {"type":"string","minLength":1,"maxLength":2000,"description": "분석할 원문."},
+          "category": {"type":"string","enum":["responsibilities","qualifications","preferred","questions","context"],"description": "공고의 요건 분류."},
+          "role": {"type":"string","minLength":0,"maxLength":120,"description": "공고 문항 또는 요건이 속한 직무."},
+          "section": {"type":"string","minLength":1,"maxLength":120,"description": "이력서에서 사실을 추출한 섹션."}
         },
         "required": ["id","text","category","role","section"],
         "additionalProperties": false
@@ -1825,7 +1833,7 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
         }
       },
       "version": {"const":"ko-rules-3-py"},
-      "draftDigest": {"type":"string","pattern":"^[a-f0-9]{64}$","minLength":64,"maxLength":64},
+      "draftDigest": {"type":"string","pattern":"^[a-f0-9]{32}-[a-f0-9]{32}$","minLength":65,"maxLength":65},
       "revisionCheck": {"$ref":"#/$defs/RevisionCheck"},
       "abstain": {"type":"boolean"},
       "total": {"anyOf":[{"type":"integer","minimum":0,"maximum":100},{"type":"null"}]},
@@ -1861,7 +1869,7 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
                   "items": {
                     "type": "object",
                     "properties": {
-                      "factId": {"type":"string","minLength":1,"maxLength":100},
+                      "factId": {"type":"string","minLength":1,"maxLength":111},
                       "quote": {"type":"string","minLength":1,"maxLength":4000},
                       "quantity": {"type":"string","minLength":1,"maxLength":4000},
                       "page": {"type":"integer","minimum":1,"maximum":30}
@@ -1940,7 +1948,7 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
                 "factId": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 100
+                  "maxLength": 111
                 },
                 "kind": {
                   "enum": [
@@ -1983,7 +1991,7 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
               "additionalProperties": false
             }
           },
-          "answerId": {"type":"string","minLength":1,"maxLength":100},
+          "answerId": {"type":"string","minLength":1,"maxLength":111},
           "status": {"type":"string","enum":["checked","review_required","stale"]},
           "edits": {"type":"array","minItems":1,"maxItems":3,"items":{"$ref":"#/$defs/RevisionFinding"}}
         },
@@ -1999,8 +2007,8 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
           "code": {
             "anyOf": [{"type":"string","enum":["BASE_DIGEST_MISMATCH","BEFORE_MISMATCH","CANDIDATE_MISMATCH","UNCONFIRMED_EVIDENCE","CLAIM_REVIEW_REQUIRED"]},{"type":"null"}]
           },
-          "factIds": {"type":"array","minItems":0,"maxItems":40,"items":{"type":"string","minLength":1,"maxLength":100},"uniqueItems":true},
-          "requirementIds": {"type":"array","minItems":0,"maxItems":60,"items":{"type":"string","minLength":1,"maxLength":100},"uniqueItems":true}
+          "factIds": {"type":"array","minItems":0,"maxItems":40,"items":{"type":"string","minLength":1,"maxLength":111},"uniqueItems":true},
+          "requirementIds": {"type":"array","minItems":0,"maxItems":60,"items":{"type":"string","minLength":1,"maxLength":111},"uniqueItems":true}
         },
         "required": ["start","end","status","code","factIds","requirementIds"],
         "additionalProperties": false

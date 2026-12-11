@@ -178,9 +178,9 @@ def _records(pages):
                 continue
             if _label(DETAIL_FIELD, key):
                 body = value
+            if CONTACT_LINE.fullmatch(body):
+                continue
             if section == "summary":
-                if CONTACT_LINE.fullmatch(body):
-                    continue
                 summary.append(body)
             current.details.append((page, body))
     if summary:
