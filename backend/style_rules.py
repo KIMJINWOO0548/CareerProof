@@ -1766,6 +1766,18 @@ def style_check(arguments):
     }
     if source_index is not None:
         output["sourceAssessment"] = public_assessment(source_items)
+        if arguments.get("attributionCheck"):
+            from .mcp_attribution import AttributionIndex, public_attribution
+
+            attribution = AttributionIndex(
+                facts, arguments["sourceCheck"]["resumeText"], source_index
+            )
+            aid = arguments.get("revision", {}).get("answerId") or arguments.get(
+                "reviewOptions", {}
+            ).get("answerId", "draft")
+            output["attributionAssessment"] = public_attribution(
+                attribution.assess([{"id": aid, "text": text}])
+            )
     if "reviewOptions" in arguments:
         from .mcp_question_coverage import focused_coverage
 

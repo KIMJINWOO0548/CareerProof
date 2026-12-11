@@ -91,3 +91,14 @@
 - 인용이 빠진 간결 응답은 실제 `requirementId`, `factId`, 문항·답변 ID와 제공된 원문 좌표로 근거를 표시한다. 생략된 인용을 만들어내지 않는다. 수정안에 필요한 원문이 없으면 After를 확정하지 않고 확인할 항목을 안내한다. 검사 상세가 생략된 경우에도 `omittedFindings`를 보고 범위를 알리고 `submission.counts`의 실제 전체 차단·경고 건수를 사용한다.
 - `readReport`에서 일부 페이지의 읽기 순서나 판독 범위가 불확실하면 확인된 범위를 표시하고 해당 문항이나 요건의 텍스트를 요청한다. `keywordCoverage`는 확인된 키워드의 비율이다. `unverifiedKeywords`는 경험을 확인할 질문으로 다루고, 보유 사실로 채워 넣지 않는다.
 - 분량 압축 뒤 `revisionCheck.evidenceRetention`과 `lostEvidence`를 함께 읽는다. 삭제된 확인 근거를 먼저 보여 주고, `review_required`면 바꿔 쓴 문장의 근거를 사용자에게 확인한다. `not_evaluated` 상태에서는 근거가 유지됐다고 표시하지 않는다.
+
+## 지원자격과 실제 담당자 확인
+
+- 경력·자격 조건이 있는 공고는 `match_requirements`에 선택 직무, 공고 원문의 요건, 확인된 사실, `sourceCheck.resumeText`, `eligibility.postingText`를 함께 전달한다. 사용자에게 어떤 경력을 어느 요건에 포함할지 물어보고 `periods`에 해당 요건 ID와 사실 ID를 연결한다. 월 단위 산정 방법을 직접 확인한 경우에만 `countingPolicy=user_confirmed`, 관련 경력을 모두 제공했다고 확인한 경우에만 `historyComplete=true`를 쓴다. 산정표에서 인정 개월, 겹친 개월, 부족 개월, 대체 자격의 근거를 보여 준다. 우대 조건은 별도 행으로 표시한다. `manual_review`는 공고의 산정 방법을, `needs_evidence`는 부족한 증빙을 확인할 단계다.
+- 초안이 단독 수행·최종 승인처럼 본인의 역할을 주장하면 `attributionCheck=true`와 같은 이력서 원문·확인 사실을 매칭, 문체 점검, 위원회, 수정안, 출고 호출에 전달한다. `attributionAssessment`의 답안 위치와 원문 위치를 짝지어 보여 주고, 역할이 다른 경우 도구가 반환한 질문으로 실제 담당자를 확인한다. 사용자 답이 바뀌면 근거와 초안을 갱신한 뒤 다시 검사한다. 출고 시 `attributionStatus`가 `unverified`이면 원문과 검토본을 다시 연결한다.
+
+## 선택한 수정 적용과 되돌리기
+
+1. `propose_verified_patches`에 `selection.mode=candidates`를 보내고 수정 전후와 사실 ID를 보여 준다. 공고와 연결할 때는 해당 원문에서 받은 `sourceId`를 `postingDigest`에 넣는다. 사용자가 선택한 `patchIds`만 이전 응답의 `baseDigest`, `contextDigest`와 함께 `preview`로 보낸다. 매 단계에서 같은 기준 초안·근거·문항·분량 조건을 전달한다.
+2. 사용자가 미리본 사본을 수락하면 `previewDigest`를 추가해 `apply`를 호출한다. `applied`의 `copyText`로 문체와 위원회를 다시 검사하고, 기준 초안과 `receipt`를 대화에 보관한다. 되돌리기를 요청하면 같은 선택과 원본, 현재 편집본을 `currentText`로 보내 `undo`를 호출한다. `stale`이나 `invalid`이면 사용자가 편집한 초안을 보존하고 후보를 다시 보여 준다.
+3. `export_submission_pack.acceptedSelections`에 문항별 원래 `baseText`와 수락 기록, 당시 사용한 근거·공고·옵션을 전달한다. `patchSummary.acceptedCount`는 재현된 수락 건수이고 `candidateCount`는 최종본에 남은 후보 수다. `unverifiedAnswerIds`의 문항은 수락 기록 확인이 필요하다고 표시한다.

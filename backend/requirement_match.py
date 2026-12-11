@@ -345,9 +345,15 @@ def _rank_facts(terms, candidates, minimum_coverage):
     return sorted(ranked, key=lambda row: (-len(row[2]), row[1]["id"]))
 
 
-def _score_alternative(alternative, candidates):
+def _score_alternative(alternative, candidates, attribution=None):
     terms = words(alternative)
     minimum_coverage = 1 if AND_JOIN.search(alternative) else 0.6
+    if attribution is not None:
+        candidates = [
+            row
+            for row in candidates
+            if attribution.allows_requirement(row[0]["id"], alternative)
+        ]
     ranked = _rank_facts(terms, candidates, minimum_coverage)
     proof = next((row for row in ranked if row[3]), None)
     score = (proof is not None, proof[0] if proof else ranked[0][0] if ranked else 0)
@@ -581,11 +587,9 @@ def _add_keyword_details(result, items, unverified):
             remaining -= size
 
 
-def _checked_card_facts(facts, resume_text):
-    from .mcp_source_assessment import SourceIndex
+def _checked_card_facts(facts, index):
     from .style_rules import COUNT_CLAIM, PERCENTAGE_CLAIM
 
-    index = SourceIndex(facts, resume_text)
     excluded = {fact["id"] for fact in facts if fact["id"] not in index.bound_ids}
     excluded.update(index.unsafe_measurement_ids)
     metric_facts = [
@@ -618,10 +622,20 @@ def match_requirements(arguments):
     if not facts:
         raise ToolFailure("NO_FACTS", "arguments.resumeText")
     excluded = []
+    attribution = None
     if "sourceCheck" in arguments:
-        facts, excluded = _checked_card_facts(
-            facts, arguments["sourceCheck"]["resumeText"]
-        )
+        from .mcp_source_assessment import SourceIndex
+
+        resume = arguments["sourceCheck"]["resumeText"]
+        source_index = SourceIndex(facts, resume)
+        if arguments.get("attributionCheck"):
+            from .mcp_attribution import AttributionIndex
+
+            attribution = AttributionIndex(facts, resume, source_index)
+        facts, excluded = _checked_card_facts(facts, source_index)
+        if attribution:
+            excluded = sorted(set(excluded) | attribution.excluded_fact_ids)
+            facts = [f for f in facts if f["id"] not in attribution.excluded_fact_ids]
     candidates = []
     for fact in facts:
         text = fact["text"]
@@ -644,7 +658,10 @@ def match_requirements(arguments):
         text = requirement["text"]
         requirement_id = requirement["id"]
         _, terms, ranked, proof = max(
-            (_score_alternative(value, candidates) for value in _alternatives(text)),
+            (
+                _score_alternative(value, candidates, attribution)
+                for value in _alternatives(text)
+            ),
             key=lambda item: item[0],
         )
         best = proof if proof else ranked[0] if ranked else None
@@ -710,4 +727,13 @@ def match_requirements(arguments):
         result["sourceExcludedFactIds"] = excluded
     _add_cards(result, card_sources)
     _add_keyword_details(result, keyword_coverage["items"], unverified)
+    if "eligibility" in arguments:
+        from .mcp_eligibility import eligibility_report
+
+        result["eligibility"] = eligibility_report(
+            arguments["eligibility"],
+            requirements,
+            arguments.get("selectedRole", ""),
+            facts,
+        )
     return result

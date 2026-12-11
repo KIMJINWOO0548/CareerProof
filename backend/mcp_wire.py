@@ -46,7 +46,14 @@ def _reference(field, value, separator):
         match = _HASH.fullmatch(value)
         if match:
             return separator.join(match.groups())
-    if field in {"id", "factId", "factIds", "citedFactIds", "sourceExcludedFactIds"}:
+    if field in {
+        "id",
+        "factId",
+        "factIds",
+        "citedFactIds",
+        "credentialFactIds",
+        "sourceExcludedFactIds",
+    }:
         match = _FACT.fullmatch(value)
         if match:
             return f"f-{match[1]}{separator}{match[2]}-{match[3]}"

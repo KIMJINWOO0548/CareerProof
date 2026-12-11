@@ -6,7 +6,7 @@ import re
 from collections import Counter
 
 from .mcp_content_guard import project_result
-from .mcp_contract import normalize_text
+from .mcp_contract import ToolFailure, normalize_text
 from .mcp_wire import canonical_references, public_reference
 from .style_rules import _trim_candidates, count_text, numeric_evidence
 
@@ -37,6 +37,16 @@ def export_binding(answers, company, role, submission):
     return _short_digest(
         [
             "submission-pack-1",
+            *(
+                [
+                    submission["attributionReview"],
+                    canonical_references(
+                        submission["reviewedDigest"], "reviewedDigest"
+                    ),
+                ]
+                if "attributionReview" in submission
+                else []
+            ),
             *(
                 [
                     submission["postingReview"],
@@ -289,32 +299,56 @@ def _source_review(arguments, answers):
     return prose, checks_by_answer
 
 
-def propose_verified_patches(arguments):
+def _verified_patches_for(arguments):
+    answer = {"id": arguments["answerId"], "text": arguments["text"]}
+    if "questionId" in arguments:
+        answer["questionId"] = arguments["questionId"]
     if "sourceCheck" in arguments:
-        answer = {"id": arguments["answerId"], "text": arguments["text"]}
-        if "questionId" in arguments:
-            answer["questionId"] = arguments["questionId"]
-        prose, by_answer = _source_review(arguments, [answer])
-        return {
-            **{
-                key: arguments[key]
-                for key in ("answerId", "questionId")
-                if key in arguments
-            },
-            "patches": _patches(arguments, prose, by_answer[answer["id"]]),
-        }
-    verified = (
-        []
-        if _withdrawn(arguments["facts"], arguments.get("resumeText", ""))
-        else _verified(arguments["facts"])
-    )
-    checks = numeric_evidence(arguments["text"], verified)["checks"] if verified else []
-    result = {
-        "answerId": arguments["answerId"],
-        "patches": _patches(arguments, verified, checks),
-    }
+        verified, by_answer = _source_review(arguments, [answer])
+        checks = by_answer[answer["id"]]
+    else:
+        verified = (
+            []
+            if _withdrawn(arguments["facts"], arguments.get("resumeText", ""))
+            else _verified(arguments["facts"])
+        )
+        checks = (
+            numeric_evidence(arguments["text"], verified)["checks"] if verified else []
+        )
+    if not arguments.get("attributionCheck"):
+        return _patches(arguments, verified, checks)
+
+    from .mcp_attribution import AttributionIndex
+
+    index = AttributionIndex(arguments["facts"], arguments["sourceCheck"]["resumeText"])
+    eligible = [fact for fact in verified if fact["id"] not in index.excluded_fact_ids]
+    unresolved = [
+        item["claimSpan"]
+        for item in index.assess([answer])
+        if item["status"] != "supported"
+    ]
+    return [
+        patch
+        for patch in _patches(arguments, eligible, checks)
+        if not index.excluded_fact_ids.intersection(patch["citedFactIds"])
+        and not any(
+            patch["start"] < span["end"] and span["start"] < patch["end"]
+            for span in unresolved
+        )
+    ]
+
+
+def propose_verified_patches(arguments):
+    patches = _verified_patches_for(arguments)
+    result = {"answerId": arguments["answerId"], "patches": patches}
     if "questionId" in arguments:
         result["questionId"] = arguments["questionId"]
+    if "selection" in arguments:
+        from .mcp_patch_selection import select_patches
+
+        result["selectionResult"] = select_patches(
+            arguments, arguments["selection"], patches
+        )
     return result
 
 
@@ -395,13 +429,35 @@ def _reviewed_numbers(answer, coverage):
     return rows
 
 
-def _defense_pack(arguments, verified, numeric_by_answer, review_matches):
+def _defense_pack(
+    arguments, verified, numeric_by_answer, review_matches, pending_roles=()
+):
     if not review_matches:
         return []
     from .rubric_review import DEFENSE_TEMPLATES
 
     answers = {a["id"]: a for a in arguments["answers"]}
     candidates = []
+    for item in pending_roles:
+        candidates.append(
+            (
+                -1,
+                item["answerId"],
+                item["claimSpan"]["start"],
+                {
+                    "answerId": item["answerId"],
+                    "question": item["question"],
+                    "citedFactIds": sorted(
+                        {ref["factId"] for ref in item["refs"] if ref.get("factId")}
+                    ),
+                    "answerOutline": [
+                        "원문에 기록된 담당자",
+                        "본인이 수행한 단계",
+                        "확인할 업무 기록",
+                    ],
+                },
+            )
+        )
     for answer_id, checks in numeric_by_answer.items():
         for check in checks:
             status = check["status"]
@@ -462,6 +518,13 @@ def _defense_pack(arguments, verified, numeric_by_answer, review_matches):
         start, end = supplied["start"], supplied["end"]
         if not 0 <= start < end <= len(original) or supplied.get("redacted"):
             continue
+        if any(
+            item["answerId"] == answer_id
+            and start < item["claimSpan"]["end"]
+            and item["claimSpan"]["start"] < end
+            for item in pending_roles
+        ):
+            continue
         quote = original[start:end]
         if "quote" in supplied and supplied["quote"] != quote:
             continue
@@ -514,7 +577,16 @@ def _defense_pack(arguments, verified, numeric_by_answer, review_matches):
     return pack
 
 
-def _markdown(arguments, verdict, metrics, summary, defense, status, posting_status):
+def _markdown(
+    arguments,
+    verdict,
+    metrics,
+    summary,
+    defense,
+    status,
+    posting_status,
+    attribution_status,
+):
     # Indented literal blocks preserve user wording and prevent active Markdown.
     def literal(value):
         return "\n".join("    " + line for line in re.split(r"\r\n?|\n", value))
@@ -564,6 +636,15 @@ def _markdown(arguments, verdict, metrics, summary, defense, status, posting_sta
             lines.append(
                 f"검토 시점 문항 내용 대조 {coverage_label} · 확인 대기 {receipt['unresolvedCount']}건"
             )
+    if attribution_status is not None:
+        lines.append(
+            {
+                "checked": "본인 역할과 원문 주체 대조 완료.",
+                "no_claims": "본인 역할 대조 범위에 해당하는 주장 없음.",
+                "review_required": "본인 기여 또는 승인 주체 확인 필요.",
+                "unverified": "본인 기여에 사용한 답안·원문·사실의 재검토 필요.",
+            }[attribution_status]
+        )
     lines.extend(["", "## 문항별 최종본"])
     for answer, row in zip(arguments["answers"], metrics):
         lines.extend(
@@ -589,6 +670,13 @@ def _markdown(arguments, verdict, metrics, summary, defense, status, posting_sta
             "## 수정 요약",
             "",
             f"현재 답안의 검증된 수정 후보 {summary['candidateCount']}건",
+            *(
+                [
+                    f"현재 최종본에 연결된 수락 수정 {summary['acceptedCount']}건 · 재확인할 선택 기록 {len(summary['unverifiedAnswerIds'])}개"
+                ]
+                if "acceptedCount" in summary
+                else []
+            ),
             "",
             "## 면접 준비",
         ]
@@ -611,6 +699,61 @@ def _markdown(arguments, verdict, metrics, summary, defense, status, posting_sta
             ]
         )
     return "\n".join(lines)
+
+
+def _check_accepted_selections(arguments, current):
+    from .mcp_patch_selection import verify_accepted_selection
+    from .mcp_posting import _posting_source_id
+
+    records = arguments["acceptedSelections"]
+    if sum(len(record["baseText"]) for record in records) > 40_000:
+        raise ToolFailure("LIMIT_EXCEEDED", "arguments.acceptedSelections")
+    answers = {a["id"]: a for a in arguments["answers"]}
+    facts = {f["id"]: f for f in arguments["facts"]}
+    seen, unverified = set(), []
+    accepted = 0
+    posting = arguments.get("postingContext", {}).get("postingText")
+    posting_digest = _posting_source_id(normalize_text(posting)) if posting else None
+    for record in records:
+        receipt = record["receipt"]
+        aid = receipt["answerId"]
+        if aid in seen:
+            raise ToolFailure("DUPLICATE_ID", "arguments.acceptedSelections")
+        seen.add(aid)
+        answer = answers.get(aid)
+        ids = record.get("factIds", list(facts))
+        if (
+            not current
+            or not answer
+            or receipt.get("questionId") != answer.get("questionId")
+            or not set(ids) <= facts.keys()
+            or ("postingDigest" in record and record["postingDigest"] != posting_digest)
+        ):
+            unverified.append(aid)
+            continue
+        proposal = {
+            "answerId": aid,
+            "text": record["baseText"],
+            "facts": [facts[fid] for fid in ids],
+            **({"questionId": answer["questionId"]} if "questionId" in answer else {}),
+            **{
+                k: record[k]
+                for k in ("findings", "styleIssues", "limit")
+                if k in record
+            },
+            **{
+                k: arguments[k]
+                for k in ("sourceCheck", "attributionCheck", "resumeText")
+                if k in arguments
+            },
+        }
+        if verify_accepted_selection(
+            record, proposal, answer["text"], _verified_patches_for
+        ):
+            accepted += len(receipt["patchIds"])
+        else:
+            unverified.append(aid)
+    return {"acceptedCount": accepted, "unverifiedAnswerIds": sorted(unverified)}
 
 
 def export_submission_pack(arguments):
@@ -666,12 +809,43 @@ def export_submission_pack(arguments):
     actual_source = _source_digest(source_check) if source_check else None
     if actual_source != source_stamp:
         current, status = False, "stale" if stamp else "unbound"
+    attribution_status = None
+    pending_roles = []
+    excluded_role_ids = set()
+    role_receipt = submission.get("attributionReview")
+    if role_receipt or arguments.get("attributionCheck"):
+        attribution_status = "unverified"
+        if (
+            current
+            and role_receipt
+            and arguments.get("attributionCheck")
+            and "facts" in arguments
+        ):
+            from .mcp_attribution import AttributionIndex, public_attribution
+
+            index = AttributionIndex(facts, source_check["resumeText"])
+            role_items = index.assess(answers)
+            report = public_attribution(role_items)
+            pending_roles = [
+                item for item in role_items if item["status"] != "supported"
+            ]
+            if (
+                role_receipt["status"] == report["status"]
+                and role_receipt["ruleVersion"] == report["ruleVersion"]
+                and role_receipt["unresolvedCount"] == len(pending_roles)
+            ):
+                attribution_status = report["status"]
+                excluded_role_ids = index.excluded_fact_ids
+        if attribution_status == "unverified":
+            current, status = False, "stale" if stamp else "unbound"
     withdrawn = not source_check and _withdrawn(facts, arguments.get("resumeText", ""))
     if source_check and "facts" in arguments:
         verified, numeric_by_answer = _source_review(arguments, answers)
     else:
         verified = [] if withdrawn else _verified(facts)
         numeric_by_answer = {}
+    if excluded_role_ids:
+        verified = [fact for fact in verified if fact["id"] not in excluded_role_ids]
     counts = Counter()
     for answer in answers:
         if answer["id"] not in numeric_by_answer:
@@ -682,7 +856,22 @@ def export_submission_pack(arguments):
                 checks = _reviewed_numbers(answer, submission["claimCoverage"])
             numeric_by_answer[answer["id"]] = checks
         checks = numeric_by_answer[answer["id"]]
-        if not current and (source_stamp or source_check or posting_status):
+        if attribution_status is not None:
+            checks = [
+                check
+                for check in checks
+                if not any(e["factId"] in excluded_role_ids for e in check["evidence"])
+                and not any(
+                    item["answerId"] == answer["id"]
+                    and check["start"] < item["claimSpan"]["end"]
+                    and item["claimSpan"]["start"] < check["end"]
+                    for item in pending_roles
+                )
+            ]
+            numeric_by_answer[answer["id"]] = checks
+        if not current and (
+            source_stamp or source_check or posting_status or attribution_status
+        ):
             continue
         patches = _patches(
             {
@@ -694,7 +883,16 @@ def export_submission_pack(arguments):
             verified,
             checks,
         )
-        counts.update(p["reasonType"] for p in patches)
+        counts.update(
+            p["reasonType"]
+            for p in patches
+            if not any(
+                item["answerId"] == answer["id"]
+                and p["start"] < item["claimSpan"]["end"]
+                and item["claimSpan"]["start"] < p["end"]
+                for item in pending_roles
+            )
+        )
     if any(row["exceedsLimit"] for row in metrics) or submission["counts"]["blocking"]:
         verdict = "BLOCKED"
     elif verdict == "READY" and (
@@ -708,13 +906,18 @@ def export_submission_pack(arguments):
             for check in checks
         )
         or withdrawn
+        or attribution_status in ("unverified", "review_required")
     ):
         verdict = "NEEDS_FIX"
     summary = {
         "candidateCount": sum(counts.values()),
         "byReason": dict(sorted(counts.items())),
     }
-    defense = _defense_pack(arguments, verified, numeric_by_answer, current)
+    if "acceptedSelections" in arguments:
+        summary.update(_check_accepted_selections(arguments, current))
+    defense = _defense_pack(
+        arguments, verified, numeric_by_answer, current, pending_roles
+    )
     result = {
         "finalVerdict": verdict,
         "reviewStatus": status,
@@ -722,11 +925,20 @@ def export_submission_pack(arguments):
         "patchSummary": summary,
         "interviewDefensePack": defense,
         "markdownSummary": _markdown(
-            arguments, verdict, metrics, summary, defense, status, posting_status
+            arguments,
+            verdict,
+            metrics,
+            summary,
+            defense,
+            status,
+            posting_status,
+            attribution_status,
         ),
     }
     if posting_status is not None:
         result["postingContextStatus"] = posting_status
         if receipt and "questionCoverageStatus" in receipt:
             result["questionCoverageStatus"] = receipt["questionCoverageStatus"]
+    if attribution_status is not None:
+        result["attributionStatus"] = attribution_status
     return result

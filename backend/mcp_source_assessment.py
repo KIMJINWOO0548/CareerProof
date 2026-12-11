@@ -231,6 +231,7 @@ class SourceIndex:
 
     def __init__(self, facts, resume_text):
         self._failure = None
+        self._positions = {}
         self.bound_ids = frozenset()
         self.unsafe_measurement_ids = frozenset()
         self._by_scope = defaultdict(list)
@@ -247,6 +248,7 @@ class SourceIndex:
             self._failure = "INCOMPLETE_LEDGER"
             return
         positions, self._project = _positions(resume_text)
+        self._positions = positions
         by_id = {f["id"]: f for f in ledger}
         ids_by_text = defaultdict(list)
         for fact in ledger:
@@ -314,6 +316,12 @@ class SourceIndex:
             for ref in entry.refs
             if ref["role"] in {"claim", "measurement"}
         )
+
+    def source_sentences(self):
+        """Yield ledger sentences and offsets in the original supplied text."""
+        for sentence, occurrences in self._positions.items():
+            for occurrence in occurrences:
+                yield sentence, self._project(occurrence.start, occurrence.end)
 
     def _add_fact(self, fact, condition, refs, position):
         sentence = fact["text"]

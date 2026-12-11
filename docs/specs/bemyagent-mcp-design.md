@@ -998,11 +998,46 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
       "facts": {"type":"array","minItems":1,"maxItems":200,"items":{"$ref":"#/$defs/Fact"},"description": "이력서 사실 목록. resumeText와 상호 배타적이며 미확인 사실은 확정 근거에서 제외."},
       "resumeText": {"type":"string","minLength":1,"maxLength":100000,"description": "사실 목록 대신 추출할 이력서 원문. 생성되는 사실의 초기 상태는 미확인."},
       "selectedRole": {"type":"string","minLength":1,"maxLength":120,"description": "검토할 공고상의 직무."},
-      "requirements": {"type":"array","minItems":1,"maxItems":60,"items":{"$ref":"#/$defs/Requirement"},"description": "공고에서 추출한 요건 목록."}
+      "requirements": {"type":"array","minItems":1,"maxItems":60,"items":{"$ref":"#/$defs/Requirement"},"description": "공고에서 추출한 요건 목록."},
+      "attributionCheck": {"const":true,"description":"현재 이력서 원문과 확인 사실에 근거한 본인 기여·승인 주체 대조."},
+      "eligibility": {
+        "type": "object",
+        "properties": {
+          "postingText": {"type":"string","minLength":1,"maxLength":50000,"description":"요건 ID와 산정 기준을 추출한 현재 공고 원문."},
+          "periods": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "requirementId": {"type":"string","minLength":1,"maxLength":111},
+                "factId": {"type":"string","minLength":1,"maxLength":111},
+                "startMonth": {"type":"string","pattern":"^(?:19|20)[0-9]{2}-(?:0[1-9]|1[0-2])$"},
+                "endMonth": {"type":"string","pattern":"^(?:19|20)[0-9]{2}-(?:0[1-9]|1[0-2])$"}
+              },
+              "required": ["requirementId","factId"],
+              "additionalProperties": false
+            },
+            "maxItems": 40,
+            "description": "사용자가 해당 요건에 관련 있다고 확인한 경력 사실과 인정 구간. 월 범위 생략 시 해당 사실의 근무 기간.",
+            "uniqueItems": true
+          },
+          "countingPolicy": {
+            "type": "string",
+            "enum": ["posting","user_confirmed"],
+            "description": "공고의 양끝 월 포함·중복 제외 규칙 또는 사용자가 별도 확인한 동일 규칙."
+          },
+          "historyComplete": {"type":"boolean","description":"선택한 요건별 관련 경력 목록을 사용자가 모두 확인한 상태."}
+        },
+        "required": ["postingText","periods"],
+        "additionalProperties": false,
+        "description": "현재 공고와 확인된 경력·자격 근거의 지원자격 산정."
+      }
     },
     "required": ["requirements"],
     "additionalProperties": false,
-    "dependentRequired": {"sourceCheck":["facts"]},
+    "dependentRequired": {"sourceCheck":["facts"],
+      "attributionCheck": ["sourceCheck","facts"],
+      "eligibility": ["facts","sourceCheck"]},
     "oneOf": [{"required":["facts"]},{"required":["resumeText"]}],
     "$defs": {
       "Fact": {
@@ -1210,7 +1245,78 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
           "additionalProperties": false
         }
       },
-      "warnings": {"$ref":"#/$defs/Warnings"}
+      "warnings": {"$ref":"#/$defs/Warnings"},
+      "eligibility": {
+        "type": "object",
+        "properties": {
+          "status": {"type":"string","enum":["met","shortfall","needs_evidence","manual_review"]},
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "requirementId": {"type":"string","minLength":1,"maxLength":111},
+                "importance": {"type":"string","enum":["required","preferred"]},
+                "basis": {
+                  "type": "object",
+                  "properties": {
+                    "quote": {"type":"string","maxLength":80},
+                    "start": {"type":["integer","null"],"minimum":0},
+                    "end": {"type":["integer","null"],"minimum":0},
+                    "sourceId": {"type":"string","minLength":64,"maxLength":65}
+                  },
+                  "required": ["quote","start","end","sourceId"],
+                  "additionalProperties": false
+                },
+                "logic": {"enum":["all","any",null]},
+                "requiredMonths": {"type":["integer","null"],"minimum":0},
+                "countedMonths": {"type":["integer","null"],"minimum":0},
+                "overlapMonths": {"type":["integer","null"],"minimum":0},
+                "remainingMonths": {"type":["integer","null"],"minimum":0},
+                "asOf": {"type":["string","null"],"maxLength":10},
+                "policySource": {"type":"string","enum":["posting","user_confirmed","unknown"]},
+                "periodRefs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "factId": {"type":"string","minLength":1,"maxLength":111},
+                      "startMonth": {"type":"string","pattern":"^(?:19|20)[0-9]{2}-(?:0[1-9]|1[0-2])$"},
+                      "endMonth": {"type":"string","pattern":"^(?:19|20)[0-9]{2}-(?:0[1-9]|1[0-2])$"}
+                    },
+                    "required": ["factId","startMonth","endMonth"],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 40
+                },
+                "credential": {"type":["string","null"],"maxLength":32},
+                "credentialFactIds": {"type":"array","items":{"type":"string","minLength":1,"maxLength":111},"maxItems":10},
+                "status": {"type":"string","enum":["met","shortfall","needs_evidence","manual_review"]}
+              },
+              "required": [
+                "requirementId",
+                "importance",
+                "basis",
+                "logic",
+                "requiredMonths",
+                "countedMonths",
+                "overlapMonths",
+                "remainingMonths",
+                "asOf",
+                "policySource",
+                "periodRefs",
+                "credential",
+                "credentialFactIds",
+                "status"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 60
+          }
+        },
+        "required": ["status","rows"],
+        "additionalProperties": false
+      }
     },
     "required": ["requirements","gaps","recommendations","warnings","cards","coverage","dataOrigin","keywordCoverage","unverifiedKeywords"],
     "additionalProperties": false,
@@ -1346,12 +1452,14 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
         "required": ["postingTitle"],
         "additionalProperties": false,
         "description": "현재 공고판을 최종 검토 결과에 연결할 정보."
-      }
+      },
+      "attributionCheck": {"type":"boolean","const":true,"description":"같은 이력서 원문의 업무 주체와 초안의 직접 수행·지원·검토·승인 대조."}
     },
     "required": ["answers"],
     "dependentRequired": {"formCheck":["application"],
       "postingContext": ["application"],
-      "reviewOptions": ["application"]},
+      "reviewOptions": ["application"],
+      "attributionCheck": ["sourceCheck"]},
     "additionalProperties": false,
     "$defs": {
       "Answer": {
@@ -1725,6 +1833,28 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
           "totalSwaps"
         ],
         "additionalProperties": false
+      },
+      "attributionAssessment": {
+        "type": "object",
+        "properties": {
+          "status": {"type":"string","enum":["no_claims","checked","review_required"]},
+          "ruleVersion": {"type":"string","const":"attribution-1"},
+          "counts": {
+            "type": "object",
+            "properties": {
+              "supported": {"type":"integer","minimum":0},
+              "actor_conflict": {"type":"integer","minimum":0},
+              "evidence_needed": {"type":"integer","minimum":0},
+              "manual_review": {"type":"integer","minimum":0}
+            },
+            "required": ["supported","actor_conflict","evidence_needed","manual_review"],
+            "additionalProperties": false
+          },
+          "items": {"type":"array","items":{"$ref":"#/$defs/AttributionItem"},"maxItems":12},
+          "omittedItems": {"type":"integer","minimum":0}
+        },
+        "required": ["status","ruleVersion","counts","items","omittedItems"],
+        "additionalProperties": false
       }
     },
     "required": ["engine","total","personas","warnings","dataOrigin"],
@@ -1976,6 +2106,16 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
             "additionalProperties": false,
             "description": "현재 공고판과 검토 범위를 연결하는 값.",
             "dependentRequired": {"questionCoverageStatus":["unresolvedCount"],"unresolvedCount":["questionCoverageStatus"]}
+          },
+          "attributionReview": {
+            "type": "object",
+            "properties": {
+              "ruleVersion": {"type":"string","const":"attribution-1"},
+              "status": {"type":"string","enum":["no_claims","checked","review_required"]},
+              "unresolvedCount": {"type":"integer","minimum":0}
+            },
+            "required": ["ruleVersion","status","unresolvedCount"],
+            "additionalProperties": false
           }
         },
         "required": ["verdict","counts","coverage","checks","reviewedDigest","formatVerdict","claimCoverage"],
@@ -2138,7 +2278,8 @@ PDF 사실마다 원본의 1부터 시작하는 쪽수를 보존한다. 서식 �
                            },
                            "required": ["status","baselineSpan"],
                            "additionalProperties": false
-                         }
+                         },
+      "AttributionItem": {"type":"object","properties":{"answerId":{"type":"string","minLength":1,"maxLength":111},"claimSpan":{"$ref":"#/$defs/SourceClaimSpan"},"draftActor":{"type":"string","enum":["self","unclear","operations_lead","development_lead","team_lead","responsible_person","administrator","assignee","colleague"]},"action":{"type":"string","enum":["deployment_approval","deployment_review","log_analysis_support","log_analysis_lead","log_review"]},"status":{"type":"string","enum":["supported","actor_conflict","evidence_needed","manual_review"]},"refs":{"type":"array","items":{"type":"object","properties":{"factId":{"type":"string","minLength":1,"maxLength":111},"sourceSpan":{"$ref":"#/$defs/ResumeSpan"},"actor":{"type":"string","enum":["self","unclear","operations_lead","development_lead","team_lead","responsible_person","administrator","assignee","colleague"]},"action":{"type":"string","enum":["deployment_approval","deployment_review","log_analysis_support","log_analysis_lead","log_review"]}},"required":["factId","sourceSpan","actor","action"],"additionalProperties":false},"maxItems":3},"question":{"type":["string","null"],"maxLength":120}},"required":["answerId","claimSpan","draftActor","action","status","refs","question"],"additionalProperties":false}
     },
     "dependentRequired": {
       "contract": ["features","submission","defenseQuestions"],
@@ -2229,7 +2370,8 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
         "required": ["questionCoverage","postingText","focusQuestionId","answerId"],
         "additionalProperties": false,
         "description": "현재 공고의 선택 문항에 대한 요청별 답안 대조와 사용자 확인."
-      }
+      },
+      "attributionCheck": {"type":"boolean","const":true,"description":"같은 이력서 원문의 업무 주체와 초안의 직접 수행·지원·검토·승인 대조."}
     },
     "required": ["text"],
     "additionalProperties": false,
@@ -2299,7 +2441,8 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
         "required": ["id","text","category","role","section"],
         "additionalProperties": false
       }
-    }
+    },
+    "dependentRequired": {"attributionCheck":["sourceCheck"]}
   },
   "outputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2514,6 +2657,28 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
           "swapCandidates",
           "totalSwaps"
         ],
+        "additionalProperties": false
+      },
+      "attributionAssessment": {
+        "type": "object",
+        "properties": {
+          "status": {"type":"string","enum":["no_claims","checked","review_required"]},
+          "ruleVersion": {"type":"string","const":"attribution-1"},
+          "counts": {
+            "type": "object",
+            "properties": {
+              "supported": {"type":"integer","minimum":0},
+              "actor_conflict": {"type":"integer","minimum":0},
+              "evidence_needed": {"type":"integer","minimum":0},
+              "manual_review": {"type":"integer","minimum":0}
+            },
+            "required": ["supported","actor_conflict","evidence_needed","manual_review"],
+            "additionalProperties": false
+          },
+          "items": {"type":"array","items":{"$ref":"#/$defs/AttributionItem"},"maxItems":12},
+          "omittedItems": {"type":"integer","minimum":0}
+        },
+        "required": ["status","ruleVersion","counts","items","omittedItems"],
         "additionalProperties": false
       }
     },
@@ -2786,7 +2951,8 @@ highlights의 start/end는 입력 원문의 0 기반 Unicode 코드포인트 반
         },
         "required": ["status","includeSpaces","byteEncoding","measures","trimCandidates"],
         "additionalProperties": false
-      }
+      },
+      "AttributionItem": {"type":"object","properties":{"answerId":{"type":"string","minLength":1,"maxLength":111},"claimSpan":{"$ref":"#/$defs/SourceClaimSpan"},"draftActor":{"type":"string","enum":["self","unclear","operations_lead","development_lead","team_lead","responsible_person","administrator","assignee","colleague"]},"action":{"type":"string","enum":["deployment_approval","deployment_review","log_analysis_support","log_analysis_lead","log_review"]},"status":{"type":"string","enum":["supported","actor_conflict","evidence_needed","manual_review"]},"refs":{"type":"array","items":{"type":"object","properties":{"factId":{"type":"string","minLength":1,"maxLength":111},"sourceSpan":{"$ref":"#/$defs/ResumeSpan"},"actor":{"type":"string","enum":["self","unclear","operations_lead","development_lead","team_lead","responsible_person","administrator","assignee","colleague"]},"action":{"type":"string","enum":["deployment_approval","deployment_review","log_analysis_support","log_analysis_lead","log_review"]}},"required":["factId","sourceSpan","actor","action"],"additionalProperties":false},"maxItems":3},"question":{"type":["string","null"],"maxLength":120}},"required":["answerId","claimSpan","draftActor","action","status","refs","question"],"additionalProperties":false}
     }
   }
 }

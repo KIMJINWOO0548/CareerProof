@@ -99,6 +99,26 @@ class HTTPTests(unittest.TestCase):
         )
         return data
 
+    def test_review_detects_an_approval_claim_and_withholds_the_patch(self):
+        from tests.test_mcp_attribution import MANAGER, SOLE, SUPPORT
+
+        resume = "경력\n- " + SUPPORT + "\n- " + MANAGER
+        extracted = self.success("extract_resume_evidence", {"text": resume})
+        args = {
+            "text": SOLE,
+            "facts": [dict(f, verified=True) for f in extracted["facts"]],
+            "sourceCheck": {"resumeText": resume},
+            "attributionCheck": True,
+        }
+        assessed = self.success("style_check", args)["attributionAssessment"]
+        self.assertEqual(assessed["status"], "review_required")
+        proposal = self.success(
+            "propose_verified_patches",
+            {**args, "answerId": "a1", "selection": {"mode": "candidates"}},
+        )
+        self.assertEqual(proposal["selectionResult"]["status"], "candidates")
+        self.assertEqual(proposal["patches"], [])
+
     def test_discovery_and_pipeline(self):
         reply = self.post(
             rpc(

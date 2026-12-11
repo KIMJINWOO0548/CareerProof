@@ -124,6 +124,12 @@ def _reductions(review):
             yield f"/questionCoverage/swapCandidates/{len(candidates)}"
 
     assessment = review.get("sourceAssessment")
+    attribution = review.get("attributionAssessment")
+    if attribution is not None:
+        while len(attribution["items"]) > 1:
+            attribution["items"].pop()
+            attribution["omittedItems"] += 1
+            yield f"/attributionAssessment/items/{len(attribution['items'])}"
     if comparison is not None or (assessment is not None and submission):
         coverage = submission["claimCoverage"]
         claim_rows = coverage["checks"]
@@ -152,6 +158,10 @@ def _reductions(review):
 
     yield from _drop_findings(checks, "warning", kept=0)
     yield from _drop_findings(checks, "blocking", kept=0)
+    if attribution is not None and attribution["items"]:
+        attribution["items"].pop()
+        attribution["omittedItems"] += 1
+        yield "/attributionAssessment/items/0"
     if question_coverage is not None:
         if items := question_coverage["items"]:
             items.pop()

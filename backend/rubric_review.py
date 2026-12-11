@@ -883,4 +883,38 @@ def committee_review(arguments):
             result["formComparison"] = form_comparison
         if question_coverage is not None:
             result["questionCoverage"] = question_coverage
+    if arguments.get("attributionCheck"):
+        from .mcp_attribution import AttributionIndex, public_attribution
+
+        index = AttributionIndex(
+            arguments.get("application", {}).get("facts", []),
+            arguments["sourceCheck"]["resumeText"],
+            source_index,
+        )
+        items = index.assess(raw_answers)
+        assessment = public_attribution(items)
+        result["attributionAssessment"] = assessment
+        if "submission" in result:
+            unresolved = [item for item in items if item["status"] != "supported"]
+            submission["attributionReview"] = {
+                "ruleVersion": assessment["ruleVersion"],
+                "status": assessment["status"],
+                "unresolvedCount": len(unresolved),
+            }
+            if unresolved and submission["verdict"] == "ready":
+                submission["verdict"] = "needs_fix"
+            result["defenseQuestions"] = [
+                question
+                for question in result["defenseQuestions"]
+                if not any(
+                    fid in index.excluded_fact_ids
+                    for fid in question.get("factIds", [])
+                )
+                and not any(
+                    item["answerId"] == question["answerId"]
+                    and item["claimSpan"]["start"] < question["end"]
+                    and question["start"] < item["claimSpan"]["end"]
+                    for item in unresolved
+                )
+            ]
     return result

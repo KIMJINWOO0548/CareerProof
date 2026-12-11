@@ -84,8 +84,12 @@ docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --me
 
 | 도구 | 필수 입력 | 선택 입력 | 결과 |
 |---|---|---|---|
-| `propose_verified_patches` | `answerId, text, facts` | `questionId, findings, styleIssues, limit, resumeText` | 원문에 적용할 수 있는 후보 최대 5개. 각 항목에 `patchId, reasonType, start, end, before, after, citedFactIds, charDelta, unverifiedClaimsAdded`가 있다. |
-| `export_submission_pack` | `postingTitle, companyName, selectedRole, answers, submission` | `facts, defenseQuestions, resumeText` | `finalVerdict, reviewStatus, answerMetrics, patchSummary, interviewDefensePack, markdownSummary`. |
+| `propose_verified_patches` | `answerId, text, facts` | `questionId, findings, styleIssues, limit, resumeText, sourceCheck, attributionCheck, selection` | 원문에 적용할 수 있는 후보 최대 5개. 선택 모드에서는 `selectionResult`에 미리본 사본, 원문 및 수정본 좌표, 수락 기록을 단계별로 반환한다. |
+| `export_submission_pack` | `postingTitle, companyName, selectedRole, answers, submission` | `facts, defenseQuestions, resumeText, sourceCheck, attributionCheck, postingContext, acceptedSelections` | 최종 판정, 문항별 분량, 수정 요약, 면접 준비표, 마크다운 요약. 선택 기록을 보낸 경우 현재 남은 후보와 재현된 수락 건수를 구별한다. |
+
+`match_requirements.eligibility`는 원문에서 확인한 경력 하한과 자격증 조건을 대조한다. 같은 달을 두 경력에 넣으면 한 번만 산입한다. 예를 들어 각각 18개월인 두 경력이 12개월 겹치면 인정 기간은 24개월이다. 산정 방법, 재직 중인 경력의 기준일, 해석할 수 없는 필수 조항은 확인 대상으로 남긴다.
+
+`attributionCheck`의 첫 규칙은 로그 분석 지원·주도·검토와 배포 검토·승인에 적용된다. 담당자가 불명확하거나 업무·시점이 다르면 확인할 범위를 반환한다. `no_claims`는 해당 규칙으로 검사할 주장을 찾지 못했다는 뜻이다. [지원자 확인과 사본 재검토 절차](bemyagent-builder-prompt.md)
 
 수정 도구는 `facts`에서 확인된 사실만 사용한다. `findings`는 `committee_review.submission.checks[].findings[]`의 개별 지적, `styleIssues`는 `style_check.highlights[]`의 개별 문체 지적을 받는다. 문항·답변과 원문 인용이 같은 위치에서만 연결한다. 수치 대조로 확인된 25% → 20% 같은 교정, 독립된 블라인드 라벨, 확인된 사실 문장을 유지한 상투어 삭제 등을 제안한다. `reasonType=missing_evidence`와 단일 확인 사실 ID가 지정된 경우에는 근거 확인용 자리표시 문장을 그 사실의 원문으로 교체할 수 있다. `start/end`는 받은 초안의 Unicode 코드포인트 반개구간이다. 각 후보의 `before`가 최신 원문과 정확히 일치할 때만 사용자가 적용한다. 인용이 투영 과정에서 변형될 후보는 생략된다.
 
