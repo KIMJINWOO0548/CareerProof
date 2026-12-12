@@ -79,7 +79,7 @@ ASSETS = {
 BODY_LIMIT = 1024 * 1024
 DESKTOP_WORKSPACES = "/api/desktop/workspaces"
 DESKTOP_HEADER = "X-CareerProof-Desktop"
-DESKTOP_BRIDGE_POST = {"/api/agent/read", "/api/agent/claim", "/api/agent/submit"}
+DESKTOP_BRIDGE_POST = {"/api/agent/read", "/api/agent/claim", "/api/agent/check", "/api/agent/submit"}
 
 
 class LocalApp(ThreadingHTTPServer):
@@ -107,8 +107,8 @@ class LocalApp(ThreadingHTTPServer):
         self.draft_slot = BoundedSemaphore(1)
         self.history = History(history_path)
         self.receipts = DraftReceipts()
-        self.agent_tasks = AgentTasks()
         self.workers = WorkerManager(self.history, self.generate)
+        self.agent_tasks = AgentTasks(checker=self.workers.check_draft)
 
     def generate(self, data, key):
         return self.model_request(self.draft, data, key)
@@ -337,7 +337,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise DraftError(403, "현재 로컬 작업 화면에서 요청하세요.")
             history = self.path.startswith("/api/history/")
             workers = self.path == "/api/runs" or self.path.startswith("/api/runs/")
-            agent = re.fullmatch(r"/api/agent/(start|result|cancel|read|claim|submit)", self.path)
+            agent = re.fullmatch(r"/api/agent/(start|result|cancel|read|claim|check|submit)", self.path)
             evidence = self.path in {"/api/extract", "/api/github", "/api/dart", "/api/job-posting"}
             desktop = (
                 self.path == DESKTOP_WORKSPACES

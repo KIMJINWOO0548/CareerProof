@@ -6,6 +6,7 @@ import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 from backend.__main__ import LocalApp
 
@@ -114,21 +115,24 @@ class AgentTaskTests(unittest.TestCase):
         self.assertEqual(self.post("agent/cancel", second, "b"), (200, {}))
         self.assertEqual(self.post("agent/read", second)[0], 404)
 
-    def test_idle_expiry_and_caps(self):
+    @patch("backend.agent_tasks.monotonic", return_value=0.0)
+    def test_idle_expiry_and_caps(self, clock):
         store = self.server.agent_tasks
-        store.ttl = .25
+        store.ttl = 0.25
         store.owner_limit = 1
         store.total_limit = 2
         first = self.start()["code"]
         self.assertEqual(self.post("agent/start", self.data, "a")[0], 429)
         self.start("b")
         self.assertEqual(self.post("agent/start", self.data, "c")[0], 429)
+        # Let the idle reaper observe expiry only after both caps have been checked.
+        clock.return_value = store.ttl
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             with store.condition:
                 if not store.tasks:
                     break
-            time.sleep(.015)
+            time.sleep(0.015)
         with store.condition:
             self.assertFalse(store.tasks)
         self.assertEqual(self.post("agent/result", {"code": first}, "a")[0], 404)

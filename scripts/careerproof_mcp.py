@@ -20,6 +20,15 @@ def tool(name, description, **fields):
 
 TOOLS = [
     tool("read_writing_task", "Read the masked writing task for the supplied CareerProof code.", code=CODE),
+    {
+        **tool(
+            "check_draft",
+            "Optionally check length and the first unsupported number/unit against selected masked facts "
+            "after read_writing_task. Each mask counts as one character. Does not save or submit the draft.",
+            code=CODE, text=DRAFT_TEXT, factIds=FACT_IDS,
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    },
     tool("submit_draft", "Return a draft with its supporting fact IDs to CareerProof for review.",
          code=CODE, text=DRAFT_TEXT, factIds=FACT_IDS),
 ]
@@ -76,12 +85,33 @@ def call(name, args, port):
                     or not isinstance(refs, list) or not 1 <= len(refs) <= 40
                     or not all(bounded_string(ref, 100) for ref in refs) or len(set(refs)) != len(refs)):
                 return content("Supply draft text and a list of distinct supporting fact IDs.", True)
-            reply = post(port, "/api/agent/submit", {"code": args["code"],
-                        "draft": {"text": args["text"], "factIds": refs}})
+            payload = {"code": args["code"], "draft": {"text": args["text"], "factIds": refs}}
+            if name == "check_draft":
+                reply = post(port, "/api/agent/check", payload)
+                if reply.get("status") != "checked" or reply.keys() != {
+                    "status", "chars", "charLimit", "overBy", "hasMasks", "unsupportedNumber", "issues"
+                }:
+                    raise ValueError()
+                return {
+                    **content(json.dumps(reply, ensure_ascii=False, allow_nan=False)),
+                    "structuredContent": reply,
+                }
+            reply = post(port, "/api/agent/submit", payload)
             if reply.get("status") != "received":
                 raise ValueError()
             reply = {"status": "received"}
         return content(json.dumps(reply, ensure_ascii=False, allow_nan=False))
+    except LocalHTTPError as error:
+        if name == "check_draft":
+            reason = {
+                409: "Read the writing task before checking. A submitted task cannot be checked.",
+                422: "Use only the supplied mask tokens and distinct fact IDs. Check the draft format.",
+                429: "The local checker is busy. Try again shortly.",
+                503: "The local checker is unavailable. Check the app's Node.js runtime.",
+            }.get(error.status)
+            if reason:
+                return content(reason, True)
+        return content("CareerProof could not complete the request. Check the local app and task code.", True)
     except (OSError, http.client.HTTPException, TypeError, ValueError, RecursionError):
         return content("CareerProof could not complete the request. Check the local app and task code.", True)
 
@@ -124,7 +154,7 @@ class Session:
             result = {"tools": TOOLS}
         elif method == "tools/call":
             name = params.get("name")
-            if name not in ("read_writing_task", "submit_draft"):
+            if not any(tool["name"] == name for tool in TOOLS):
                 return error(req_id, -32602, "Unknown tool")
             result = call(name, params.get("arguments"), self.port)
         else:

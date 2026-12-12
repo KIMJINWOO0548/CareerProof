@@ -1,8 +1,9 @@
 // Local NDJSON transport for the same decision rules that run in the browser.
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { countText } from '../frontend/analysis.js';
 import { createLoop } from '../frontend/loop.js';
-import { approveRevision, restoreWorkspace, saveRevision } from '../frontend/workspace.js';
+import { approveRevision, restoreWorkspace, saveRevision, unsupportedNumericClaim } from '../frontend/workspace.js';
 
 const MiB = 1024 * 1024;
 const terminal = new Set(['completed', 'cancelled']);
@@ -230,10 +231,30 @@ function host() {
   return { handle, done: () => finishing };
 }
 
+function checkDraft({ text, facts, charLimit, hasMasks }) {
+  const { chars, violations } = countText(text, { maxChars: charLimit });
+  const unsupported = unsupportedNumericClaim(text, facts);
+  const issues = [];
+  if (violations.length) issues.push({ code: 'count_limit', message: violations.join(' ') });
+  if (unsupported) issues.push({ code: 'unsupported_number', message: messages.unsupported_number });
+  if (hasMasks) issues.push({
+    code: 'masked_text',
+    message: '가린 부분은 각각 한 글자로 계산했습니다. 앱에서 복원한 뒤 최종 분량과 수치를 확인하세요.',
+  });
+  return {
+    status: 'checked', chars, charLimit, overBy: charLimit === null ? 0 : Math.max(0, chars - charLimit),
+    hasMasks, unsupportedNumber: unsupported?.token.slice(0, 80) ?? null, issues,
+  };
+}
+
 async function main() {
-  if (process.argv[2] === '--checkpoint') {
+  const operation = process.argv[2];
+  if (operation === '--checkpoint' || operation === '--check-draft') {
     try {
-      for await (const value of frames(20 * MiB)) { send(checkpoint(value)); return; }
+      for await (const value of frames(20 * MiB)) {
+        send(operation === '--checkpoint' ? checkpoint(value) : checkDraft(value));
+        return;
+      }
       requireValue(false);
     } catch (error) { send(failure(error)); }
     return;

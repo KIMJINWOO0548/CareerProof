@@ -129,11 +129,35 @@ class WorkerManager:
         self.generate = generate
         self.node = shutil.which("node" if node_path is None else str(node_path))
         self.available = bool(self.node and SCRIPT.is_file())
+        self.check_slots = threading.BoundedSemaphore(2)
         self.cv = threading.Condition()
         self.secret = secrets.token_bytes(32)
         self.runs = {}
         self.deleted = {}
         self.closed = False
+
+    def check_draft(self, payload):
+        if self.closed or not self.available:
+            raise WorkerError(503, "worker_unavailable", "로컬 초안 검사에 Node.js가 필요합니다.")
+        if not self.check_slots.acquire(blocking=False):
+            raise WorkerError(429, "worker_capacity", "진행 중인 초안 검사가 끝나면 다시 시도하세요.")
+        try:
+            result = subprocess.run(
+                node_args(self.node, "--check-draft"),
+                check=False,
+                input=wire(payload) + b"\n",
+                stdout=subprocess.PIPE,
+                timeout=4,
+                **process_options(),
+            )
+            report = json.loads(result.stdout)
+            if result.returncode or not isinstance(report, dict) or report.get("status") != "checked":
+                raise ValueError()
+            return report
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            raise WorkerError(503, "worker_unavailable", "초안을 검사할 수 없습니다.") from None
+        finally:
+            self.check_slots.release()
 
     def _lookup(self, owner, run_id):
         with self.cv:
