@@ -72,7 +72,7 @@ function requirementTerms(text) {
   const terms = termsIn(text);
   const parts = text.normalize("NFKC").split(ALTERNATIVE).flatMap(part => part.split(TASK_BREAK));
   for (const part of parts) {
-    const name = /^\s*([A-Z][a-zA-Z0-9]{2,}(?:[.-][a-zA-Z0-9]+)*)(?=(?:으로|로|에서|을|를)\s|\s+(?:기반|환경|프레임워크|라이브러리|사용)|\s+(?:[가-힣]{1,12}\s+){0,4}(?:개발|구축|구현|운영|배포|작성)|\s*$)/u.exec(part)?.[1];
+    const name = /^\s*([A-Z][a-zA-Z0-9]{2,}(?:[.-][a-zA-Z0-9]+)*)(?=(?:으로|로|에서|을|를|의)\s|\s+(?:기반|환경|프레임워크|라이브러리|사용|ORM\b|SDK\b)|\s+(?:[가-힣]{1,12}\s+){0,4}(?:개발|구축|구현|운영|설계|배포|작성)|\s*$)/u.exec(part)?.[1];
     if (name && /[a-z]/u.test(name) && !terms.includes(name) && !termsIn(name).length) terms.push(name);
   }
   return terms;
@@ -310,14 +310,22 @@ const DONE = /했|하였|되었|됐|낮췄|만들었|넣었|줄였|줄었|맡았
 
 function actionIssue(text, sharedCompletion = false) {
   const actionText = text.replace(/(?:실행|조회|쿼리)\s*계획(?!(?:서|을?\s*수립))/gu, "실행 정보")
+    .replace(/(?:되지|하지)\s*않는\s*(?:문제|오류|현상)(?:을|를)\s*(?:해결|수정)하기\s*위해(?=.{0,96}(?:수정|변경|추가|교체|조정)(?:했|하였))/gu, " 문제 해결 ")
     .replace(/중복\s*(?:증가|발생)하지\s*않(?:는지|는\s*것을)\s*(?=(?:검증|확인)(?:했|하였))/gu, "중복 방지 ");
   const blocked = BLOCKED_ACTIONS.find(([, pattern]) => pattern.test(actionText));
   if (blocked) return blocked[0];
-  if (TEAM_ACTION.test(text) && !PERSONAL_ROLE.test(text)) return "개인 역할 확인 필요";
+  if (TEAM_ACTION.test(text) && !PERSONAL_ROLE.test(text)) {
+    // A named workplace or the users of a tool need not be the actors.
+    const actors = text.replace(/(?:여러|각)\s*팀의\s+/gu, "")
+      .replace(/^\s*(?!저희|외부|다른|협력|타사)[가-힣]{2,10}팀에서\s+(?=[A-Za-z.#][\w+#. -]{0,32}(?:으로|로)\s.{1,60}(?:개발|구현|작성|구축)했습니다)/u, "");
+    if (TEAM_ACTION.test(actors)) return "개인 역할 확인 필요";
+  }
   if (NOMINAL_IMPLEMENTATION.test(text) || AUTHORED_AUTOMATION.test(text)) return "";
   const performed = ACTION.test(text) || /수정|합쳤|묶었|삭제|거부|바인딩|저장|복원|생성|출시|보정|정규화|(?:검색|재현율|정밀도).{0,20}평가/u.test(text) ||
+    /(?:파티션|키).{0,28}(?:몰리|몰려|집중|쏠림).{0,30}(?:발견|파악)/u.test(text) ||
     /(?:을|를)\s*(?:[가-힣]{1,10}(?:화|킹|링|팅|싱|딩)|이관|변환|통합|분리|치환|수집|분류)(?:했|하였)/u.test(text);
-  return ENGLISH_DONE.test(text) || (performed && (sharedCompletion || DONE.test(text))) ? "" : "기술 언급";
+  return ENGLISH_DONE.test(text) || (performed && (sharedCompletion || DONE.test(text) ||
+    /(?:조회|분석|추적)해.{0,30}(?:찾았|밝혔|알아냈)/u.test(text))) ? "" : "기술 언급";
 }
 
 // A shorthand result must have an object. "React 개발" alone may be a skill list.
@@ -328,7 +336,7 @@ const AUTHORED_AUTOMATION = /(?:제가|직접|본인이)\s*(?:작성|구성|설�
 const IMPLEMENTED_BEHAVIOR = [
   NOMINAL_IMPLEMENTATION,
   AUTHORED_AUTOMATION,
-  /(?:모듈|컴포넌트|클래스|라이브러리)(?:을|를)?\s*(?:직접\s*)?작성(?:했|해|하[고였여])/u,
+  /(?:모듈|컴포넌트|클래스|라이브러리)(?:을|를)?\s*(?:[A-Za-z.#][\w.+#-]*(?:으로|로)\s*)?(?:직접\s*)?작성(?:했|해|하[고였여])/u,
   /(?:화면|컴포넌트|모듈|도구|서버|서비스|API|기능)(?:을|를)?\s*(?:직접\s*)?만들(?:고|어)/iu,
   /(?:\bDAG\b|워크플로|배치\s*스텝|적재\s*스텝|Dockerfile)(?:을|를)?\s*(?:직접\s*)?작성(?:했|해|하[고였여])/iu,
   /(?:데이터|필드|항목|입력값).{0,25}바인딩하고.{0,40}(?:오류|메시지).{0,15}(?:표시|반환)/u,
@@ -338,6 +346,16 @@ const IMPLEMENTED_BEHAVIOR = [
 ];
 
 const CONDITIONS = [
+  ["서버 입력 검증", /서버\s*(?:측|사이드)?\s*입력(?:값)?\s*검증/u,
+    /(?:서버|폼\s*액션|서버\s*액션|미들웨어|핸들러).{0,55}(?:입력값|필드|형식|길이|유효성|요청|파라미터).{0,36}(?:검증|검사|확인)(?:했|하[고였여는]|해)/u],
+  ["검색 품질 개선", /검색\s*(?:품질|정확도|정밀도).{0,18}(?:개선|향상|높)/u,
+    /(?:분석기|토크나이저|동의어|사용자\s*사전|랭킹|검색\s*가중치).{0,40}(?:수정|변경|추가|교체|조정|개선|적용)(?:했|하[고였여]|해)|(?:검색\s*(?:정확도|정밀도|재현율)|NDCG|MRR).{0,32}(?:높였|개선했|향상|상승)/iu],
+  ["서비스 간 요청 추적", /서비스\s*간.{0,20}(?:추적|트레이싱)|분산\s*(?:추적|트레이싱)/u,
+    /(?:서비스|시스템).{0,36}(?:같은|동일한|공통).{0,12}(?:트레이스|trace)\s*[_-]?id.{0,24}(?:추적|조회|연결)|분산\s*(?:추적|트레이싱).{0,15}(?:적용|구축|구현)(?:했|하였)/iu],
+  ["데이터 쏠림 완화", /(?:데이터|키|파티션)\s*(?:쏠림|편향|스큐)|\bdata\s+skew\b/iu,
+    /(?:키|파티션).{0,24}(?:나눠|나누어|분산|분할|솔팅|salting).{0,48}(?:줄였|감소|단축|개선)|(?:쏠림|스큐|skew).{0,20}(?:해소|완화|해결)(?:했|하였)/iu],
+  ["복수 파일 분석", /(?:여러|다수의|복수의?).{0,18}파일.{0,20}분석/u,
+    /(?:여러.{0,18}파일|파일\s*(?:[2-9]|\d{2,})개|다수의?\s*파일).{0,42}(?:함께|한\s*번에|일괄|동시에).{0,42}(?:분석(?:했|하였)|(?:비율|평균|률|율|분포|통계).{0,12}(?:계산|산출|집계))/u],
   ["메시지 소비", /컨슈머|소비자|메시지\s*소비|\bconsumer\b/iu,
     /컨슈머|소비자|\bconsumer\b|(?:토픽|메시지|이벤트).{0,20}(?:구독|소비|수신)|소비\s*(?:스팬|트레이스)/iu],
   ["메시지 발행", /프로듀서|생산자|메시지\s*발행|\bproducer\b/iu,
@@ -419,7 +437,7 @@ const CONDITIONS = [
     /배포(?:를|을)?\s*자동화\s*(?:해|했|하[고였며여]|함|완료)|자동(?:으로)?\s*배포\s*(?:해|했|하[고였며여]|함|완료)|\bautomated\s+(?:image\s+)?deployments?\b/iu],
   ["백엔드", /백엔드|\bback[- ]?end\b/iu, /백엔드|\bback[- ]?end\b|서버|인증\s*모듈|(?:조회|내부|인증)\s*API|\b(?:nestjs|flask|fastapi|django)\b.{0,20}API|\bAPI\b.{0,18}\b(?:nestjs|flask|fastapi|django)\b/iu],
   ["이벤트 스트리밍", /스트리밍|\bstreaming\b/iu,
-    /스트리밍\s*(?:해|했|하[고였며여도록]|함)|(?:이벤트|업데이트|상태).{0,12}(?:스트림으로|실시간으로)\s*(?:전송|보냈)|(?:파일|데이터).{0,16}스트림(?:\s*방식)?으로\s*전송|\bstreamed\b/iu],
+    /스트리밍\s*(?:해|했|하[고였며여도록]|함)|(?:이벤트|업데이트|상태).{0,12}(?:스트림으로|실시간으로)\s*(?:전송|보냈)|(?:파일|데이터).{0,16}스트림(?:\s*방식)?으로\s*전송|\bstreamingresponse\b.{0,42}(?:전송|반환|보냈)|\bstreamed\b/iu],
   ["요청 취소 처리", /요청\s*취소.{0,30}(?:종료|중단|정리)/u,
     /취소\s*토큰.{0,24}(?:전달|연결).{0,30}(?:끊|해제|취소).{0,25}(?:종료|중단).{0,20}(?:검증|확인)/u],
   ["검색 API", /검색\s*(?:API|엔드포인트)|\bsearch\s+(?:API|endpoint)\b/iu,
@@ -646,6 +664,9 @@ const TARGET_FORMS = new Map([
   ["API", /\bAPI\b|엔드포인트|핸들러|라우트|\b(?:GET|POST|PUT|PATCH|DELETE)\s+\//iu],
   ["컴포넌트", /컴포넌트|\bcomponents?\b/iu],
   ["도구", /도구|툴|유틸리티|\b(?:tool|utility|cli)\b/iu],
+  ["명령줄", /명령줄|커맨드\s*라인|\b(?:cli|command[- ]line)\b/iu],
+  ["확인", /확인|검증|검사/u],
+  ["검색", /검색|\bsearch\b/iu],
   ["큐", /큐|\bqueue\b/iu],
 ]);
 
@@ -653,18 +674,35 @@ const TARGET_FORMS = new Map([
 // in "개인정보를 마스킹한 경험" when the closed condition list is insufficient.
 function taskDetails(text, conditions) {
   const details = [];
+  // Bind the action to its object. Authoring documentation for a program
+  // is different from authoring the program itself.
+  const artifact = /(프로그램|규칙|스크립트|테스트|플레이북|모듈|미들웨어|정책|플러그인)(?:을|를)?\s*(?:직접\s*)?작성/u.exec(text)?.[1];
+  if (artifact) {
+    details.push({ label: artifact + " 작성", pattern: new RegExp(artifact +
+      "(?:\\s*\\d+개)?(?:을|를)?\\s*(?:[A-Za-z.#][\\w.+#-]*(?:으로|로)\\s*)?(?:직접\\s*)?(?:작성|구현|개발)(?:했|해(?!야)|하[고였여])", "u") });
+  }
+  const qualifier = /(?:^|\s)([a-zA-Z][a-zA-Z0-9]{2,})\s+(?:프로그램|스크립트|규칙|플러그인|파일)/u.exec(text)?.[1];
+  if (qualifier && !termsIn(qualifier).length) {
+    details.push({ label: qualifier, pattern: new RegExp("\\b" + qualifier + "\\b", "iu") });
+  }
+  const automatic = /([가-힣]{2,12})(?:을|를)\s*자동(?!화)(?:으로)?\s*([가-힣]{2,10}?)(?=한\s|해\s*본|하[는여]| 경험)/u.exec(text);
+  if (automatic) {
+    const [, object, operation] = automatic;
+    details.push({ label: object + " 자동 " + operation, pattern: new RegExp(object + ".{0,16}자동(?:으로)?\\s*" +
+      operation + "(?:했|해(?!야)|하[고였여]|(?:하도록|하는).{0,20}(?:작성|구현|개발|설정)(?:했|하였))", "u") });
+  }
   const target = /(?<![\w가-힣])(API|컴포넌트|도구|큐)(?:를|을)?\s*(?:직접\s*)?(?:구현|개발|구축|작성|운영)/iu.exec(text)?.[1];
   if (target) details.push({ label: target, pattern: TARGET_FORMS.get(target.toUpperCase()) });
-  const modifiers = /(?<![\w가-힣])(?:([가-힣]{2,})\s+)?([가-힣]{2,})\s+(?:화면|컴포넌트|도구|기능|모듈|시스템|테스트|API\b|UI\b|큐(?=를|의|에|\s))/giu;
+  const modifiers = /(?<![\w가-힣])(?:([가-힣]{2,})\s+)?([가-힣]{2,})\s+(?:화면|컴포넌트|도구|기능|모듈|시스템|테스트|프로그램|규칙|API\b|UI\b|큐(?=를|의|에|\s))/giu;
   for (const [, first, last] of text.matchAll(modifiers)) {
     for (const word of [first, last]) {
       if (!word || conditions.includes(word) || /(?:에서|으로|와|과|는|을|를|가능한|위한|활용한|사용한|이용한|동일한)$/u.test(word) ||
-        /^(?:기반|직접|공통|기존|연동|백엔드|프론트엔드|프런트엔드|데스크톱|자동화|준수|따라|해당|운영|별도)$/u.test(word)) continue;
-      const pattern = word === "확인" ? /확인|검증|검사/u : word === "검색" ? /검색|\bsearch\b/iu : new RegExp(word, "u");
+        /^(?:기반|직접|공통|기존|연동|백엔드|프론트엔드|프런트엔드|데스크톱|자동화|준수|따라|해당|운영|별도|여러)$/u.test(word)) continue;
+      const pattern = TARGET_FORMS.get(word) ?? new RegExp(word, "u");
       details.push({ label: word, pattern });
     }
   }
-  if (conditions.every(label => GENERAL_CONDITIONS.has(label))) {
+  if (!artifact && !automatic && conditions.every(label => GENERAL_CONDITIONS.has(label))) {
     const predicate = /(?:^|\s)(?:([가-힣]{2,10})(?:을|를)?\s+)?([가-힣]{1,10}(?:화|킹|링|팅|싱|딩)|이관|변환|통합|분리|치환|수집|분류|분석)(?:한|해\s*본)?\s*(?:경험|경력|이력|$)/u.exec(text);
     const verb = predicate?.[2] ?? /(?:을|를)\s*([가-힣]{2,12})(?:한|해\s*본)\s*(?:경험|경력|이력)/u.exec(text)?.[1];
     if (verb && !/^(?:구현|개발|운영|배포|테스트|개선|최적화|사용|이용|활용|처리)$/u.test(verb)) {
@@ -725,6 +763,8 @@ function requirementBranches(requirement, terms) {
 // Only bridge adjacent clauses of a single verified fact when the follow-up
 // refers to the same operation. A shared file or a neighboring card is not enough.
 const FOLLOW_UPS = [
+  [/(?:API|엔드포인트|라우트).{0,24}(?:개발|구현|만들|작성)/iu, /\bStreamingResponse\b.{0,42}(?:전송|반환|보냈)/iu],
+  [/(?:파티션|키).{0,28}(?:몰리|몰려|집중|쏠림)/u, /(?:키|파티션).{0,24}(?:나눠|나누어|분산|분할|솔팅|salting)/iu],
   [/\bJWT\b/iu, /서명.{0,22}(?:확인|검증).{0,25}만료.{0,22}(?:거부|거절|차단|검증)/u],
   [/캐시|캐싱/u, /(?:변경|수정|저장|갱신).{0,28}(?:해당|관련).{0,12}(?:캐시|키).{0,12}(?:삭제|무효화)/u],
   [/(?:벡터|키워드)\s*검색/u, /정답\s*문서.{0,48}(?:검색|재현율|정밀도)/u],
@@ -741,6 +781,15 @@ function sameFactFollowUp(first, second) {
   return FOLLOW_UPS.some(([anchor, continuation]) => anchor.test(first) && continuation.test(second));
 }
 
+// A short introduction of one tool can govern the immediately following
+// concrete operation in the same fact. A new tool or project resets the scope.
+function toolFollowUp(prior, clause, statement) {
+  if (!clause.conditions.some(label => label === "데이터 모델 설계" || label === "서비스 간 요청 추적")) return false;
+  if (prior.terms.length !== 1 || /다른|별도|무관한|기존|수동으로|이전\s*프로젝트/u.test(statement) ||
+    requirementTerms(statement).some(term => !prior.terms.includes(term))) return false;
+  return /(?:을|를|로)\s*(?:도입|사용|채택|적용)(?:했|하였)(?:습니다|다)[.!]?$/u.test(prior.item.text.slice(prior.start, prior.end));
+}
+
 function workGroups(clauses) {
   const groups = clauses.map(clause => [clause]);
   const groupByName = new Map();
@@ -748,7 +797,8 @@ function workGroups(clauses) {
     const prior = clauses[index - 1];
     if (prior?.item === clause.item && prior.end === clause.start) {
       const statement = clause.item.text.slice(clause.start, clause.end);
-      if (sameFactFollowUp(prior.item.text.slice(prior.start, prior.end), statement)) groups.push([prior, clause]);
+      if (sameFactFollowUp(prior.item.text.slice(prior.start, prior.end), statement) ||
+        toolFollowUp(prior, clause, statement)) groups.push([prior, clause]);
     }
     for (const name of clause.contexts) {
       if (!groupByName.has(name)) groupByName.set(name, []);
