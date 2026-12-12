@@ -9,6 +9,10 @@
 
 작업 데이터와 렌더링 프로필은 사용자별 `%LOCALAPPDATA%\CareerProof`에 저장됩니다. 별도 저장 위치가 필요한 경우 앱을 실행하기 전에 `CAREERPROOF_DATA_DIR` 환경 변수에 폴더의 절대 경로를 지정합니다.
 
+파일을 저장할 때 현재 데이터 폴더의 `workspaces.json`과 `history.sqlite3` 및 해당 데이터베이스의 작업 파일을 선택하면 다른 파일명을 요청합니다. 백업은 쉽게 찾을 수 있는 별도 폴더에 보관하세요.
+
+앱은 편집기를 초기화하고, 로컬 서비스에 연결한 다음, 저장된 작업을 엽니다. 각 단계의 응답을 최대 30초 기다립니다. 지연이 발생하면 창에 표시된 단계와 함께 **다시 시도** 버튼을 확인할 수 있습니다.
+
 TXT·JSON 내보내기와 인쇄는 앱에서 실행합니다. 포트폴리오 PDF는 배포 폴더에 포함된 `pdftotext.exe`로 읽습니다. PDF의 이미지 속 텍스트는 원문을 붙여 넣어 가져올 수 있습니다. 공식 AI CLI 작성 기능을 사용하려면 해당 CLI에 로그인한 뒤 앱에 표시된 명령을 PowerShell에서 실행하고 연결 코드를 입력합니다.
 
 다운로드한 ZIP의 SHA-256을 확인하려면 PowerShell에서 `Get-FileHash .\CareerProof-win-x64.zip`을 실행한 뒤 [공개 체크섬](https://github.com/KIMJINWOO0548/CareerProof/releases/latest/download/CareerProof-win-x64.zip.sha256)의 값과 비교합니다.
@@ -23,6 +27,17 @@ dotnet run --project desktop/CareerProof.Desktop.csproj
 ~~~
 
 PATH에 `pdftotext`가 없으면 앱이 사용할 Python에 설치한 `pypdf`로 텍스트 PDF를 읽습니다.
+
+## Windows 배포본에서 제출 기록 검수
+
+개발자용 검수에는 Windows의 WebView2 Runtime, Node.js 22.12 이상과 Node에서 불러올 수 있는 `playwright` 모듈이 필요합니다. 모듈이 다른 위치에 있으면 현재 PowerShell 세션의 `NODE_PATH`에 해당 `node_modules` 폴더를 지정하세요. 저장소 루트에서 `CareerProof.exe`가 든 배포 폴더를 인수로 전달합니다.
+
+~~~powershell
+pwsh -NoProfile -File .\tests\export-destination.ps1
+node .\scripts\verify-desktop.mjs "C:\build\CareerProof-win-x64"
+~~~
+
+스크립트가 별도 Windows 데스크톱에서 배포본을 실행하고 로컬 디버깅 포트를 통해 실제 앱의 WebView2를 조작합니다. 임시 프로필의 가상 이력서(54건)와 `scripts/pdf-diagnostics.hurl`의 PDF(12건)를 대조해 수치 차이와 텍스트가 없는 2쪽의 안내를 확인합니다. 제출 완료를 기록한 뒤 창을 정상 종료하고 같은 프로필로 앱을 다시 엽니다. 지원 현황의 PDF 지문이 원본 SHA-256과 일치하고 작업 저장 파일에 PDF 원문이나 추출 문구가 남지 않으면 `PASS`가 출력됩니다. 검수용 임시 프로필은 종료 시 삭제합니다.
 
 ## 배포 폴더와 ZIP 빌드
 
