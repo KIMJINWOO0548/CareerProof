@@ -147,14 +147,18 @@ class WorkerManager:
                 check=False,
                 input=wire(payload) + b"\n",
                 stdout=subprocess.PIPE,
-                timeout=4,
+                timeout=COMMAND_WAIT,
                 **process_options(),
             )
             report = json.loads(result.stdout)
             if result.returncode or not isinstance(report, dict) or report.get("status") != "checked":
                 raise ValueError()
             return report
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+        except subprocess.TimeoutExpired:
+            raise WorkerError(
+                504, "checker_timeout", "초안 확인이 지연됐습니다. 잠시 후 다시 검사하세요."
+            ) from None
+        except (OSError, ValueError):
             raise WorkerError(503, "worker_unavailable", "초안을 검사할 수 없습니다.") from None
         finally:
             self.check_slots.release()

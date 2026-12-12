@@ -41,7 +41,9 @@ class LocalHTTPError(ValueError):
 
 
 def post(port, path, payload):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    # Leave enough time for the local checker's 12-second worker limit and its reply.
+    timeout = 15 if path == "/api/agent/check" else 5
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
         conn.request("POST", path, json.dumps(payload).encode("ascii"), headers={
             "Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}",
@@ -108,6 +110,7 @@ def call(name, args, port):
                 422: "Use only the supplied mask tokens and distinct fact IDs. Check the draft format.",
                 429: "The local checker is busy. Try again shortly.",
                 503: "The local checker is unavailable. Check the app's Node.js runtime.",
+                504: "The local checker timed out. Retry the check before submitting.",
             }.get(error.status)
             if reason:
                 return content(reason, True)

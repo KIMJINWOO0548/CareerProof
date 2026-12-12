@@ -197,6 +197,28 @@ class DraftCheckTest(BridgeTest):
         self.tasks.handle("cancel", self.code, "owner")
         self.assertTrue(self.invoke(check("12건"))[0]["isError"])
 
+    def test_checker_timeout_reports_retry_and_preserves_pending_task(self):
+        from backend.workers import COMMAND_WAIT
+
+        original = subprocess.run
+        limits = []
+
+        def delayed_worker(command, **kwargs):
+            if "--check-draft" in command:
+                limits.append(kwargs["timeout"])
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+            return original(command, **kwargs)
+
+        draft = {"text": "12건", "factIds": ["a"]}
+        with patch("backend.workers.subprocess.run", side_effect=delayed_worker):
+            _, reply = self.invoke(("read_writing_task", {}), ("check_draft", draft))
+        self.assertEqual(limits, [COMMAND_WAIT])
+        self.assertTrue(reply["isError"])
+        self.assertIn("timed out", reply["content"][0]["text"])
+        self.assertEqual(
+            self.tasks.handle("result", self.code, "owner"), {"status": "pending"}
+        )
+
     def test_check_cannot_publish_after_revocation_or_worker_failure(self):
         from backend.drafts import DraftError
 
