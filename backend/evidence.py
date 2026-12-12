@@ -47,13 +47,20 @@ def extracted(pages, kind, warning=""):
     return {"kind": kind, "pages": views, "warning": warning}
 
 
-def pdf_tool():
+def bundled_poppler():
     if os.name == "nt":
         app = Path(__file__).resolve().parent.parent
         if app.name == "app":
             bundled = app.parent / "runtime" / "poppler" / "Library" / "bin" / "pdftotext.exe"
             if bundled.is_file():
                 return str(bundled)
+    return None
+
+
+def pdf_tool():
+    bundled = bundled_poppler()
+    if bundled:
+        return bundled
     path = shutil.which("pdftotext")
     if path or os.name != "nt":
         return path
@@ -69,6 +76,10 @@ def pdf_tool():
 
 @lru_cache(maxsize=2)
 def requires_pdf_path(tool):
+    # The Windows build verifies that the bundled executable is Poppler.
+    # Avoid a second cold launch and a three-second version probe on first use.
+    if tool and tool == bundled_poppler():
+        return False
     version = subprocess.run(
         [tool, "-v"],
         check=False,
@@ -89,11 +100,11 @@ def pdf_pages(content, allow_temporary):
     tool = pdf_tool()
     if tool:
         try:
-            raw, status = native_pdf_preview(tool, content, allow_temporary)
+            raw, status, clipped = native_pdf_preview(tool, content, allow_temporary)
         except (OSError, subprocess.TimeoutExpired):
             tool = None
     if not tool:
-        raw, status = read_pdf_process(
+        raw, status, clipped = read_pdf_process(
             [sys.executable, "-m", "backend.pdf_fallback"], content
         )
         if status == PDF_FALLBACK_UNAVAILABLE:
@@ -106,11 +117,60 @@ def pdf_pages(content, allow_temporary):
             422,
             "PDF를 읽을 수 없습니다. 암호·손상 여부를 확인하거나 원문을 붙여 넣으세요.",
         )
-    return extracted(
-        raw.decode("utf-8", errors="replace").split("\f"),
+    page_count = None
+    if not tool:
+        count, separator, raw = raw.partition(b"\n")
+        if not separator or not count.isdigit() or len(count) > 12:
+            raise DraftError(422, "PDF의 쪽 정보를 읽을 수 없습니다.")
+        page_count = int(count)
+        # The bounded Python worker leaves the unfinished page unterminated.
+        clipped = clipped or bool(raw and not raw.endswith(b"\f"))
+    return pdf_preview(raw, page_count, clipped)
+
+
+def pdf_preview(raw, page_count, clipped):
+    complete_page = raw.endswith(b"\f")
+    # Remove only the terminal separator. Empty pages still occupy a slot.
+    pages = (
+        raw.removesuffix(b"\f").decode("utf-8", errors="replace").split("\f")
+        if raw
+        else []
+    )
+    if page_count is None and not clipped and len(pages) < PDF_PAGE_LIMIT:
+        page_count = len(pages)
+    result = extracted(
+        pages,
         "pdf",
         f"앞 {PDF_PAGE_LIMIT}쪽까지 추출합니다. 표의 열 순서와 이미지 속 글은 원본과 대조하세요.",
     )
+    observed = {page["page"]: page["text"] for page in result["pages"]}
+    entries = []
+    for index, page in enumerate(pages, 1):
+        original = page.replace("\x00", "").strip()
+        shown = observed.get(index, "")
+        interrupted = clipped and not complete_page and index == len(pages)
+        if shown:
+            status = "partial" if interrupted or len(shown) < len(original) else "text"
+        else:
+            status = "text_limit" if original or interrupted else "no_text"
+        entries.append({"page": index, "status": status})
+    if page_count is not None:
+        entries.extend(
+            {"page": index, "status": "text_limit"}
+            for index in range(len(pages) + 1, min(page_count, PDF_PAGE_LIMIT) + 1)
+        )
+    result["pageDiagnostics"] = {
+        "pageCount": page_count,
+        "entries": entries,
+        "pageLimitReached": (
+            page_count > PDF_PAGE_LIMIT
+            if page_count is not None
+            else len(pages) >= PDF_PAGE_LIMIT
+        ),
+        "textLimitReached": clipped
+        or any(entry["status"] in {"partial", "text_limit"} for entry in entries),
+    }
+    return result
 
 
 def native_pdf_preview(tool, content, allow_temporary):
@@ -161,7 +221,7 @@ def read_pdf_process(command, content):
         finally:
             timer.cancel()
             writer.join(timeout=1)
-    return raw, 0 if clipped else status
+    return raw, 0 if clipped else status, clipped
 
 
 def xml_pages(content, kind):

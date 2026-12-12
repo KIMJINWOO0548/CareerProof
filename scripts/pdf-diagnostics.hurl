@@ -1,0 +1,15 @@
+# Synthetic PDF with a text page followed by an image page.
+POST {{base_url}}/api/extract
+Origin: {{base_url}}
+X-CareerProof-Request: 1
+Content-Type: application/json
+{"filename":"mixed-sample.pdf","allowTemporaryFile":true,"contentBase64":"JVBERi0xLjQKMSAwIG9iago8PC9UeXBlL0NhdGFsb2cvUGFnZXMgMiAwIFI+PgplbmRvYmoKMiAwIG9iago8PC9UeXBlL1BhZ2VzL0tpZHNbNSAwIFIgNyAwIFJdL0NvdW50IDI+PgplbmRvYmoKMyAwIG9iago8PC9UeXBlL0ZvbnQvU3VidHlwZS9UeXBlMS9CYXNlRm9udC9IZWx2ZXRpY2E+PgplbmRvYmoKNCAwIG9iago8PC9UeXBlL1hPYmplY3QvU3VidHlwZS9JbWFnZS9XaWR0aCAxL0hlaWdodCAxL0NvbG9yU3BhY2UvRGV2aWNlR3JheS9CaXRzUGVyQ29tcG9uZW50IDgvTGVuZ3RoIDE+PgpzdHJlYW0KgAplbmRzdHJlYW0KZW5kb2JqCjUgMCBvYmoKPDwvVHlwZS9QYWdlL1BhcmVudCAyIDAgUi9NZWRpYUJveFswIDAgMjAwIDIwMF0vUmVzb3VyY2VzPDwvRm9udDw8L0YxIDMgMCBSPj4+Pi9Db250ZW50cyA2IDAgUj4+CmVuZG9iago2IDAgb2JqCjw8L0xlbmd0aCA1NT4+CnN0cmVhbQpCVCAvRjEgMTIgVGYgNDAgMTAwIFRkIChFdmlkZW5jZTogMTIgdGVzdCBjYXNlcy4pIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKNyAwIG9iago8PC9UeXBlL1BhZ2UvUGFyZW50IDIgMCBSL01lZGlhQm94WzAgMCAyMDAgMjAwXS9SZXNvdXJjZXM8PC9YT2JqZWN0PDwvSW0wIDQgMCBSPj4+Pi9Db250ZW50cyA4IDAgUj4+CmVuZG9iago4IDAgb2JqCjw8L0xlbmd0aCAzMD4+CnN0cmVhbQpxIDgwIDAgMCA4MCA0MCA0MCBjbSAvSW0wIERvIFEKZW5kc3RyZWFtCmVuZG9iagp4cmVmCjAgOQowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMDkgMDAwMDAgbiAKMDAwMDAwMDA1NCAwMDAwMCBuIAowMDAwMDAwMTExIDAwMDAwIG4gCjAwMDAwMDAxNzQgMDAwMDAgbiAKMDAwMDAwMDMwNyAwMDAwMCBuIAowMDAwMDAwNDE5IDAwMDAwIG4gCjAwMDAwMDA1MjIgMDAwMDAgbiAKMDAwMDAwMDYzOCAwMDAwMCBuIAp0cmFpbGVyCjw8L1NpemUgOS9Sb290IDEgMCBSPj4Kc3RhcnR4cmVmCjcxNgolJUVPRg=="}
+HTTP 200
+[Asserts]
+jsonpath "$.kind" == "pdf"
+jsonpath "$.pages" count == 1
+jsonpath "$.pages[0].page" == 1
+jsonpath "$.pageDiagnostics.entries" count == 2
+jsonpath "$.pageDiagnostics.entries[0].status" == "text"
+jsonpath "$.pageDiagnostics.entries[1].page" == 2
+jsonpath "$.pageDiagnostics.entries[1].status" == "no_text"

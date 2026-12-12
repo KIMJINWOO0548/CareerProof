@@ -26,25 +26,160 @@ def upload(name, contents):
 
 
 def one_page_pdf():
-    text = b"BT /F1 12 Tf 40 100 Td (Evidence: 12 test cases.) Tj ET"
-    objects = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
-               b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>",
-               b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
-               b"<</Length " + str(len(text)).encode() + b">>\nstream\n" + text + b"\nendstream"]
+    return sample_pdf("text")
+
+
+def sample_pdf(*pages):
+    def stream(data, settings=b""):
+        return (
+            b"<<"
+            + settings
+            + f"/Length {len(data)}>>\nstream\n".encode()
+            + data
+            + b"\nendstream"
+        )
+
+    references = " ".join(f"{5 + index * 2} 0 R" for index in range(len(pages)))
+    objects = [
+        b"<</Type/Catalog/Pages 2 0 R>>",
+        f"<</Type/Pages/Kids[{references}]/Count {len(pages)}>>".encode(),
+        b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+        stream(
+            b"\x80",
+            b"/Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8",
+        ),
+    ]
+    contents = {
+        "text": b"BT /F1 12 Tf 40 100 Td (Evidence: 12 test cases.) Tj ET",
+        "scan": b"q 80 0 0 80 40 40 cm /Im0 Do Q",
+        "blank": b"",
+    }
+    for index, page in enumerate(pages):
+        resource = (
+            b"/Font<</F1 3 0 R>>" if page == "text" else b"/XObject<</Im0 4 0 R>>"
+        )
+        objects.extend(
+            [
+                b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Resources<<"
+                + resource
+                + f">>/Contents {6 + index * 2} 0 R>>".encode(),
+                stream(contents[page]),
+            ]
+        )
     pdf = bytearray(b"%PDF-1.4\n")
     offsets = []
     for i, obj in enumerate(objects, 1):
         offsets.append(len(pdf))
         pdf.extend(str(i).encode() + b" 0 obj\n" + obj + b"\nendobj\n")
     xref = len(pdf)
-    pdf.extend(b"xref\n0 6\n0000000000 65535 f \n")
+    size = len(objects) + 1
+    pdf.extend(f"xref\n0 {size}\n0000000000 65535 f \n".encode())
     for n in offsets:
         pdf.extend(f"{n:010} 00000 n \n".encode())
-    pdf.extend(f"trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF".encode())
+    pdf.extend(
+        f"trailer\n<</Size {size}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF".encode()
+    )
     return bytes(pdf)
 
 
 class PortfolioTest(unittest.TestCase):
+    def check_pdf_diagnostics(self):
+        for kinds in (("text", "scan", "blank"), ("scan", "text"), ("scan",)):
+            with self.subTest(kinds=kinds):
+                result = extract_document(
+                    {
+                        **upload("mixed.pdf", sample_pdf(*kinds)),
+                        "allowTemporaryFile": True,
+                    }
+                )
+                self.assertEqual(
+                    [row["page"] for row in result["pages"]],
+                    [index for index, kind in enumerate(kinds, 1) if kind == "text"],
+                )
+                self.assertEqual(
+                    result["pageDiagnostics"],
+                    {
+                        "pageCount": len(kinds),
+                        "entries": [
+                            {
+                                "page": index,
+                                "status": "text" if kind == "text" else "no_text",
+                            }
+                            for index, kind in enumerate(kinds, 1)
+                        ],
+                        "pageLimitReached": False,
+                        "textLimitReached": False,
+                    },
+                )
+
+    @unittest.skipUnless(pdf_tool(), "optional pdftotext unavailable")
+    def test_poppler_page_diagnostics_distinguish_final_blank_from_separator(self):
+        self.check_pdf_diagnostics()
+        sample = upload("boundary.pdf", sample_pdf(*(["text"] * 31)))
+        limit = extract_document({**sample, "allowTemporaryFile": True})[
+            "pageDiagnostics"
+        ]
+        self.assertIsNone(limit["pageCount"])
+        self.assertTrue(limit["pageLimitReached"])
+        self.assertEqual(limit["entries"][-1], {"page": 30, "status": "text"})
+
+    @unittest.skipUnless(find_spec("pypdf"), "pypdf fallback unavailable")
+    def test_pypdf_page_diagnostics_distinguish_final_blank_from_separator(self):
+        with patch("backend.evidence.pdf_tool", return_value=None):
+            self.check_pdf_diagnostics()
+            limit = extract_document(
+                upload("boundary.pdf", sample_pdf(*(["text"] * 31)))
+            )["pageDiagnostics"]
+        self.assertEqual(limit["pageCount"], 31)
+        self.assertTrue(limit["pageLimitReached"])
+        self.assertEqual(len(limit["entries"]), 30)
+
+    def test_pdf_text_limit_preserves_distinct_page_statuses(self):
+        with (
+            patch("backend.evidence.pdf_tool", return_value="fixture"),
+            patch(
+                "backend.evidence.native_pdf_preview",
+                return_value=(b"A" * 100006 + b"\fB\f\f", 0, False),
+            ),
+        ):
+            result = extract_document(upload("long.pdf", one_page_pdf()))
+        self.assertEqual(len(result["pages"][0]["text"]), 100000)
+        self.assertEqual(
+            result["pageDiagnostics"],
+            {
+                "pageCount": 3,
+                "entries": [
+                    {"page": 1, "status": "partial"},
+                    {"page": 2, "status": "text_limit"},
+                    {"page": 3, "status": "no_text"},
+                ],
+                "pageLimitReached": False,
+                "textLimitReached": True,
+            },
+        )
+
+    def test_pdf_reader_cutoff_leaves_last_observed_page_partial(self):
+        with (
+            patch("backend.evidence.pdf_tool", return_value="fixture"),
+            patch(
+                "backend.evidence.native_pdf_preview",
+                return_value=(b"first\fpart", 0, True),
+            ),
+        ):
+            result = extract_document(upload("cutoff.pdf", one_page_pdf()))
+        self.assertEqual(
+            result["pageDiagnostics"],
+            {
+                "pageCount": None,
+                "entries": [
+                    {"page": 1, "status": "text"},
+                    {"page": 2, "status": "partial"},
+                ],
+                "pageLimitReached": False,
+                "textLimitReached": True,
+            },
+        )
+
     def test_bundled_poppler_works_without_path_and_takes_precedence(self):
         with tempfile.TemporaryDirectory() as tmp:
             package = Path(tmp)
@@ -62,6 +197,10 @@ class PortfolioTest(unittest.TestCase):
                 self.assertIsNotNone(selected)
                 self.assertTrue(tool.samefile(selected))
                 which.assert_not_called()
+                with patch("backend.evidence.subprocess.run") as probe:
+                    probe.side_effect = AssertionError("already checked by build-desktop.ps1")
+                    self.assertFalse(requires_pdf_path(selected))
+                    probe.assert_not_called()
 
     def test_poppler_and_xpdf_both_credit_glyph_and_cog(self):
         for tool, banner, requires_path in [

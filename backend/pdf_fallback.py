@@ -27,14 +27,14 @@ def main():
     # The extra character lets the parent mark the preview as truncated.
     remaining = TEXT_LIMIT + 1
     output = sys.stdout.buffer
-    for index, page in enumerate(islice(reader.pages, PDF_PAGE_LIMIT)):
+    output.write(f"{len(reader.pages)}\n".encode("ascii"))
+    for page in islice(reader.pages, PDF_PAGE_LIMIT):
         text = page.extract_text().replace("\x00", "").replace("\f", "\n").strip()
-        if index:
-            output.write(b"\f")
         output.write(text[:remaining].encode("utf-8", errors="replace"))
         remaining -= len(text)
         if remaining <= 0:
             break
+        output.write(b"\f")
     return 0
 
 
