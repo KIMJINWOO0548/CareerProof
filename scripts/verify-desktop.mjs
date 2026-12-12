@@ -1,6 +1,6 @@
-// Exercise the installed WebView2 runtime and an unpacked release's own API and Poppler.
+// Exercise WebView2 and the unpacked release's own API, Poppler and MCP bridge.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -25,6 +25,8 @@ const buffer = Buffer.from(contentBase64, "base64");
 const fingerprint = { name: filename, size: buffer.length, sha256: createHash("sha256").update(buffer).digest("hex") };
 const company = `검수용 회사 ${randomUUID().slice(0, 8)}`;
 const summary = "Evidence: 54 test cases.";
+const originalDraft = "기존 초안입니다.";
+const evidence = `${company}에서 주문 12건을 처리했습니다.`;
 
 async function seed(file) {
   const workspace = domain.createWorkspace({ company, role: "검수 담당자" });
@@ -75,6 +77,78 @@ async function checkReopened(page) {
   await snapshot.locator(":scope > summary").click();
   await snapshot.getByText("제출 PDF 지문 확인", { exact: true }).click();
   await snapshot.getByText(fingerprint.sha256).waitFor();
+}
+
+async function seedWriter(file) {
+  const workspace = domain.createWorkspace({ company, role: "업무 자동화" });
+  const question = domain.addQuestion(workspace, { title: "자동화 경험을 기술하세요.", limit: 50, kind: "self_intro" });
+  const fact = domain.addFact(workspace, { text: evidence, source: "가상 주문 기록" });
+  domain.confirmFact(workspace, fact.id);
+  domain.saveRevision(workspace, question.id, { text: originalDraft, factIds: [fact.id], baseRevisionId: null });
+  await writeFile(file, JSON.stringify({
+    format: "careerproof-desktop-session", version: 1, selected: 0,
+    projects: [{ workspace, drafts: [], activeId: question.id, page: "writer" }],
+  }));
+}
+
+function callTool(port, code, name, args = {}) {
+  const request = (method, params, id) => JSON.stringify({ jsonrpc: "2.0", id, method, params });
+  const input = [
+    request("initialize", {
+      protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "desktop-smoke", version: "1" },
+    }, 1),
+    request("notifications/initialized", {}),
+    request("tools/call", { name, arguments: { code, ...args } }, 2),
+    "",
+  ].join("\n");
+  const script = join(folder, "app/scripts/careerproof_mcp.py");
+  const proc = spawnSync(python, ["-B", script, "--port", port], {
+    input, encoding: "utf8", windowsHide: true, timeout: 30_000,
+  });
+  if (proc.error) throw proc.error;
+  assert.equal(proc.status, 0, proc.stderr);
+  const reply = JSON.parse(proc.stdout.trim().split("\n").at(-1));
+  assert.equal(reply.id, 2);
+  assert.equal(reply.result?.isError, false, `${name} failed: ${reply.result?.content[0]?.text ?? reply.error?.message}`);
+  return reply.result.structuredContent ?? JSON.parse(reply.result.content[0].text);
+}
+
+async function checkWriter(page) {
+  console.log("Checking masked facts and draft proposals through the bundled MCP bridge");
+  const connect = page.locator('[data-action="personal-agent"]');
+  const tools = page.locator("details").filter({ has: connect }).last();
+  if (!await tools.evaluate(el => el.open)) await tools.locator("summary").first().click();
+  await connect.click();
+  const pane = page.locator("[data-agent-view]");
+  await pane.locator("[data-redact]").fill(company);
+  await pane.locator("[data-prepare]").click();
+  const field = pane.locator("[data-code]");
+  await field.waitFor();
+  const code = await field.inputValue();
+  assert.ok(code);
+  const port = new URL(page.url()).port;
+  const { context } = callTool(port, code, "read_writing_task");
+  assert.ok(!JSON.stringify(context).includes(company));
+  assert.equal(context.charLimit, 50);
+  assert.equal(context.facts.length, 1);
+  const [fact] = context.facts;
+  const draft = { text: fact.text, factIds: [fact.id] };
+  const invalid = callTool(port, code, "check_draft", {
+    ...draft, text: fact.text.replace("12건", "12%") + "가".repeat(51),
+  });
+  assert.ok(invalid.overBy > 0 && invalid.hasMasks);
+  assert.equal(invalid.unsupportedNumber, "12%");
+  const corrected = callTool(port, code, "check_draft", draft);
+  assert.equal(corrected.unsupportedNumber, null);
+  assert.equal(corrected.overBy, 0);
+  await pane.locator("[data-check]").click();
+  await pane.getByText(/아직 초안이 도착하지 않았습니다/u).waitFor();
+  assert.equal(await page.locator("#answer").inputValue(), originalDraft);
+  assert.equal(callTool(port, code, "submit_draft", draft).status, "received");
+  const proposal = page.locator(".model-offer .diff.after p");
+  await proposal.waitFor();
+  assert.equal(await proposal.textContent(), evidence);
+  assert.equal(await page.locator("#answer").inputValue(), originalDraft);
 }
 
 async function attach(port, child) {
@@ -161,6 +235,10 @@ try {
   await run(data, checkReopened);
   await checkSnapshot(file);
   console.log("PASS Windows WebView2 PDF comparison, submission fingerprint, shutdown and relaunch");
+  const writer = await mkdtemp(join(data, "CareerProof-Smoke-Writer-"));
+  await seedWriter(join(writer, "workspaces.json"));
+  await run(writer, checkWriter);
+  console.log("PASS Windows MCP masking, draft checks, explicit submission and original draft preservation");
 } finally {
   // The WebView2 processes may hold profile files briefly after the WinForms host exits.
   await rm(data, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 });

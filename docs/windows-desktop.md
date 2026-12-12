@@ -28,7 +28,7 @@ dotnet run --project desktop/CareerProof.Desktop.csproj
 
 PATH에 `pdftotext`가 없으면 앱이 사용할 Python에 설치한 `pypdf`로 텍스트 PDF를 읽습니다.
 
-## Windows 배포본에서 제출 기록 검수
+## Windows 배포본에서 제출 기록과 MCP 초안 검수
 
 개발자용 검수에는 Windows의 WebView2 Runtime, Node.js 22.12 이상과 Node에서 불러올 수 있는 `playwright` 모듈이 필요합니다. 모듈이 다른 위치에 있으면 현재 PowerShell 세션의 `NODE_PATH`에 해당 `node_modules` 폴더를 지정하세요. 저장소 루트에서 `CareerProof.exe`가 든 배포 폴더를 인수로 전달합니다.
 
@@ -37,7 +37,12 @@ pwsh -NoProfile -File .\tests\export-destination.ps1
 node .\scripts\verify-desktop.mjs "C:\build\CareerProof-win-x64"
 ~~~
 
-스크립트가 별도 Windows 데스크톱에서 배포본을 실행하고 로컬 디버깅 포트를 통해 실제 앱의 WebView2를 조작합니다. 임시 프로필의 가상 이력서(54건)와 `scripts/pdf-diagnostics.hurl`의 PDF(12건)를 대조해 수치 차이와 텍스트가 없는 2쪽의 안내를 확인합니다. 제출 완료를 기록한 뒤 창을 정상 종료하고 같은 프로필로 앱을 다시 엽니다. 지원 현황의 PDF 지문이 원본 SHA-256과 일치하고 작업 저장 파일에 PDF 원문이나 추출 문구가 남지 않으면 `PASS`가 출력됩니다. 검수용 임시 프로필은 종료 시 삭제합니다.
+스크립트가 별도 Windows 데스크톱에서 배포본을 실행합니다. WinForms 창 제목에 검수용 회사가 표시되면 로컬 디버깅 포트를 통해 실제 앱의 WebView2를 조작합니다. 두 절차에서 각각 `PASS`가 출력돼야 합니다.
+
+1. **제출 기록** — 임시 프로필의 가상 이력서(54건)와 `scripts/pdf-diagnostics.hurl`의 PDF(12건)를 대조해 수치 차이와 텍스트가 없는 2쪽의 안내를 확인합니다. 제출 완료를 기록한 뒤 창을 정상 종료하고 같은 프로필로 앱을 다시 엽니다. 지원 현황의 PDF 지문이 원본 SHA-256과 일치하고 작업 저장 파일에 PDF 원문이나 추출 문구가 남지 않았는지 확인합니다.
+2. **MCP 초안** — 별도의 가상 문항에서 회사명을 가리고 연결 코드를 만듭니다. 배포본의 Python과 Node를 사용해 글자 수 초과와 단위 오류(12건 → 12%)를 찾고, 수정안을 재검사해도 초안이 도착 대기 상태인지 확인합니다. `submit_draft`로 보낸 제안에서만 회사명이 복원되고 편집 중인 원문은 유지돼야 합니다.
+
+외부 AI 계정과 API 키는 필요하지 않습니다. 검수용 임시 프로필은 종료 시 삭제합니다.
 
 ## 배포 폴더와 ZIP 빌드
 
