@@ -1,5 +1,8 @@
+import { activeQuestions } from "./role-scope.js";
+
 const openFolders = new WeakMap();
 const mountedTrees = new WeakMap();
+const closedStatuses = new Set(["accepted", "rejected", "withdrawn"]);
 
 // Original Lucide v0.468.0 paths. The license is included in index.html.
 const paths = {
@@ -16,24 +19,40 @@ function icon(name) {
     aria-hidden="true" focusable="false">${paths[name]}</svg>`;
 }
 
-export function mountProjectTree(container, { projects, workspace, activeId, page, onOpen, onCreate }) {
+export function mountProjectTree(container, options) {
+  const { projects, workspace, activeId, page, onOpen, onCreate, onArchive } = options;
   if (!container) return;
   const previous = mountedTrees.get(container);
   for (const entry of previous?.folders ?? []) openFolders.set(entry.workspace, entry.folder.open);
   if (workspace && workspace !== previous?.workspace) openFolders.set(workspace, true);
   const folders = [];
+  const filter = previous?.filter ?? "all";
 
   const header = document.createElement("div");
   header.className = "project-tree-header";
   header.innerHTML = `<span>${icon("folder")} 지원서 폴더</span>
     <button class="project-tree-new" type="button" aria-label="새 지원 프로젝트" title="새 지원 프로젝트">${icon("plus")}</button>`;
   header.querySelector("button").addEventListener("click", onCreate);
+  const projectFilter = document.createElement("select");
+  projectFilter.className = "project-tree-filter";
+  projectFilter.setAttribute("aria-label", "프로젝트 상태 필터");
+  projectFilter.innerHTML = '<option value="all">전체 프로젝트</option><option value="active">진행 중</option><option value="closed">완료</option>';
+  projectFilter.value = filter;
+  projectFilter.hidden = !projects.length;
+  projectFilter.onchange = () => {
+    mountedTrees.get(container).filter = projectFilter.value;
+    mountProjectTree(container, options);
+    container.querySelector(".project-tree-filter").focus();
+  };
 
   const list = document.createElement("ul");
   list.className = "project-tree-list";
   list.setAttribute("aria-label", "지원 프로젝트와 문항");
   for (const [projectIndex, project] of projects.entries()) {
-    const { company, role, questions } = project.workspace;
+    const closed = closedStatuses.has(project.workspace.application?.status);
+    if ((filter === "active" && closed) || (filter === "closed" && !closed)) continue;
+    const { company, role } = project.workspace;
+    const questions = activeQuestions(project.workspace);
     const current = project.workspace === workspace;
     const projectItem = document.createElement("li");
     const folder = document.createElement("details");
@@ -75,10 +94,27 @@ export function mountProjectTree(container, { projects, workspace, activeId, pag
       item.append(button);
       children.append(item);
     }
+    if (onArchive) {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.className = "project-tree-archive";
+      button.type = "button";
+      button.textContent = "보관하고 닫기";
+      button.setAttribute("aria-label", `${company} 보관하고 닫기`);
+      button.addEventListener("click", () => onArchive(project));
+      item.append(button);
+      children.append(item);
+    }
     folder.append(label, children);
     projectItem.append(folder);
     list.append(projectItem);
   }
-  mountedTrees.set(container, { workspace, folders });
-  container.replaceChildren(header, list);
+  if (projects.length && !list.children.length) {
+    const empty = document.createElement("li");
+    empty.className = "project-tree-empty";
+    empty.textContent = "해당하는 프로젝트가 없습니다.";
+    list.append(empty);
+  }
+  mountedTrees.set(container, { workspace, folders, filter });
+  container.replaceChildren(header, projectFilter, list);
 }

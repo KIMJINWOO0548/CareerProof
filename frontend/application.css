@@ -212,6 +212,7 @@
 
 .application-snapshot-answer {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .application-interview {
@@ -259,6 +260,115 @@
 
 .application-feedback:empty {
   display: none;
+}
+
+dialog[open]:has(> [data-submission-review]) {
+  --review-gutter: clamp(16px, 3vw, 26px);
+  display: flex;
+  flex-direction: column;
+  width: min(860px, 100% - 32px);
+  padding: 0;
+  overflow: hidden;
+}
+
+dialog:has(> [data-submission-review]) > .dialog-head {
+  margin: 0;
+  padding: 14px var(--review-gutter);
+  border-bottom: 1px solid var(--line);
+}
+
+[data-submission-review] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.submission-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.submission-body > * { padding: 22px var(--review-gutter); }
+.submission-body h3 { margin: 0 0 10px; font-size: 15px; }
+.submission-body h3:only-child { margin: 0; }
+.submission-body p { margin: 6px 0; font-size: 13px; }
+.submission-body details { margin-block: 8px; }
+.submission-body summary { cursor: pointer; }
+.submission-body summary:hover { color: var(--blue-hover); }
+.submission-sources section + section { padding-top: 18px; margin-top: 18px; border-top: 1px solid var(--line); }
+.submission-kind { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; }
+.submission-pdf { background: var(--bg-app); border-top: 1px solid var(--line); }
+.submission-pdf h3 span { font-size: 12px; font-weight: 500; margin-left: 4px; }
+.submission-pdf [role="status"]:empty, .submission-pdf [hidden] { display: none; }
+.submission-pdf [role="status"] { margin-top: 18px; font-weight: 600; }
+.submission-pdf #submission-pdf-hint { font-size: 12px; margin: 10px 0 14px; }
+
+.submission-file {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 17px;
+  background: var(--paper);
+  border: 1px dashed #94a3b8;
+  border-radius: 7px;
+}
+
+.submission-file svg { color: var(--accent); flex-shrink: 0; }
+.submission-file small { display: block; margin-top: 3px; color: var(--muted); }
+.submission-file input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.submission-file:hover { border-color: var(--accent); background: var(--tint); }
+.submission-file:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+[data-pdf-report] progress {
+  display: block;
+  width: 100%;
+  height: 5px;
+  margin: 8px 0 14px;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--line);
+}
+
+[data-pdf-report] progress::-webkit-progress-bar { background: var(--line); }
+[data-pdf-report] progress::-webkit-progress-value { background: var(--accent); }
+[data-pdf-report][data-result="matched"] progress::-webkit-progress-value { background: var(--status-pass); }
+[data-pdf-report] ul { list-style: none; margin: 0; padding: 0; }
+[data-pdf-report] li { padding-block: 7px; font-size: 13px; }
+[data-pdf-report] li + li { border-top: 1px solid var(--line); }
+[data-pdf-report] > ul { border: 1px solid var(--line); border-radius: 6px; background: var(--paper); padding: 4px 14px; }
+[data-pdf-report] > ul p { color: var(--muted); white-space: pre-wrap; }
+.submission-values { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 8px 0; font-variant-numeric: tabular-nums; }
+.submission-values strong { padding: 2px 6px; color: var(--warn); background: var(--status-warn-bg); border-radius: 4px; }
+
+.submission-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding: 14px var(--review-gutter);
+}
+
+.submission-actions .muted { margin: 0; font-size: 12px; }
+.submission-actions [role="alert"] { width: 100%; margin: 0; }
+.submission-actions .button-row { margin-left: auto; }
+[data-submission-review] .button-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+
+@media (min-width: 760px) {
+  .submission-body:has(.submission-pdf) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
+  .submission-body:has(.submission-pdf) > * { overflow: auto; }
+  .submission-pdf { border-top: 0; border-inline-start: 1px solid var(--line); }
+}
+
+@media (max-height: 460px) {
+  dialog[open]:has(> [data-submission-review]) { display: block; overflow: auto; }
 }
 
 .application-empty {

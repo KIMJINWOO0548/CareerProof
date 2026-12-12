@@ -501,12 +501,16 @@ HEADINGS = {
         "직무 내용",
         "직무 상세",
         "responsibilities",
+        "key responsibilities",
+        "duties",
     ],
     "자격요건": [
         "자격 요건",
+        "응시 자격",
         "지원 자격",
         "필수 사항",
         "필수 요건",
+        "필수 자격요건",
         "필수 역량",
         "필수 경험과 역량",
         "필요 역량 및 경험",
@@ -518,6 +522,7 @@ HEADINGS = {
         "requirements",
         "qualifications",
         "required qualifications",
+        "minimum qualifications",
     ],
     "우대사항": [
         "우대 사항",
@@ -538,12 +543,40 @@ HEADINGS = {
         "제출 문항",
         "application questions",
     ],
+    "지원 안내": [
+        "지원 안내",
+        "지원 방법",
+        "접수 방법",
+        "제출 서류",
+        "How to Apply",
+        "Application Instructions",
+        "Required Documents",
+        "Please Read Before Applying",
+    ],
+    "전형절차": [
+        "전형 절차",
+        "전형 단계",
+        "Application Process",
+        "Selection Process",
+        "Hiring Process",
+        "Recruiting Process",
+    ],
     "마감일": [
         "마감일",
+        "마감 일시",
         "접수 마감",
         "접수 마감일",
+        "접수 종료",
+        "접수 종료 일시",
         "지원 마감일",
         "application deadline",
+    ],
+    "접수 기간": [
+        "지원 기간",
+        "접수 기간",
+        "지원서 접수",
+        "원서 접수 기간",
+        "응시원서 접수 기간",
     ],
     "": [
         "근무 조건",
@@ -554,15 +587,10 @@ HEADINGS = {
         "근무 지역",
         "근무지",
         "복리후생",
-        "전형 절차",
-        "전형 단계",
         "기타 사항",
         "기타",
         "조직 소개",
         "업무 환경 및 문화",
-        "지원 방법",
-        "지원 기간",
-        "접수 기간",
         "기술 스택",
         "기술 스택 툴",
         "기술 스택 • 툴",
@@ -572,8 +600,6 @@ HEADINGS = {
         "채용담당자",
         "About the job",
         "Who We're Looking For",
-        "Recruiting Process",
-        "Please Read Before Applying",
     ],
 }
 SECTIONS = {
@@ -583,7 +609,17 @@ SECTIONS = {
 }
 PREFIX = re.compile(r"^(?:[-•·▪*●ㆍ○📋✅✔◆◇▶]+\s*|[0-9]{1,2}[.)\]]\s*)")
 DATE = re.compile(
-    r"(?<![0-9])([0-9]{4})[.\-/]\s*([0-9]{1,2})[.\-/]\s*([0-9]{1,2})(?![0-9])"
+    r"(?<![0-9])([0-9]{4})\s*(?:[.\-/]|년)\s*([0-9]{1,2})\s*(?:[.\-/]|월)\s*([0-9]{1,2})(?![0-9])"
+)
+CLOCK = re.compile(
+    r"^(?:[Tt]|\s*[.일]?\s*(?:\([월화수목금토일](?:요일)?\)\s*)?)"
+    r"(?:(오전|오후)\s*)?([0-9]{1,2})(?::([0-9]{2})(?::([0-9]{2})(?:\.[0-9]+)?)?"
+    r"(?![0-9])|\s*시(?:\s*([0-9]{1,2})\s*분)?)"
+)
+ZONE = re.compile(
+    r"^\s*\(?\s*(?:(?:UTC|GMT)\s*)?([+-])([0-9]{2}):?([0-9]{2})(?![0-9])"
+    r"|^\s*\(?\s*(Z|UTC|GMT|KST|한국\s*(?:표준\s*)?시간)(?![A-Za-z0-9+-])",
+    re.IGNORECASE,
 )
 
 
@@ -598,50 +634,92 @@ def headings(line):
     return SECTIONS.get(re.sub(r"\s+", "", title).casefold()), content
 
 
-def parse_date(text):
-    match = DATE.search(clean_text(text))
-    if match:
-        try:
-            return date(*map(int, match.groups())).isoformat()
-        except ValueError:
-            pass
-    return ""
+def parse_deadline(text, *, shortened_year=False):
+    text = clean_text(text)
+    if shortened_year:
+        text = re.sub(r"[‘’']([0-9]{2})(?=[.\-/])", r"20\1", text, count=1)
+    date_match = DATE.search(text)
+    if not date_match:
+        return "", None
+    try:
+        day = date(*map(int, date_match.groups())).isoformat()
+    except ValueError:
+        return "", None
+    clock = CLOCK.match(text[date_match.end() :])
+    if not clock:
+        return day, None
+    meridiem, hour, minute, second, korean_minute = clock.groups()
+    hour, minute = int(hour), int(minute or korean_minute or "0")
+    if meridiem:
+        if not 1 <= hour <= 12:
+            return day, None
+        hour = hour % 12 + 12 * (meridiem == "오후")
+    if hour >= 24 or minute >= 60 or (second and int(second) >= 60):
+        return day, None
+    time_text = f"{hour:02d}:{minute:02d}" + (f":{second}" if second else "")
+    zone = ZONE.match(text[date_match.end() + clock.end() :])
+    offset = ""
+    if zone:
+        sign, offset_hour, offset_minute, name = zone.groups()
+        if name:
+            offset = "+00:00" if name.upper() in {"Z", "UTC", "GMT"} else "+09:00"
+        elif (int(offset_hour), int(offset_minute)) <= (14, 0) and int(
+            offset_minute
+        ) < 60:
+            offset = f"{sign}{offset_hour}:{offset_minute}"
+            if offset == "-00:00":
+                offset = ""
+    return day, {"time": time_text, "offset": offset}
+
+
+def compatible_deadline(first, second):
+    if not first[0] or (first[0] == second[0] and not first[1]):
+        return second
+    return first
 
 
 def sk_posting_metadata(lines, title):
     labels = {"지원기간", "applicationperiod", "회사", "company"}
     fields = {}
     if title not in lines:
-        return "", ""
+        return "", ("", None)
     for name, value in pairwise(lines[lines.index(title) + 1 :]):
         label = re.sub(r"\s+", "", name).casefold()
         if label in labels:
             fields.setdefault(label, value)
     period = fields.get("지원기간") or fields.get("applicationperiod", "")
     end = re.split(r"[~∼～]", period, maxsplit=1)
-    deadline = ""
+    deadline = "", None
     if len(end) == 2:
-        deadline = parse_date(end[1])
+        deadline = parse_deadline(end[1])
         match = re.search(r"\b([A-Za-z]+)\s+([0-9]{1,2}),\s+([0-9]{4})\b", end[1])
-        if not deadline and match:
+        if not deadline[0] and match:
             months = "January February March April May June July August September October November December".lower().split()
             if match[1].lower() in months:
                 month = months.index(match[1].lower()) + 1
-                deadline = parse_date(f"{match[3]}-{month}-{match[2]}")
+                deadline = parse_deadline(
+                    f"{match[3]}-{month}-{match[2]}{end[1][match.end() :]}"
+                )
     return fields.get("회사") or fields.get("company", ""), deadline
 
 
-def sections_from(lines):
-    sections = {key: [] for key in HEADINGS if key not in {"", "마감일"}}
+def sections_from(lines, *, title=""):
+    sections = {key: [] for key in HEADINGS if key not in {"", "마감일", "접수 기간"}}
     section = None
-    deadline = ""
+    deadline = "", None
     for line in lines:
+        if line == title:
+            section = None
+            continue
         heading, content = headings(line)
         if heading is not None:
             section = heading
             line = content
-        if section == "마감일" and line:
-            deadline = deadline or parse_date(line)
+        if section in {"마감일", "접수 기간"} and line:
+            period = re.split(r"[~∼～]|부터", line, maxsplit=1)
+            if section == "마감일" or len(period) == 2 or "까지" in line:
+                date_candidate = parse_deadline(period[-1], shortened_year=True)
+                deadline = compatible_deadline(deadline, date_candidate)
             section = None
         if section in sections and line and (item := PREFIX.sub("", line).strip()):
             sections[section].append(item)
@@ -696,13 +774,14 @@ def extract_posting(document, source):
         )
     record = records[0] if records else {}
     lines = page.lines()
-    sections, deadline = sections_from(lines)
+    page_title = clean_text(next(iter(page.headings), ""))
+    sections, deadline = sections_from(lines, title=page_title)
     role_lines = page.role_lines()
     description = record.get("description")
     if isinstance(description, str):
         description_page = PostingMarkup(description)
         fields, description_date = sections_from(description_page.lines())
-        deadline = deadline or description_date
+        deadline = compatible_deadline(deadline, description_date)
         merge_sections(sections, fields)
         if any(fields.values()) or not role_lines:
             role_lines = description_page.role_lines()
@@ -737,21 +816,26 @@ def extract_posting(document, source):
     org = record.get("hiringOrganization")
     title = (
         clean_text(record.get("title"))
-        or clean_text(next(iter(page.headings), ""))
+        or page_title
         or clean_text(page.meta.get("og:title"))
     )
     organization = clean_text(org.get("name") if isinstance(org, dict) else org)
     if sk:
         sk_org, sk_deadline = sk_posting_metadata(lines, title)
         organization = organization or sk_org
-        deadline = deadline or sk_deadline
+        deadline = compatible_deadline(deadline, sk_deadline)
+    deadline, deadline_time = compatible_deadline(
+        parse_deadline(record.get("validThrough")), deadline
+    )
     result = {
         "text": text,
         "source": source,
         "title": title[:200],
         "organization": organization[:200],
-        "deadline": parse_date(record.get("validThrough")) or deadline,
+        "deadline": deadline,
     }
+    if deadline_time:
+        result["deadlineTime"] = deadline_time
     role_text = "\n".join(role_lines)
     if (
         role_text

@@ -114,7 +114,8 @@ class JobPostingTests(unittest.TestCase):
         self.assertEqual(result["deadline"], "2026-12-31")
         self.assertEqual(
             result["text"],
-            "주요업무\n- 데이터 처리 플랫폼 구축\n\n자격요건\n- 서비스 운영 경험\n\n우대사항\n- 배포 자동화 경험",
+            "주요업무\n- 데이터 처리 플랫폼 구축\n\n자격요건\n- 서비스 운영 경험"
+            "\n\n우대사항\n- 배포 자동화 경험\n\n전형절차\n- 면접 안내",
         )
 
     def test_hyundai_fetches_details_only_for_explicitly_public_postings(self):
@@ -241,6 +242,42 @@ class JobPostingTests(unittest.TestCase):
         self.assertEqual(
             result["text"],
             "자격요건\n- PostgreSQL 쿼리 최적화 경험\n\n우대사항\n- Docker 배포 경험\n\n지원 문항\n- 협업 경험을 기술하세요. (500자 이내)",
+        )
+
+    def test_html_preserves_mandatory_qualifications_after_duties(self):
+        for heading in ("필수 자격요건", "필수 자격 요건"):
+            with self.subTest(heading=heading):
+                result = import_job_posting(
+                    {
+                        "html": "<main><h1>백엔드 엔지니어 채용</h1>"
+                        "<h2>담당업무</h2><ul><li>운영 지표 모니터링</li></ul>"
+                        f"<h2>{heading}</h2><ul><li>Python 서비스 개발 경험</li></ul>"
+                        "<h2>우대사항</h2><ul><li>Kafka 운영 경험</li></ul></main>"
+                    },
+                    fetch=self.fail,
+                )
+                self.assertEqual(
+                    result["text"],
+                    "주요업무\n- 운영 지표 모니터링\n\n자격요건\n- Python 서비스 개발 경험"
+                    "\n\n우대사항\n- Kafka 운영 경험",
+                )
+
+    def test_html_preserves_application_guidance_and_process_as_separate_sections(self):
+        result = import_job_posting(
+            {
+                "html": "<main><h1>가상 데이터 개발</h1>"
+                "<h2>Minimum Qualifications</h2><ul><li>SQL 쿼리 작성 경험</li></ul>"
+                "<h2>지원 방법</h2><ul><li>Git 포트폴리오 제출</li></ul>"
+                "<h2>Hiring Process</h2><p>서류 이후 기술 인터뷰</p>"
+                "<h2>Application Deadline</h2><p>2027.01.09</p></main>"
+            },
+            fetch=self.fail,
+        )
+        self.assertEqual(result["deadline"], "2027-01-09")
+        self.assertEqual(
+            result["text"],
+            "자격요건\n- SQL 쿼리 작성 경험\n\n지원 안내\n- Git 포트폴리오 제출"
+            "\n\n전형절차\n- 서류 이후 기술 인터뷰",
         )
 
     def test_single_structured_posting_merges_extracted_fields_without_duplication(

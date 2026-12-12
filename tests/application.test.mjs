@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as applications from "../frontend/application.js";
-import { addFact, addQuestion, approveRevision, confirmFact, createWorkspace, saveRevision } from "../frontend/workspace.js";
+import { createWorkspaceArchive, readWorkspaceArchive } from "../frontend/workspace-archive.js";
+import { addFact, addQuestion, approveRevision, confirmFact, createWorkspace, saveRevision, setApplicationState } from "../frontend/workspace.js";
 
 test("D-Day uses Korean civil dates around UTC midnight and leap days", () => {
   const beforeMidnight = new Date("2026-11-29T14:59:59.900Z");
@@ -64,4 +65,22 @@ test("a project with no saved submission documents cannot create an empty archiv
     company: "다람솔", role: "백엔드 개발", resume: { name: "" }, answers: [],
   };
   assert.throws(() => applications.normalizeApplicationState({ snapshots: [emptySnapshot] }), /문서와 답변/u);
+});
+
+test("completed and active schedules survive workspace archiving without rewriting legacy schedules", () => {
+  const workspace = createWorkspace({ company: "가상 회사", role: "백엔드 개발" });
+  const original = { id: "legacy-interview", type: "interview", title: "면접", date: "2026-08-05", time: "", offset: "" };
+  setApplicationState(workspace, { nextAction: original });
+  const project = { workspace, drafts: [], activeId: null, page: "applications" };
+  const legacy = readWorkspaceArchive(createWorkspaceArchive([project]));
+  assert.equal(legacy.version, 1);
+  assert.deepEqual(legacy.projects[0].workspace.application.nextAction, original);
+
+  const completed = applications.completeNextAction(workspace.application, original.id, new Date("2026-08-06T03:00:00Z"));
+  setApplicationState(workspace, applications.saveNextAction(completed, null,
+    { type: "assignment", title: "과제", date: "2026-08-09", time: "", offset: "" }, () => "assignment-1"));
+  const restored = readWorkspaceArchive(createWorkspaceArchive([project]));
+  assert.equal(restored.version, 2);
+  assert.equal(restored.projects[0].workspace.version, 2);
+  assert.deepEqual(restored.projects[0].workspace.application, workspace.application);
 });

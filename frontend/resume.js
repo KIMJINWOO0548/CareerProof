@@ -12,6 +12,13 @@ export const resumeTemplates = Object.freeze({
   table: "한국형 표형",
 });
 
+export const resumeTableHeaders = {
+  experience: ["기간", "근무 회사·직무", "주요 업무와 성과"],
+  education: ["기간", "학교·전공", "학력 세부 내용"],
+  projects: ["기간", "프로젝트·역할", "기여한 내용과 성과"],
+  skills: ["기술 분야", "기술 목록"],
+};
+
 const period = { label: "기간", max: 80, placeholder: "예: 2023.03–현재" };
 
 export const resumeSections = {
@@ -60,26 +67,28 @@ function validateObject(value, keys, label) {
   }
 }
 
-function normalizeFields(raw, fields) {
+function normalizeFields(raw, fields, preserveInput = false) {
   return Object.fromEntries(Object.entries(fields).map(([key, field]) => {
     const value = Object.hasOwn(raw, key) ? raw[key] : "";
     if (typeof value !== "string" || value.length > field.max) {
       throw new Error(`${field.label} 입력값을 확인해 주세요. 최대 ${field.max}자입니다.`);
     }
+    if (preserveInput) return [key, value];
     const lines = value.replace(/\r\n?/gu, "\n");
     return [key, (field.multiline ? lines : lines.replace(/\n/gu, " ")).trim()];
   }));
 }
 
-function readResumeProfile(raw, partial) {
+function readResumeProfile(raw, partial, preserveInput = false) {
   validateObject(raw, profileKeys, "이력서");
-  const profile = normalizeFields(raw, resumeFields);
+  const profile = normalizeFields(raw, resumeFields, preserveInput);
   if (Object.hasOwn(raw, "template")) {
     if (typeof raw.template !== "string" || !Object.hasOwn(resumeTemplates, raw.template)) {
       throw new Error("이력서 템플릿을 확인해 주세요.");
     }
     if (raw.template !== "modern") profile.template = raw.template;
   }
+  if (preserveInput) profile.template ??= "modern";
   for (const [key, section] of Object.entries(resumeSections)) {
     const rows = Object.hasOwn(raw, key) ? raw[key] : [];
     if (!Array.isArray(rows) || rows.length > section.max) {
@@ -87,10 +96,11 @@ function readResumeProfile(raw, partial) {
     }
     const fields = Object.keys(section.fields);
     const [first] = fields;
-    profile[key] = rows.map(row => {
+    const values = rows.map(row => {
       validateObject(row, fields, section.title);
-      return normalizeFields(row, section.fields);
-    }).filter(row => Object.values(row).some(Boolean));
+      return normalizeFields(row, section.fields, preserveInput);
+    });
+    profile[key] = preserveInput ? values : values.filter(row => Object.values(row).some(Boolean));
     if (!partial && profile[key].some(row => !row[first])) {
       throw new Error(`${section.title} 항목의 ${section.fields[first].label} 입력칸을 확인해 주세요.`);
     }
@@ -100,6 +110,43 @@ function readResumeProfile(raw, partial) {
 
 export function normalizeResumeProfile(raw = {}) {
   return readResumeProfile(raw, false);
+}
+
+export function resumeEditFields(raw = {}) {
+  return readResumeProfile(raw, true, true);
+}
+
+export function normalizeResumeDraft(input) {
+  validateObject(input, ["baseResumeSha256", "fields"], "이력서 편집본");
+  if (typeof input.baseResumeSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(input.baseResumeSha256)) {
+    throw new Error("이력서 편집본의 저장 기준을 확인해 주세요.");
+  }
+  return { baseResumeSha256: input.baseResumeSha256, fields: readResumeProfile(input.fields, true, true) };
+}
+
+export async function resumeDigest(saved) {
+  const bytes = new TextEncoder().encode(JSON.stringify(normalizeResumeProfile(saved)));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function resumeDraftChanges(saved, draft) {
+  if (!draft) return [];
+  const current = resumeEditFields(saved);
+  const changes = [];
+  for (const [key, { label }] of Object.entries(resumeFields)) {
+    if (draft.fields[key] !== current[key]) changes.push({ label, saved: current[key], draft: draft.fields[key] });
+  }
+  if (draft.fields.template !== current.template) {
+    changes.push({ label: "템플릿", saved: resumeTemplates[current.template], draft: resumeTemplates[draft.fields.template] });
+  }
+  for (const [key, section] of Object.entries(resumeSections)) {
+    if (JSON.stringify(draft.fields[key]) !== JSON.stringify(current[key])) {
+      const display = rows => rows.map(row => Object.values(row).filter(Boolean).join(" · ") || "빈 행").join("\n");
+      changes.push({ label: section.title, saved: display(current[key]), draft: display(draft.fields[key]) });
+    }
+  }
+  return changes;
 }
 
 export function emptyResumeProfile() {

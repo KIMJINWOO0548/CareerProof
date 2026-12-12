@@ -14,6 +14,28 @@ HTTP 200
 [Asserts]
 body contains "mountOnboarding"
 
+GET {{base_url}}/role-scope.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+body contains "activeQuestions"
+
+GET {{base_url}}/workspace-archive.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+body contains "readWorkspaceArchive"
+
+GET {{base_url}}/schedule.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+
+GET {{base_url}}/schedule-ui.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+
 GET {{base_url}}/interview.js
 HTTP 200
 [Asserts]
@@ -99,6 +121,16 @@ HTTP 200
 header "Content-Type" contains "text/javascript"
 
 GET {{base_url}}/application-ui.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+
+GET {{base_url}}/submission-pdf-ui.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+
+GET {{base_url}}/submission-pdf.js
 HTTP 200
 [Asserts]
 header "Content-Type" contains "text/javascript"

@@ -4,20 +4,211 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseJobDescription, termsIn, matchRequirements, prioritizedActions, portfolioCandidates, researchContext, emptyResearch } from "../frontend/research.js";
-import { createWorkspace, addFact, confirmFact, addQuestion, saveRevision, approveRevision, setResearch, backupWorkspace, restoreWorkspace } from "../frontend/workspace.js";
+import { recordSubmission, reviewSubmission } from "../frontend/application.js";
+import { buildOnboardingProject } from "../frontend/onboarding.js";
+import { createWorkspace, addFact, confirmFact, addQuestion, saveRevision, approveRevision, setResearch, backupWorkspace, restoreWorkspace, setApplicationState, setResumeProfile, updateFact } from "../frontend/workspace.js";
 
 const project = () => createWorkspace({ company: "예시회사", role: "SW 개발" });
 
 test("새 독립 공고 평가의 충족 탐지와 오탐 상한을 유지한다", () => {
   const benchmark = fileURLToPath(new URL("../scripts/benchmark-matching.mjs", import.meta.url));
-  for (const [name, minimum] of [["precision", 12], ["confirmation", 10]]) {
-    const fixture = fileURLToPath(new URL(`./fixtures/matching-independent-${name}-2026-11-30.json`, import.meta.url));
+  for (const [name, minimum] of [["matching-independent-precision-2026-11-30", 16],
+    ["matching-independent-confirmation-2026-11-30", 16], ["matching-post-p2-holdout", 20],
+    ["matching-independent-2026-11-30", 19], ["matching-blind-2026-12-13", 20],
+    ["matching-confirmation-2026-12-13", 19]]) {
+    const fixture = fileURLToPath(new URL(`./fixtures/${name}.json`, import.meta.url));
     const report = JSON.parse(execFileSync(process.execPath, [benchmark, "--fixture", fixture], { encoding: "utf8" }));
     assert.equal(report.cases, 60);
     assert.equal(report.perClass.covered.support, 20);
     assert.equal(report.unsupportedFalselyCovered.denominator, 40);
     assert.ok(report.confusionMatrix.values.covered.covered >= minimum, `${name}: 충족 요건을 최소 ${minimum}건 찾아야 합니다.`);
     assert.ok(report.unsupportedFalselyCovered.numerator <= 1, `${name}: 근거 부족 요건의 오탐은 최대 1건입니다.`);
+  }
+});
+
+function matchFact(jd, ...facts) {
+  const ws = project();
+  for (const text of facts) confirmFact(ws, addFact(ws, { text, source: "작업 기록" }).id);
+  return matchRequirements(ws, parseJobDescription(`자격요건\n${jd}`).requirements)[0];
+}
+
+test("기술과 대상이 같아도 요구한 행동과 방식이 다르면 보류한다", () => {
+  for (const [jd, proof, other] of [
+    ["Python으로 로그의 개인정보를 마스킹한 경험", "Python으로 접근 로그의 개인정보를 마스킹했습니다.", "Python으로 접근 로그에서 URL 개수를 집계했습니다."],
+    ["GitHub Actions에서 단위 테스트를 자동화한 경험", "GitHub Actions에서 단위 테스트를 자동화했습니다.", "GitHub Actions에서 단위 테스트를 수동으로 실행했습니다."],
+    ["GitHub Actions에서 단위 테스트를 자동화한 경험", "GitHub Actions에서 단위 테스트를 자동화했습니다.", "GitHub Actions에서 통합 테스트를 자동화했습니다."],
+    ["React 또는 Vue로 지역별 매출 지도 컴포넌트를 구현한 경험", "React로 지역별 매출 지도 컴포넌트를 개발했습니다.", "React로 회원 탈퇴 버튼을 구현했습니다."],
+    ["React로 정산 화면 개발", "React로 정산 화면을 구현했습니다.", "React로 통계 화면을 개발했습니다. 정산 화면은 디자인했습니다."],
+  ]) {
+    const row = matchFact(jd, other);
+    assert.equal(row.status, "weak", other);
+    assert.equal(row.recommended.length, 0, other);
+    assert.equal(matchFact(jd, proof).status, "covered", proof);
+  }
+});
+
+test("기술을 바꿔 쓴 두 작업의 대상은 카드나 문장을 합쳐도 서로 대체할 수 없다", () => {
+  const jd = "Java로 검색 API를 개발하고 Python으로 통계 도구를 개발한 경험";
+  const first = "Java로 검색 API를 개발했습니다.";
+  const second = "Python으로 통계 도구를 개발했습니다.";
+  assert.equal(matchFact(jd, first, second).status, "covered");
+  assert.equal(matchFact(jd, first.replace("했습니다.", "하고 ") + second).status, "covered");
+  assert.equal(matchFact(jd, first.replace("Java", "Python"), second.replace("Python", "Java")).status, "weak");
+  assert.equal(matchFact(jd, "Python으로 검색 API를 개발하고 Java로 통계 도구를 개발했습니다.").status, "weak");
+  assert.equal(matchFact(jd, "동료가 Java로 검색 API를 개발하고 Python으로 통계 도구를 개발했습니다.").status, "weak");
+  assert.equal(matchFact(jd, "Java로 검색 API를 개발하고 Python으로 통계 도구를 개발할 계획입니다.").status, "weak");
+});
+
+test("명사형 작업과 직접 수행한 서술형 작업 모두 핵심 동작과 대상을 확인한다", () => {
+  for (const [jd, good, other] of [
+    ["Python 개인정보 마스킹 경험", "Python으로 개인정보를 마스킹했습니다.", "Python으로 개인정보 개수를 집계했습니다."],
+    ["Python으로 개인정보를 마스킹한 경험", "Python으로 개인정보를 마스킹했습니다.", "Python으로 주문 번호를 마스킹했습니다."],
+    ["Java로 파일을 암호화한 경험", "Java로 로그 파일을 암호화했습니다.", "Java로 파일 암호화 설명서를 작성했습니다."],
+    ["Python으로 사용량 분석 경험", "Python으로 사용량을 분석했습니다.", "Python으로 사용량을 집계했습니다."],
+    ["Python 기반 정산 자동화 경험", "Python으로 일일 정산을 자동화했습니다.", "Python으로 정산 결과를 수동으로 조회했습니다."],
+    ["Vue로 정산 컴포넌트 개발", "Vue로 정산 컴포넌트를 개발했습니다.", "Vue로 정산 화면의 안내 문구를 개발했습니다."],
+    ["FastAPI로 회원 API 구현", "FastAPI로 회원 API를 구현했습니다.", "FastAPI로 회원 화면만 구현했습니다."],
+    ["Spring Boot로 재고 조회 API 개발", "Spring Boot로 재고 조회 API를 구현했습니다.", "Spring Boot로 회원 조회 API를 구현했습니다."],
+    ["React로 매출 지도 컴포넌트 개발", "React로 매출 지도 컴포넌트를 개발했습니다.", "React로 위치 지도 컴포넌트를 개발했습니다."],
+  ]) {
+    assert.equal(matchFact(jd, other).status, "weak", other);
+    assert.equal(matchFact(jd, good).status, "covered", good);
+  }
+});
+
+test("사전에 없는 기술 후보는 원문 속 독립된 이름과 같은 작업이 확인될 때만 사용한다", () => {
+  for (const name of ["RabbitMQ", "CloudWeave", "Redpanda"]) {
+    const jd = `${name}로 비동기 작업 큐를 구축한 경험`;
+    const text = `${name.toLowerCase()}에서 메일 발송용 비동기 작업 큐를 구축했습니다.`;
+    const row = matchFact(jd, text);
+    assert.equal(row.status, "covered", text);
+    assert.equal(row.recommended[0].span.quote, text);
+    assert.equal(matchFact(`${name} 비동기 작업 큐 구축 경험`, text).status, "covered");
+    assert.equal(matchFact(jd, `${name}로 비동기 작업 큐를 구축할 계획입니다.`).status, "weak");
+    assert.equal(matchFact(jd, `${name}로 비동기 전송 서비스를 구축했습니다.`).status, "weak");
+    assert.equal(matchFact(jd, `${name}Pro로 비동기 작업 큐를 구축했습니다.`).status, "missing");
+  }
+  assert.equal(matchFact("CloudWeave 또는 React로 정산 화면 구현", "CloudWeave로 정산 화면을 구현했습니다.").status, "covered");
+  assert.equal(matchFact("CloudWeave 또는 React로 정산 화면 구현", "CloudWeave로 공지 화면을 구현했습니다.").status, "weak");
+  assert.equal(matchFact("API로 정산 화면 구현", "API로 정산 화면을 구현했습니다.").status, "missing");
+});
+
+test("같은 기술을 사용해도 요구한 역할과 구현 대상이 달라지면 부분 근거로 남긴다", () => {
+  for (const [jd, good, partial] of [
+    ["Kafka 소비자 구현", "Kafka 결제 토픽의 컨슈머를 구현했습니다.", "Kafka로 결제 이벤트를 내보내는 프로듀서를 구현했습니다."],
+    ["Kafka 프로듀서 개발", "Kafka 주문 생산자를 개발했습니다.", "Kafka 주문 소비자를 개발했습니다."],
+    ["React Native 앱 스토어 출시", "React Native 앱을 앱스토어에 출시했습니다.", "React Native 앱을 사내에 시험 배포했습니다."],
+    ["Next.js 서버 사이드 렌더링 경험", "Next.js로 SSR을 적용했습니다.", "Next.js로 클라이언트 입력 검증을 구현했습니다."],
+    ["MySQL 데이터 모델 설계", "MySQL 테이블 구조와 키 관계를 설계했습니다.", "기존 MySQL 테이블의 필드를 조회했습니다."],
+    ["Java에서 Kotlin으로 마이그레이션", "Java 알림 모듈을 Kotlin으로 전환했습니다.", "Java로 알림 서버를 운영하고 Kotlin 앱을 개발했습니다."],
+    ["AWS EC2 운영", "AWS EC2 인스턴스를 운영했습니다.", "AWS S3 버킷을 운영했습니다."],
+    ["PySpark 데이터 전처리", "PySpark로 센서의 결측값을 보정했습니다.", "PySpark로 저장한 데이터를 조회했습니다."],
+    ["Grafana 모니터링 대시보드 구축", "Grafana 서비스 지표 대시보드를 구축했습니다.", "Grafana 대시보드에서 알림 횟수를 조회했습니다."],
+  ]) {
+    assert.equal(matchFact(jd, good).status, "covered", good);
+    assert.equal(matchFact(jd, partial).status, "weak", partial);
+  }
+  assert.ok(!termsIn("Next.js").includes("JavaScript"));
+  assert.equal(matchFact("Next.js 개발 경험", "JavaScript로 관리 도구를 개발했습니다.").status, "missing");
+});
+
+test("직접 작성한 자동화의 실행과 완료형 경력 요약을 기술 언급과 구분한다", () => {
+  for (const [jd, good, partial] of [
+    ["React와 TypeScript 화면 개발", "React와 TypeScript로 수량 입력 화면을 구현.", "React와 TypeScript로 입력 화면 구현 예정."],
+    ["Airflow 데이터 파이프라인 구축", "직접 작성한 Airflow DAG는 매시간 원시 로그를 수집해 테이블에 적재합니다.", "기존 Airflow DAG는 매시간 로그를 적재합니다."],
+    ["GitHub Actions로 테스트 자동화", "제가 구성한 GitHub Actions 워크플로는 변경 때마다 테스트를 실행합니다.", "GitHub Actions 워크플로에서 실행되는 테스트의 결과를 확인합니다."],
+    ["Docker 이미지 빌드", "Dockerfile을 작성하고 다단계 빌드로 이미지 크기를 줄였습니다.", "Dockerfile을 검토하고 다단계 빌드 전환을 제안했습니다."],
+    ["Terraform 인프라 구성", "Terraform으로 사설 서브넷을 정의하고 생성했습니다.", "Terraform에서 기존 서브넷 설정을 조회했습니다."],
+    ["PostgreSQL 쿼리 성능 개선", "PostgreSQL에 복합 인덱스를 추가해 조회 시간을 단축했습니다.", "PostgreSQL에서 조회 시간을 측정했습니다."],
+  ]) {
+    assert.equal(matchFact(jd, good).status, "covered", good);
+    assert.equal(matchFact(jd, partial).status, "weak", partial);
+  }
+});
+
+test("구축·자동화·운영·평가는 기존 결과 확인이나 준비와 구분한다", () => {
+  for (const [jd, evidence, related] of [
+    ["GitHub Actions CI 구축 경험", "GitHub Actions에서 단위 테스트 CI 워크플로를 구성했습니다.",
+      "GitHub Actions에 구축된 CI 빌드 결과를 확인했습니다."],
+    ["PostgreSQL 백업 자동화", "PostgreSQL 로그 백업을 매일 자동 실행하도록 등록했습니다.",
+      "PostgreSQL에서 백업 파일 개수를 확인하고 주간 리포트를 작성했습니다."],
+    ["Redis 운영 경험", "Redis를 운영하며 장애를 복구했습니다.",
+      "Redis 운영 교육에서 캐시 모니터링 방법을 학습했습니다."],
+    ["MySQL 쿼리 튜닝", "MySQL 쿼리를 튜닝해 처리량을 늘렸습니다.",
+      "MySQL에서 데이터를 조회하고 쿼리 튜닝 필요성을 공유했습니다."],
+    ["RAG 검색 품질 평가", "RAG의 검색 품질을 재현율로 평가했습니다.",
+      "RAG 검색 품질 평가를 준비하며 데이터셋을 구축했습니다."],
+    ["PyTorch 모델 학습 경험", "PyTorch로 분류 모델을 학습한 뒤 재현율을 확인했습니다.",
+      "PyTorch로 학습된 모델을 받아 처리 시간을 측정했습니다."],
+  ]) {
+    assert.equal(matchFact(jd, evidence).status, "covered", evidence);
+    assert.equal(matchFact(jd, related).status, "weak", related);
+  }
+});
+
+test("목적절, 결합 서술어와 배포까지 완료한 명사형 이력을 판별한다", () => {
+  const purpose = "React 도입을 준비하기 위해 TypeScript로 요청 처리 모듈을 작성했습니다.";
+  assert.equal(matchFact("React 개발", purpose).status, "weak");
+  assert.equal(matchFact("TypeScript 개발", purpose).status, "covered");
+  assert.equal(matchFact("TypeScript 개발", "동료가 " + purpose).status, "weak");
+  assert.equal(matchFact("TypeScript 개발", "팀에서 " + purpose).status, "weak");
+  assert.equal(matchFact("PyTorch 2 이상 경험", "PyTorch로 모델을 학습했습니다.").status, "weak");
+  assert.equal(matchFact("React 화면 개발", "React로 발주 화면을 만들고 주문 검색 기능을 붙였습니다.").status, "covered");
+  assert.equal(matchFact("Docker 이미지 빌드", "Docker 이미지를 빌드해 레지스트리에 올렸습니다.").status, "covered");
+  assert.equal(matchFact("FastAPI 서버 구축", "FastAPI 주문 서버 구축 및 운영 환경 배포.").status, "covered");
+  assert.equal(matchFact("FastAPI 서버 구축", "FastAPI 주문 서버 구축 및 운영 환경 배포 예정.").status, "weak");
+});
+
+test("실제 동작을 서술한 구현과 준비·문서화·단순 조회를 구분한다", () => {
+  const pairs = [
+    ["Spring REST API 개발 경험", "Spring Boot로 재고 조회 REST API를 구현했습니다.", "Spring Boot에서 엑셀 변환기를 개발했습니다."],
+    ["Airflow DAG 개발 경험", "Airflow에 통계 처리 DAG를 작성했습니다.", "Airflow DAG 사용 문서를 작성했습니다."],
+    ["PostgreSQL 인덱스 튜닝 경험", "PostgreSQL 조회 계획을 확인하고 인덱스를 조정했습니다.", "PostgreSQL의 인덱스 튜닝 계획을 정리했습니다."],
+    ["PostgreSQL 백업 및 복구 경험", "PostgreSQL 백업 파일로 데이터를 복원했습니다.", "PostgreSQL 접속 기록을 조회했습니다."],
+    ["MongoDB 복제 구성 경험", "MongoDB 레플리카 셋을 구성했습니다.", "MongoDB에서 문서를 검색했습니다."],
+    ["C# 비동기 파일 스트리밍 구현과 요청 취소 시 종료 검증", "C#에서 파일을 비동기 스트림으로 전송하도록 변경했습니다. 요청 취소 토큰을 파일 읽기에 전달하고 연결 해제 시 작업 종료를 확인했습니다.", "C#에서 파일을 비동기 스트림으로 전송하도록 변경했습니다."],
+    ["C# WPF 데이터 바인딩과 필수 입력 검증 구현", "C# WPF에서 항목을 ViewModel에 바인딩하고 필수 입력 누락 시 오류를 표시했습니다.", "C# WPF로 필수 입력 검증을 구현했습니다."],
+    ["RAG 검색·응답 구현", "RAG 문서 검색 결과를 답변 프롬프트에 연결했습니다.", "RAG 실험용 설정 화면을 구현했습니다."],
+    ["Python Airflow DAG로 일자별 재처리 자동화", "Airflow에서 날짜별로 다시 적재하도록 Python DAG를 작성했습니다.", "Airflow로 현황을 확인하고 Python 재처리 작업은 수동으로 실행했습니다."],
+    ["Kafka 스키마 호환성 검사와 구·신 버전 메시지 검증", "Kafka 스키마 호환성 검사를 추가하고 구·신 버전 메시지를 검증했습니다.", "Kafka 스키마에 호환성 검사를 추가하고 새 버전 메시지만 검증했습니다."],
+  ];
+  for (const [jd, performed, partial] of pairs) {
+    assert.equal(matchFact(jd, performed).status, "covered", performed);
+    assert.equal(matchFact(jd, partial).status, "weak", partial);
+  }
+});
+
+test("중복이 생기지 않았다는 검증 결과와 중복 방지 미구현을 구분한다", () => {
+  const jd = "Kafka 중복 제거와 재처리 후 집계 검증";
+  const base = "Kafka 소비자에서 메시지 ID 유일성 제약과 집계 갱신을 한 트랜잭션으로 처리했습니다. ";
+  for (const followup of [
+    "동일한 구간을 재처리하지 않고 집계 결과만 확인했습니다.",
+    "동일한 구간을 재처리해 집계가 중복 증가하지 않는지 확인하지 않았습니다.",
+    "동일한 구간을 재처리해 집계가 중복 증가하지 않는지 확인할 계획입니다.",
+  ]) assert.equal(matchFact(jd, base + followup).status, "weak", followup);
+});
+
+test("같은 프로젝트 안의 서로 다른 구현 대상은 하나의 결합 근거가 될 수 없다", () => {
+  const jd = "React와 TypeScript로 UI 구현 경험";
+  const ui = "통합정산 프로젝트의 UI를 React로 구현했습니다.";
+  assert.equal(matchFact(jd, ui, "통합정산 프로젝트의 UI에 TypeScript로 필터를 구현했습니다.").status, "covered");
+  assert.equal(matchFact(jd, ui, "통합정산 프로젝트의 서버에 TypeScript로 배치를 구현했습니다.").status, "weak");
+});
+
+test("같은 사실의 후속 검증을 연결하고 계획과 다른 작업은 보류한다", () => {
+  for (const [jd, first, followup] of [
+    ["OAuth2 JWT에서 서명과 만료를 검증하도록 구현", "OAuth2 서버의 JWT 미들웨어를 작성했습니다.", "서명을 확인하고 만료된 토큰을 거부했습니다."],
+    ["Redis 캐시 적용과 무효화 경험", "상품 단가 조회에 Redis 캐시를 적용했습니다.", "상품 수정 시 해당 캐시 키를 삭제했습니다."],
+    ["RAG 키워드·벡터 검색 결합과 정답 문서 기준 평가", "RAG에서 키워드 검색과 벡터 검색 결과를 합쳤습니다.", "정답 문서를 기준으로 검색 재현율을 평가했습니다."],
+    ["Kafka 중복 제거와 재처리 후 집계 검증", "Kafka 소비자에서 메시지 ID 유일성 제약과 집계 갱신을 한 트랜잭션으로 처리했습니다.", "동일한 구간을 재처리해 집계가 중복 증가하지 않는 것을 확인했습니다."],
+    ["Spring 트랜잭셔널 아웃박스 구현 및 발행 워커 재시작 검증", "Spring에서 변경 저장과 아웃박스 생성을 하나의 트랜잭션으로 묶었습니다.", "발행 워커를 재시작해 미발행 메시지가 전달되는 것을 확인했습니다."],
+  ]) {
+    const row = matchFact(jd, first + " " + followup);
+    assert.equal(row.status, "covered", jd + " " + row.reason);
+    assert.ok(row.matches[0].supportingSpans.some(span => span.quote.includes(followup)), jd);
+    assert.equal(matchFact(jd, first, followup).status, "weak", jd);
+    assert.equal(matchFact(jd, first + " 다른 프로젝트에서 " + followup).status, "weak", jd);
+    assert.equal(matchFact(jd, first + " 동료가 " + followup).status, "weak", jd);
   }
 });
 
@@ -34,6 +225,73 @@ test("한국어 공고 조건, 문항 제한과 코드포인트 원문을 보존
   assert.equal(parsed.questions[0].rule.includeSpaces, false);
   assert.equal(parsed.questions[1].inferredCharLimit, true);
   for (const row of [...parsed.requirements, ...parsed.questions]) assert.equal([...jd].slice(row.span.start, row.span.end).join(""), row.span.quote);
+});
+
+test("duties and application instructions are not required qualifications", () => {
+  const jd = [
+    "😀 백엔드 개발", "## 주요 업무", "- Python 배치 개발 경험", "- SQL 쿼리 개선", "[자격 요건]", "- Python 배치 개발 경험",
+    "Preferred Qualifications:", "- Docker 환경 관리 경험", "지원 방법: Git 저장소 링크 제출", "- 지원 동기를 포트폴리오에 작성해 주세요.",
+    "지원 문항", "- 협업 경험을 기술하세요. (500자 이내)",
+  ].join("\r\n");
+  const parsed = parseJobDescription(jd);
+  assert.deepEqual(parsed.requirements.map(({ text, priority }) => [text, priority]), [
+    ["Python 배치 개발 경험", "required"], ["Docker 환경 관리 경험", "preferred"],
+  ]);
+  assert.deepEqual(parsed.duties.map(row => row.text), ["Python 배치 개발 경험", "SQL 쿼리 개선"]);
+  assert.deepEqual(parsed.applicationGuidance.map(row => row.text), ["Git 저장소 링크 제출", "지원 동기를 포트폴리오에 작성해 주세요."]);
+  assert.deepEqual(parsed.questions.map(row => row.title), ["협업 경험을 기술하세요."]);
+  for (const row of [...parsed.requirements, ...parsed.duties, ...parsed.applicationGuidance, ...parsed.questions]) {
+    assert.equal([...jd].slice(row.span.start, row.span.end).join(""), row.span.quote);
+  }
+  const { match, workspace } = buildOnboardingProject("이력서.pdf", { pages: [{ page: 1, text: "Python 배치 작업을 개발했습니다." }] }, {
+    text: jd, source: "", title: "백엔드 개발", organization: "가상 회사", deadline: "",
+  });
+  assert.equal(match.total, 1);
+  assert.deepEqual(researchContext(workspace).requirements, ["Python 배치 개발 경험", "Docker 환경 관리 경험"]);
+});
+
+test("필수 자격요건 제목 뒤의 원문은 담당업무와 분리된다", () => {
+  for (const heading of ["필수 자격요건", "필수 자격 요건"]) {
+    const parsed = parseJobDescription(`담당업무\n- 운영 지표 모니터링\n${heading}\n- Python 서비스 개발 경험\n우대사항\n- Kafka 운영 경험`);
+    assert.deepEqual(parsed.requirements.map(({ text, priority }) => [text, priority]), [
+      ["Python 서비스 개발 경험", "required"], ["Kafka 운영 경험", "preferred"],
+    ], heading);
+    assert.deepEqual(parsed.duties.map(({ text }) => text), ["운영 지표 모니터링"], heading);
+  }
+});
+
+test("reclassified manual links survive a V1 restore but stay out of matching and submission", () => {
+  const workspace = project();
+  const factId = confirmFact(workspace, addFact(workspace, { text: "배치 작업을 자동화했습니다.", source: "작업 일지" }).id).id;
+  const link = { text: "Python 배치 자동화", priority: "required", factId };
+  const formerPriority = { text: "Linux 운영 경험", priority: "required", factId };
+  const legacy = { ...workspace, research: { ...emptyResearch(),
+    jdText: "주요 업무\n- Python 배치 자동화\n자격요건\n- SQL 활용 경험\nPreferred Qualifications\n- Linux 운영 경험",
+    requirementLinks: [link, formerPriority],
+  } };
+  setResumeProfile(legacy, { name: "가상 지원자" });
+  setApplicationState(legacy, recordSubmission(legacy));
+  const restored = restoreWorkspace(JSON.stringify(legacy));
+  assert.deepEqual(restored.research.requirementLinks, []);
+  assert.deepEqual(restored.research.inactiveRequirementLinks, [link, formerPriority]);
+  assert.equal(restored.version, 2);
+  assert.deepEqual(restoreWorkspace(backupWorkspace(restored)), restored);
+  assert.deepEqual(matchRequirements(restored).map(row => row.text), ["SQL 활용 경험", "Linux 운영 경험"]);
+  assert.deepEqual(reviewSubmission(restored).requirementLinks, []);
+  assert.deepEqual(restored.application.snapshots, legacy.application.snapshots);
+
+  setResearch(restored, { ...restored.research, jdText: "자격 요건\n- Python 배치 자동화" });
+  assert.deepEqual(restored.research.inactiveRequirementLinks, [link, formerPriority]);
+  assert.deepEqual(reviewSubmission(restored).requirementLinks, []);
+});
+
+test("editing a fact retained by an inactive requirement keeps the original evidence", () => {
+  const workspace = project();
+  const fact = confirmFact(workspace, addFact(workspace, { text: "Python 배치 작업을 자동화했습니다.", source: "작업 일지" }).id);
+  workspace.research = { ...emptyResearch(), inactiveRequirementLinks: [{ text: "Python 배치 자동화", priority: "required", factId: fact.id }] };
+  const changed = updateFact(workspace, fact.id, { text: "Python 배치 작업의 오류를 점검했습니다." });
+  assert.notEqual(changed.id, fact.id);
+  assert.equal(workspace.facts.find(item => item.id === fact.id).text, "Python 배치 작업을 자동화했습니다.");
 });
 
 test("기술어 동의어는 구분하되 유사 부분 문자열을 기술로 오인하지 않는다", () => {

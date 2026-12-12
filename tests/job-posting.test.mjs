@@ -41,6 +41,22 @@ test("an official-style role list under responsibilities is not confused with re
   assert.deepEqual(jobPostingRoleOptions(knownList).map(role => role.title), ["보험계리", "위험관리", "AI/데이터"]);
 });
 
+test("the role splitter and job parser agree on English and explicit common sections", () => {
+  const posting = { source: "", title: "채용", organization: "예제 회사", deadline: "", text: [
+    "모집분야: 데이터", "## Responsibilities", "- Python 배치 개발", "## Minimum Qualifications", "- SQL 쿼리 작성 경험",
+    "## Preferred Qualifications", "- Docker 사용 경험", "## How to Apply", "- Git 포트폴리오 제출",
+    "모집분야: 앱 개발", "## Requirements", "- Kotlin 개발 경험", "[공통 자격사항]", "- Linux 환경 사용 경험",
+  ].join("\n") };
+  const scoped = selectJobPostingRole(posting, 0);
+  const parsed = parseJobDescription(scoped.text);
+  assert.deepEqual(parsed.requirements.map(({ text, priority }) => [text, priority]), [
+    ["SQL 쿼리 작성 경험", "required"], ["Docker 사용 경험", "preferred"], ["Linux 환경 사용 경험", "required"],
+  ]);
+  assert.deepEqual(parsed.duties.map(row => row.text), ["Python 배치 개발"]);
+  assert.deepEqual(parsed.applicationGuidance.map(row => row.text), ["Git 포트폴리오 제출"]);
+  assert.doesNotMatch(scoped.text, /Kotlin/u);
+});
+
 test("job import metadata survives workspace restore and rejects noncanonical source URLs", () => {
   const research = {
     ...emptyResearch(),

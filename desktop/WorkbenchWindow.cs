@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -79,7 +81,10 @@ internal sealed class WorkbenchWindow : Form
 
     private async Task StartAsync()
     {
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        // A cold WebView profile must not consume the service or page's startup budget.
+        var phaseTimeout = TimeSpan.FromSeconds(30);
+        using var cancellation = new CancellationTokenSource(phaseTimeout);
+        var phase = "편집기 초기화";
         startupCancellation = cancellation;
         var token = cancellation.Token;
         string? failure = null;
@@ -100,10 +105,15 @@ internal sealed class WorkbenchWindow : Form
             Controls.Add(view);
             await view.EnsureCoreWebView2Async(environment).WaitAsync(token);
 
+            phase = "로컬 작업 서비스 연결";
+            cancellation.CancelAfter(phaseTimeout);
             startup.SetPhase("로컬 작업 서비스를 연결하고 있습니다");
             var process = await BackendProcess.StartAsync(dataDirectory, token);
             backend = process;
 
+            phase = "작업 공간 불러오기";
+            cancellation.CancelAfter(phaseTimeout);
+            startup.SetPhase("이 PC의 작업 공간을 불러오고 있습니다");
             var browser = view.CoreWebView2;
             var settings = browser.Settings;
             settings.AreHostObjectsAllowed = false;
@@ -141,8 +151,7 @@ internal sealed class WorkbenchWindow : Form
                 script = Path.Combine(process.SourceDirectory, "scripts", "careerproof_cli.py"),
             });
             await browser.AddScriptToExecuteOnDocumentCreatedAsync(
-                $"window.careerProofDesktop = true; window.careerProofDesktopAgent = {agentPaths};").WaitAsync(token);
-            startup.SetPhase("이 PC의 작업 공간을 불러오고 있습니다");
+                $"window.careerProofDesktop = true; window.careerProofProjectArchive = true; window.careerProofDesktopAgent = {agentPaths};").WaitAsync(token);
             browser.Navigate(process.Address.AbsoluteUri);
             await ready.Task.WaitAsync(token);
             token.ThrowIfCancellationRequested();
@@ -157,7 +166,7 @@ internal sealed class WorkbenchWindow : Form
         }
         catch (OperationCanceledException)
         {
-            failure = "작업 공간을 준비하는 데 시간이 너무 오래 걸렸습니다.";
+            failure = $"{phase} 단계에서 응답이 지연됐습니다. 잠시 후 다시 시도해 주세요.";
         }
         catch (Exception error)
         {
@@ -205,18 +214,38 @@ internal sealed class WorkbenchWindow : Form
         }
     }
 
-    private void SaveExport(JsonElement message)
+    private void SaveExport(JsonElement message, string? archiveRequestId = null)
     {
+        void Reply(string status, string? sha256 = null)
+        {
+            if (archiveRequestId is not null && web?.CoreWebView2 is { } browser)
+                browser.PostWebMessageAsJson(JsonSerializer.Serialize(new
+                {
+                    type = "careerproof-project-archive-result",
+                    requestId = archiveRequestId,
+                    status,
+                    sha256,
+                }));
+        }
+
         if (exporting || closing ||
             !message.TryGetProperty("file", out var file) || file.ValueKind != JsonValueKind.String ||
             !message.TryGetProperty("text", out var body) || body.ValueKind != JsonValueKind.String)
+        {
+            Reply("failed");
             return;
+        }
 
         var name = string.Join("-", file.GetString()!.Split(Path.GetInvalidFileNameChars(), StringSplitOptions.RemoveEmptyEntries));
         var extension = Path.GetExtension(name);
         var content = body.GetString()!;
-        if (name.Length > 240 || content.Length > 32 * 1024 * 1024 || extension is not (".txt" or ".json"))
+        const int fileLimit = 32 * 1024 * 1024;
+        if (name.Length > 240 || content.Length > fileLimit || extension is not (".txt" or ".json" or ".ics") ||
+            (archiveRequestId is not null && (extension != ".json" || Encoding.UTF8.GetByteCount(content) > fileLimit)))
+        {
+            Reply("failed");
             return;
+        }
 
         exporting = true;
         BeginInvoke(() =>
@@ -226,21 +255,67 @@ internal sealed class WorkbenchWindow : Form
                 using var save = new SaveFileDialog
                 {
                     FileName = name,
-                    Filter = extension == ".txt" ? "텍스트 파일|*.txt" : "JSON 파일|*.json",
+                    Filter = extension switch
+                    {
+                        ".txt" => "텍스트 파일|*.txt",
+                        ".ics" => "캘린더 파일|*.ics",
+                        _ => "JSON 파일|*.json",
+                    },
                     DefaultExt = extension[1..],
                     OverwritePrompt = true,
                     RestoreDirectory = true,
                     Title = "CareerProof 파일 저장",
                 };
-                if (save.ShowDialog(this) == DialogResult.OK)
+                save.FileOk += (_, args) =>
+                {
+                    if (!ExportDestination.IsReserved(dataDirectory, save.FileName)) return;
+                    args.Cancel = true;
+                    MessageBox.Show(this, "이 파일에는 앱의 작업 기록이 저장됩니다. 다른 이름이나 위치를 선택하세요.",
+                        "CareerProof 파일 저장", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                };
+                if (save.ShowDialog(this) != DialogResult.OK)
+                    Reply("cancelled");
+                else if (archiveRequestId is null)
                     File.WriteAllText(save.FileName, content);
+                else if (string.Equals(Path.GetExtension(save.FileName), ".json", StringComparison.OrdinalIgnoreCase))
+                    Reply("saved", WriteProjectArchive(save.FileName, content));
+                else
+                    Reply("failed");
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
             {
-                MessageBox.Show(this, "선택한 위치에 파일을 저장할 수 없습니다.", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (archiveRequestId is not null)
+                    Reply("failed");
+                else
+                    MessageBox.Show(this, "선택한 위치에 파일을 저장할 수 없습니다.", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally { exporting = false; }
         });
+    }
+
+    private static string WriteProjectArchive(string destination, string content)
+    {
+        var bytes = Encoding.UTF8.GetBytes(content);
+        var digest = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        var directory = Path.GetDirectoryName(Path.GetFullPath(destination))!;
+        var temporary = Path.Combine(directory, $".careerproof-{Guid.NewGuid():N}.tmp");
+        var created = false;
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, destination, overwrite: true);
+            created = false;
+            return digest;
+        }
+        finally
+        {
+            if (created) File.Delete(temporary);
+        }
     }
 
     private void ReceiveMessage(CoreWebView2WebMessageReceivedEventArgs args)
@@ -267,6 +342,13 @@ internal sealed class WorkbenchWindow : Form
         if (messageType == "careerproof-export-file" && loaded)
         {
             SaveExport(value);
+            return;
+        }
+        if (messageType == "careerproof-project-archive" && loaded &&
+            value.TryGetProperty("requestId", out var archiveId) && archiveId.ValueKind == JsonValueKind.String &&
+            Guid.TryParseExact(archiveId.GetString(), "D", out _))
+        {
+            SaveExport(value, archiveId.GetString());
             return;
         }
         if (closeReply is not { } reply || messageType != "careerproof-close-ready" ||

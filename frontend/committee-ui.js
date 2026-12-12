@@ -1,5 +1,6 @@
 import { researchContext } from "./research.js";
 import { download } from "./export-file.js";
+import { activeQuestions } from "./role-scope.js";
 
 const cache = new WeakMap();
 export function getCachedReviewReport(workspace) {
@@ -17,7 +18,7 @@ const fail = () => { throw new Error("보고서 형식·점수·원문 근거를
 const near = (a,b) => typeof a === "number" && Math.abs(a-b)<.0011;
 
 export function reviewAnswers(workspace, drafts = false) {
-  return workspace.questions.flatMap(q => {
+  return activeQuestions(workspace).flatMap(q => {
     const id = q.approvedRevisionId || (drafts ? q.headRevisionId : null);
     const r = q.revisions.find(r => r.id === id);
     return r?.text.trim() ? [{id:q.id,title:q.title,text:r.text,revisionId:r.id,approved:!!q.approvedRevisionId}] : [];
@@ -260,7 +261,7 @@ export function mountCommittee(stage, {workspace, writerModel = "", onChanged = 
     el('answer').innerHTML=all.map(a=>`<option value="${esc(a.id)}">${esc(a.title)} · ${a.approved?'확정본':'저장 초안'}</option>`).join('');
     if(all.some(a=>a.id===old)) el('answer').value=old;
     el('answer').disabled=el('scope').value==='application';
-    stage.querySelector('[data-coverage]').textContent=`평가 ${selected().length} / 전체 ${workspace.questions.length}문항 · 확정 ${all.filter(a=>a.approved).length}문항 · 비어 있거나 미선택인 문항 제외 · 최대 10문항`;
+    stage.querySelector('[data-coverage]').textContent=`평가 ${selected().length} / ${activeQuestions(workspace).length}문항 · 확정 ${all.filter(a=>a.approved).length}문항 · 비어 있거나 미선택인 문항 제외 · 최대 10문항`;
     stage.querySelector('[data-materials]').textContent=JSON.stringify(materials(),null,2);
   }
   let showVersion=0;
@@ -335,7 +336,7 @@ export function mountCommittee(stage, {workspace, writerModel = "", onChanged = 
     const provider=el('provider').value, model=el('model').value.trim();
     if((provider!=='ollama' && !isCloud(provider)) || (isCloud(provider) && model!==cloudModels[provider])) {status.textContent='평가 제공자와 고정 모델을 확인하세요.'; return;}
     const body={...data,provider,model,writerModel,scope:el('scope').value,mode:el('mode').value,budgetUsd:el('budget').value,confirmed:el('consent').checked,redactTerms:el('redact').value.split('\n').map(s=>s.trim()).filter(Boolean)};
-    const source=sourceSelection(), questionCount=workspace.questions.length;
+    const source=sourceSelection(), questionCount=activeQuestions(workspace).length;
     const headers={'Content-Type':'application/json','X-CareerProof-Request':'1','X-CareerProof-Command':crypto.randomUUID()};
     if(isCloud(provider)) headers['X-LLM-API-Key']=el('key').value;
     el('key').value=''; busy=true; fields.disabled=true; stage.querySelector('[data-import]').disabled=true;

@@ -5,7 +5,8 @@ import { matchRequirements, recommendQuestionFacts } from "./research.js";
 import { mountResearch } from "./research-ui.js";
 import { mountFacts } from "./facts-ui.js";
 import { mountResume } from "./resume-ui.js";
-import { mountApplications } from "./application-ui.js";
+import { hasResumeContent, resumeDigest, resumeEditFields, resumeTemplates } from "./resume.js";
+import { buildSubmissionReview, exportAnswerDetails, mountApplications } from "./application-ui.js";
 import { questionGuide } from "./writer-guide.js";
 import { highlightAnswer, mountWriterReview } from "./writer-review.js";
 import { mountWriterProposal } from "./writer-proposal.js";
@@ -17,14 +18,18 @@ import { createLoop } from "./loop.js";
 import { createRunJournal, ensureSession, flushRunJournals } from "./journal.js";
 import { mountStyleTools } from "./style-tools.js";
 import { openAgentDraft } from "./agent-ui.js";
-import { download } from "./export-file.js";
+import { download, saveProjectArchive } from "./export-file.js";
 import { RemoteRun, listRemoteRuns, openRemoteRun, startRemoteRun, deleteRemoteRun } from "./remote-runs.js";
 import { applyBaseProfile, baseProfileFromWorkspace, normalizeBaseProfile } from "./base-profile.js";
 import { mountOnboarding } from "./onboarding.js";
 import { mountOllamaDiscovery, mountPasteDraft, pasteDraftMarkup } from "./paste-draft.js";
+import { currentRoleScope } from "./role-scope.js";
+import { createWorkspaceArchive, desktopSessionFormat, prepareArchivedProjectClose, prepareWorkspaceArchiveRestore, readWorkspaceArchive,
+  restoreSessionProject, workspaceArchiveLimit, workspaceProjectLimit, workspaceSessionVersion } from "./workspace-archive.js";
 import {
   createWorkspace, copyFacts, importResume, addQuestion, setResearch, setResumeProfile, setApplicationState,
-  saveRevision, approveRevision, backupWorkspace, restoreWorkspace,
+  saveRevision, approveRevision, backupWorkspace, restoreWorkspace, activeQuestions, unclassifiedQuestions,
+  planRoleChange, applyRoleChange, prepareRoleChange, createRoleWorkspace, classifyRoleQuestion,
 } from "./workspace.js";
 
 const stage = document.querySelector("#stage");
@@ -33,6 +38,7 @@ const dialog = document.querySelector("#review");
 const status = document.querySelector("#status");
 const notice = document.querySelector("#shell-notice");
 const restoreFile = document.querySelector("#restore-file");
+const restoreArchiveFile = document.querySelector("#restore-workspace-archive-file");
 const topbarActions = document.querySelector("#topbar-actions");
 const questionSelect = document.querySelector("#question-select");
 const projectSwitcher = document.querySelector("#project-switcher");
@@ -70,8 +76,6 @@ let openingWorker = false;
 const desktopMode = window.careerProofDesktop === true;
 const browserBaseProfileKey = "careerproof-base-profile-v1";
 const desktopEndpoint = "/api/desktop/workspaces";
-const desktopFormat = "careerproof-desktop-session";
-const desktopProjectLimit = 128;
 let desktopStarting = desktopMode;
 let desktopReady = false;
 let desktopPaused = false;
@@ -80,6 +84,7 @@ let desktopVersion = 0;
 let savedDesktopVersion = 0;
 let desktopTimer;
 let desktopWrite;
+let desktopChange;
 let desktopError = "";
 let lastDesktopTitle = null;
 let baseProfile = desktopMode ? null : readBrowserBaseProfile();
@@ -114,7 +119,7 @@ function refreshUnloadGuard() {
 function trackChanges(workspaceChanged = needsBackup, sessionChanged = true) {
   needsBackup = workspaceChanged;
   const project = projects.find(item => item.workspace === workspace);
-  if (project) project.unsaved = needsBackup || workspace.questions.some(modified);
+  if (project) project.unsaved = needsBackup || Boolean(project.resumeDraft) || workspace.questions.some(modified);
   updateProgress();
   if (sessionChanged) scheduleDesktopSave();
   refreshUnloadGuard();
@@ -128,70 +133,60 @@ function scheduleDesktopSave() {
   desktopTimer = window.setTimeout(() => void flushDesktopSession(), 400);
 }
 
+function captureProject(project) {
+  const selected = project.workspace === workspace;
+  const verifiedIds = new Set(project.workspace.facts.filter(fact => fact.verified).map(fact => fact.id));
+  const savedDrafts = [];
+  for (const question of project.workspace.questions) {
+    const draft = project.drafts.get(question.id);
+    if (!draft || draft.baseRevisionId !== question.headRevisionId) continue;
+    const revision = revisionOf(question);
+    const recordedIds = revision?.factIds ?? [];
+    const factIds = draft.factIds.filter(id => verifiedIds.has(id));
+    if (draft.text !== (revision?.text ?? "") || factIds.length !== recordedIds.length ||
+        factIds.some(id => !recordedIds.includes(id))) {
+      savedDrafts.push({ questionId: question.id, text: draft.text, factIds, baseRevisionId: draft.baseRevisionId });
+    }
+  }
+  return {
+    workspace: JSON.parse(backupWorkspace(project.workspace)), drafts: savedDrafts,
+    activeId: selected ? activeId : project.activeId, page: selected ? currentPage : project.page,
+    ...(project.resumeDraft ? { resumeDraft: { ...project.resumeDraft } } : {}),
+  };
+}
+
 function captureDesktopSession() {
   const profile = baseProfile ?? unreadableDesktopProfile;
+  const records = projects.map(captureProject);
   return {
-    format: desktopFormat,
-    version: 1,
-    projects: projects.map(project => {
-      const selected = project.workspace === workspace;
-      const verifiedIds = new Set(project.workspace.facts.filter(fact => fact.verified).map(fact => fact.id));
-      const savedDrafts = [];
-      for (const question of project.workspace.questions) {
-        const draft = project.drafts.get(question.id);
-        if (!draft || draft.baseRevisionId !== question.headRevisionId) continue;
-        const revision = revisionOf(question);
-        const recordedIds = revision?.factIds ?? [];
-        const factIds = draft.factIds.filter(id => verifiedIds.has(id));
-        if (draft.text !== (revision?.text ?? "") || factIds.length !== recordedIds.length ||
-            factIds.some(id => !recordedIds.includes(id))) {
-          savedDrafts.push({ questionId: question.id, text: draft.text, factIds, baseRevisionId: draft.baseRevisionId });
-        }
-      }
-      return {
-        workspace: JSON.parse(backupWorkspace(project.workspace)), drafts: savedDrafts,
-        activeId: selected ? activeId : project.activeId, page: selected ? currentPage : project.page,
-      };
-    }),
+    format: desktopSessionFormat,
+    version: workspaceSessionVersion(records),
+    projects: records,
     selected: projects.length ? projects.findIndex(project => project.workspace === workspace) : null,
     ...(profile ? { baseProfile: profile } : {}),
   };
 }
 
 function restoreDesktopSession(session) {
-  const invalidSession = () => { throw new Error("Invalid desktop session"); };
-  if (!session || session.format !== desktopFormat || session.version !== 1 ||
-      !Array.isArray(session.projects) || session.projects.length > desktopProjectLimit) invalidSession();
-  try { baseProfile = normalizeBaseProfile(session.baseProfile); }
-  catch { unreadableDesktopProfile = session.baseProfile; }
-  if (!session.projects.length) {
-    if (session.selected !== null) invalidSession();
-    return;
-  }
-  if (!Number.isInteger(session.selected) || session.selected < 0 || session.selected >= session.projects.length) {
+  const invalidSession = () => { throw new Error("로컬 작업 공간 형식을 확인하세요."); };
+  if (!session || session.format !== desktopSessionFormat || ![1, 2].includes(session.version) ||
+      !Array.isArray(session.projects) || session.projects.length > workspaceProjectLimit) invalidSession();
+  const { selected } = session;
+  if (session.projects.length ? !Number.isInteger(selected) || selected < 0 || selected >= session.projects.length : selected !== null) {
     invalidSession();
   }
-  const restored = session.projects.map(record => {
-    if (!record?.workspace || !Array.isArray(record.drafts) || !Object.hasOwn(titles, record.page)) invalidSession();
-    const restoredWorkspace = restoreWorkspace(record.workspace);
-    const questions = new Map(restoredWorkspace.questions.map(question => [question.id, question]));
-    if ((record.activeId === null ? questions.size > 0 : !questions.has(record.activeId)) ||
-        record.drafts.length > questions.size) invalidSession();
-    const verifiedIds = new Set(restoredWorkspace.facts.filter(fact => fact.verified).map(fact => fact.id));
-    const restoredDrafts = new Map();
-    for (const draft of record.drafts) {
-      const question = questions.get(draft?.questionId);
-      if (!question || restoredDrafts.has(question.id) || draft.baseRevisionId !== question.headRevisionId ||
-          typeof draft.text !== "string" || draft.text.length > 50000 || !Array.isArray(draft.factIds) ||
-          new Set(draft.factIds).size !== draft.factIds.length || draft.factIds.some(id => !verifiedIds.has(id))) invalidSession();
-      restoredDrafts.set(question.id, { text: draft.text, factIds: draft.factIds,
-        baseRevisionId: draft.baseRevisionId, proposal: null });
-    }
-    return { workspace: restoredWorkspace, drafts: restoredDrafts, loops: new Map(), needsBackup: false,
-      activeId: record.activeId, page: record.page, researchSelection: null };
-  });
+  const restored = session.projects.map(record => restoredProject(restoreSessionProject(record, session.version)));
+  try { baseProfile = normalizeBaseProfile(session.baseProfile); }
+  catch { unreadableDesktopProfile = session.baseProfile; }
   projects.push(...restored);
-  activateProject(restored[session.selected]);
+  if (selected !== null) activateProject(restored[selected]);
+}
+
+function restoredProject({ workspace: restoredWorkspace, drafts: savedDrafts, activeId: selected, page, resumeDraft }) {
+  const draftMap = new Map(savedDrafts.map(({ questionId, ...draft }) => [questionId, { ...draft, proposal: null }]));
+  return { workspace: restoredWorkspace, drafts: draftMap, loops: new Map(), needsBackup: false, resumeDraft,
+    unsaved: Boolean(resumeDraft || savedDrafts.length),
+    activeId: activeSelection(restoredWorkspace, selected), page, researchSelection: null };
 }
 
 async function loadDesktopSession() {
@@ -209,19 +204,25 @@ async function loadDesktopSession() {
   }
 }
 
+async function saveDesktopPayload(session) {
+  const response = await fetch(desktopEndpoint, { method: "POST", cache: "no-store",
+    headers: { "Content-Type": "application/json", "X-CareerProof-Request": "1" },
+    body: JSON.stringify(session) });
+  if (response.status === 413) {
+    throw new Error("로컬 프로젝트의 전체 저장 한도는 32MiB입니다. 편집본을 작업 JSON으로 내보내세요.");
+  }
+  if (!response.ok || (await response.json()).saved !== true) {
+    throw new Error("로컬 저장에 실패했습니다. 다시 저장하거나 작업 파일을 내보내세요.");
+  }
+}
+
 async function writeDesktopSession() {
   try {
     while (!desktopPaused && desktopVersion !== savedDesktopVersion) {
+      await waitForResumeDrafts();
+      if (desktopPaused) break;
       const version = desktopVersion;
-      const response = await fetch(desktopEndpoint, { method: "POST", cache: "no-store",
-        headers: { "Content-Type": "application/json", "X-CareerProof-Request": "1" },
-        body: JSON.stringify(captureDesktopSession()) });
-      if (response.status === 413) {
-        throw new Error("로컬 프로젝트의 전체 저장 한도는 32MiB입니다. 편집본을 작업 JSON으로 내보내세요.");
-      }
-      if (!response.ok || (await response.json()).saved !== true) {
-        throw new Error("로컬 저장에 실패했습니다. 다시 저장하거나 작업 파일을 내보내세요.");
-      }
+      await saveDesktopPayload(captureDesktopSession());
       savedDesktopVersion = version;
     }
     if (desktopError && status.textContent === desktopError) tell();
@@ -246,6 +247,103 @@ async function flushDesktopSession() {
   window.clearTimeout(desktopTimer);
   desktopWrite ??= writeDesktopSession().finally(() => { desktopWrite = null; });
   return desktopWrite;
+}
+
+function applyDesktopSave(prepare) {
+  if (!desktopReady || desktopPaused) return Promise.reject(new Error("앱의 로컬 저장을 사용할 수 없습니다."));
+  desktopPaused = true;
+  window.clearTimeout(desktopTimer);
+  async function save() {
+    await desktopWrite;
+    await waitForResumeDrafts();
+    const { session, publish } = prepare();
+    session.version = workspaceSessionVersion(session.projects);
+    const version = desktopVersion;
+    await saveDesktopPayload(session);
+    savedDesktopVersion = version;
+    desktopError = "";
+    publish();
+  }
+  desktopChange = save().finally(() => {
+    desktopChange = null;
+    desktopPaused = false;
+    if (desktopVersion !== savedDesktopVersion) desktopTimer = window.setTimeout(() => void flushDesktopSession(), 400);
+    refreshUnloadGuard();
+    updateVersionState();
+  });
+  return desktopChange;
+}
+
+async function waitForResumeDrafts() {
+  while (projects.some(record => record.resumeDraftDigest)) {
+    await Promise.all(projects.map(record => record.resumeDraftDigest));
+  }
+}
+
+function changeResumeDraft(record, fields) {
+  const saved = resumeEditFields(record.workspace.resume);
+  if (!record.savingResume && JSON.stringify(saved) === JSON.stringify(fields)) {
+    record.resumeDraft = undefined;
+  } else {
+    record.resumeDraft = { baseResumeSha256: record.resumeDraft?.baseResumeSha256, fields };
+    if (!record.resumeDraft.baseResumeSha256 && !record.resumeDraftDigest) {
+      record.resumeDraftDigest = resumeDigest(record.workspace.resume).then(digest => {
+        if (record.resumeDraft && !record.resumeDraft.baseResumeSha256) record.resumeDraft.baseResumeSha256 = digest;
+      }).finally(() => { record.resumeDraftDigest = null; });
+      record.resumeDraftDigest.catch(report);
+    }
+  }
+  if (record.workspace === workspace) trackChanges();
+  return Boolean(record.resumeDraft);
+}
+
+async function saveProjectResume(record, profile, { acceptChangedBase = false } = {}) {
+  if (record.savingResume) throw new Error("이력서 저장이 진행 중입니다.");
+  const target = record.workspace;
+  const original = target.resume;
+  const submitted = record.resumeDraft;
+  record.savingResume = true;
+  try {
+    await record.resumeDraftDigest;
+    const [oldDigest, newDigest] = await Promise.all([resumeDigest(original), resumeDigest(profile)]);
+    if (submitted && submitted.baseResumeSha256 !== oldDigest && !acceptChangedBase) {
+      throw new Error("저장본이 바뀌었습니다. 편집본과 저장본을 먼저 비교해 주세요.");
+    }
+    const staged = { ...target };
+    setResumeProfile(staged, profile);
+    function remainingDraft() {
+      const current = record.resumeDraft;
+      if (current && current !== submitted && JSON.stringify(resumeEditFields(profile)) !== JSON.stringify(current.fields)) {
+        return { ...current, baseResumeSha256: newDigest };
+      }
+    }
+    function publish() {
+      target.resume = staged.resume;
+      record.resumeDraft = remainingDraft();
+      if (workspace === target) trackChanges(true, false);
+      else {
+        record.needsBackup = record.unsaved = true;
+        refreshUnloadGuard();
+      }
+    }
+    if (target.resume !== original || !projects.includes(record)) throw new Error("저장할 이력서가 바뀌었습니다. 다시 확인해 주세요.");
+    if (desktopMode) {
+      await applyDesktopSave(() => {
+        if (target.resume !== original || !projects.includes(record)) throw new Error("저장할 이력서가 바뀌었습니다. 다시 확인해 주세요.");
+        const session = captureDesktopSession();
+        const candidate = session.projects[projects.indexOf(record)];
+        setResumeProfile(candidate.workspace, profile);
+        const draft = remainingDraft();
+        if (draft) candidate.resumeDraft = draft;
+        else delete candidate.resumeDraft;
+        session.version = workspaceSessionVersion(session.projects);
+        return { session, publish };
+      });
+    } else publish();
+    return Boolean(record.resumeDraft);
+  } finally {
+    record.savingResume = false;
+  }
 }
 
 function esc(value) {
@@ -275,7 +373,17 @@ function field(label, name, attributes = "") {
 }
 
 function activeQuestion() {
-  return workspace?.questions.find(question => question.id === activeId);
+  return workspace && activeQuestions(workspace).find(question => question.id === activeId);
+}
+
+function activeSelection(target, selectedId) {
+  const questions = activeQuestions(target);
+  return questions.some(question => question.id === selectedId) ? selectedId : questions[0]?.id ?? null;
+}
+
+function submissionQuestions() {
+  const selectedRole = currentRoleScope(workspace)?.title ?? workspace.role;
+  return selectedRole === workspace.role ? activeQuestions(workspace) : [];
 }
 
 function revisionOf(question, id = question.headRevisionId) {
@@ -348,13 +456,16 @@ window.addEventListener("pageshow", event => {
   }
 });
 
-function setWorkspace(next, needsFirstBackup = false, page = next.questions.length ? "writer" : "facts") {
+function setWorkspace(next, needsFirstBackup = false, page = activeQuestions(next).length ? "writer" : "facts") {
   activateProject({ workspace: next, drafts: new Map(), loops: new Map(),
-    needsBackup: needsFirstBackup, activeId: next.questions[0]?.id ?? null,
+    needsBackup: needsFirstBackup, activeId: activeSelection(next),
     page, researchSelection: null });
 }
 
 function activateProject(next, documentId) {
+  if (documentId && activeSelection(next.workspace, documentId) !== documentId) {
+    throw new Error("이 문항이 속한 직무를 먼저 선택하세요.");
+  }
   if (next.workspace === workspace) {
     if (documentId) {
       activeId = documentId;
@@ -362,8 +473,8 @@ function activateProject(next, documentId) {
     }
     return;
   }
-  if (desktopMode && projects.length >= desktopProjectLimit && !projects.includes(next)) {
-    throw new Error(`데스크톱에서는 지원 프로젝트를 최대 ${desktopProjectLimit}개까지 열 수 있습니다.`);
+  if (desktopMode && projects.length >= workspaceProjectLimit && !projects.includes(next)) {
+    throw new Error(`데스크톱에서는 지원 프로젝트를 최대 ${workspaceProjectLimit}개까지 열 수 있습니다.`);
   }
   const localWork = [...loops.values()].some(run =>
     run.controller.busy || (!run.remote && ["idle", "running", "pausing"].includes(run.controller.state.phase)));
@@ -388,7 +499,7 @@ function activateProject(next, documentId) {
 
 function updateProgress() {
   const progress = document.querySelector("#workspace-progress");
-  const questions = workspace?.questions ?? [];
+  const questions = workspace ? activeQuestions(workspace) : [];
   const approved = questions.filter(question => question.approvedRevisionId).length;
   progress.hidden = !workspace;
   progress.querySelector("#approval-count").textContent = `${approved} / ${questions.length}`;
@@ -413,7 +524,7 @@ function renderChrome() {
     </button>`).join("");
 
   questionSelect.hidden = !question;
-  questionSelect.innerHTML = question ? workspace.questions.map((item, index) =>
+  questionSelect.innerHTML = question ? activeQuestions(workspace).map((item, index) =>
     `<option value="${esc(item.id)}"${item === question ? " selected" : ""}>${index + 1}. ${esc(item.title)}</option>`).join("") : "";
   topbarActions.innerHTML = workspace ? [
     writing && button("문항 추가", "add-question", "ghost"),
@@ -423,7 +534,7 @@ function renderChrome() {
     currentPage !== "export" && button("내보내기", "to-export", "ghost"),
   ].filter(Boolean).join("") : "";
   mountProjectTree(tree, { projects, workspace, activeId, page: currentPage,
-    onOpen: openProjectDocument, onCreate: () => handleAction("new-project").catch(showError) });
+    onOpen: openProjectDocument, onCreate: () => handleAction("new-project").catch(showError), onArchive: openProjectArchive });
   renderSampleTour();
   updateProgress();
 }
@@ -461,12 +572,15 @@ sampleTour.addEventListener("click", event => {
 });
 
 function openProjectDocument(index, questionId) {
-  try { activateProject(projects[index], questionId); }
+  try {
+    activateProject(projects[index], questionId);
+    if (!questionId) goto("writer");
+  }
   catch (error) { showError(error); }
 }
 
 function questionHeading(question) {
-  const index = workspace.questions.indexOf(question) + 1;
+  const index = activeQuestions(workspace).indexOf(question) + 1;
   const title = question.title.length > 28 ? kinds[question.kind] : question.title;
   return `${index}. ${title || question.title}`;
 }
@@ -521,6 +635,7 @@ function render() {
     });
   } else if (currentPage === "research") {
     mountResearch(stage, { workspace, onChanged: () => trackChanges(true),
+      onApplyPosting: reviewRoleChange,
       onQuestion: q => {
         activeId = q.id;
         updateProgress();
@@ -532,21 +647,21 @@ function render() {
       onUnlinkRequirement: (row, factId) => changeRequirementLink(row, factId, false),
     });
   } else if (currentPage === "resume") {
-    disposeResume = mountResume(stage, workspace.resume, { onSave: async profile => {
-      setResumeProfile(workspace, profile);
-      trackChanges(true);
-      if (desktopMode && !await flushDesktopSession()) {
-        throw new Error(desktopError || "이력서 정보를 이 기기에 저장하지 못했습니다.");
-      }
-    } });
+    const record = projects.find(item => item.workspace === workspace);
+    disposeResume = mountResume(stage, workspace.resume, {
+      draft: record.resumeDraft,
+      onDraftChange: fields => changeResumeDraft(record, fields),
+      onSave: (profile, options) => saveProjectResume(record, profile, options),
+    });
   } else if (currentPage === "applications") {
     mountApplications(stage, { projects: projects.map(record => record.workspace), selectedWorkspace: workspace, onSave: saveApplication,
+      onReview: openSubmissionReview,
       previewInterview: workspace === sampleProject,
       onOpen: target => {
         const record = projects.find(item => item.workspace === target);
         if (!record) return;
         try {
-          const questionId = (target === workspace ? activeId : record.activeId) ?? target.questions[0]?.id;
+          const questionId = activeSelection(target, target === workspace ? activeId : record.activeId);
           activateProject(record, questionId);
           if (!questionId) goto("facts");
         } catch (error) { report(error); }
@@ -564,17 +679,47 @@ function render() {
 async function saveApplication(target, application) {
   const record = projects.find(item => item.workspace === target);
   if (!record) throw new Error("지원 프로젝트를 찾을 수 없습니다.");
-  setApplicationState(target, application);
-  if (target === workspace) trackChanges(true);
-  else {
-    record.needsBackup = true;
-    record.unsaved = true;
-    scheduleDesktopSave();
+  const staged = { ...target };
+  setApplicationState(staged, application);
+  function publish() {
+    target.application = staged.application;
+    target.version = staged.version;
+    if (target === workspace) trackChanges(true, false);
+    else {
+      record.needsBackup = true;
+      record.unsaved = true;
+    }
     refreshUnloadGuard();
   }
-  if (desktopMode && !await flushDesktopSession()) {
-    throw new Error(desktopError || "지원 현황을 이 기기에 저장하지 못했습니다.");
-  }
+  if (desktopMode) {
+    await applyDesktopSave(() => {
+      const session = captureDesktopSession();
+      setApplicationState(session.projects[projects.indexOf(record)].workspace, staged.application);
+      return { session, publish };
+    });
+  } else publish();
+}
+
+function openSubmissionReview(target = workspace, application, onRecorded) {
+  if (dialog.open || !target) return;
+  const record = projects.find(item => item.workspace === target);
+  if (!record) throw new Error("지원 프로젝트를 찾을 수 없습니다.");
+  const { html, bind } = buildSubmissionReview(target, {
+    application, readDraft: question => record.drafts.get(question.id), onSave: next => saveApplication(target, next),
+    readResumeDraft: () => record.resumeDraft,
+    onEditResume: () => {
+      if (workspace !== target) activateProject(record);
+      if (dialog.open) dialog.close();
+      goto("resume");
+    },
+    onRecorded: () => {
+      if (dialog.open) dialog.close();
+      if (onRecorded) onRecorded();
+      else render();
+      tell("제출 당시 자료를 기록했습니다.");
+    },
+  });
+  openDialog("제출 전 확인", html, bind);
 }
 
 function welcome() {
@@ -585,7 +730,7 @@ function welcome() {
     <aside class="rail">
       <section class="project-summary"><h2>이어서 작성</h2>
         <p class="muted">이전에 내려받은 CareerProof 작업 JSON에서 문항과 작성 이력을 복원합니다.</p>
-        <div class="actions">${button("작업 JSON 복원", "restore")}</div>
+        <div class="actions">${button("작업 JSON 복원", "restore")}${button("작업 공간 백업·복원", "workspace-backup")}</div>
       </section>
       <p class="metadata">${desktopMode ? "프로젝트와 작성 중인 답변을 이 기기에 자동 저장합니다." :
         "작업은 이 탭의 메모리에 보관됩니다. 창을 닫거나 새로고침하기 전에 작업 JSON을 내보내세요."}</p>
@@ -593,10 +738,11 @@ function welcome() {
 }
 
 function mountProjectOnboarding(container) {
-  mountOnboarding(container, { showSample: !workspace, onCreate: next => {
-    setWorkspace(next, true);
+  mountOnboarding(container, { showSample: !workspace, onCreate: (next, page) => {
+    setWorkspace(next, true, page);
     if (dialog.open) dialog.close();
-    tell("지원 프로젝트를 만들었습니다. 첫 답변과 가져온 사실을 검토하세요.");
+    tell(page === "resume" ? "지원 프로젝트를 만들고 선택한 이력서 항목을 채웠습니다." :
+      "지원 프로젝트를 만들었습니다. 첫 답변과 가져온 사실을 검토하세요.");
   } });
 }
 
@@ -711,6 +857,223 @@ function openBaseProfile() {
   });
 }
 
+function openWorkspaceBackup() {
+  const available = projects.map(record => record.workspace);
+  const profile = baseProfile;
+  openDialog("작업 공간 백업", `<div class="form-flow">
+    <p>선택한 프로젝트의 공고, 원장, 저장한 리비전, 저장 전 답변과 제출 기록을 JSON 한 파일에 담습니다. 파일에는 이력서와 연락처가 들어갈 수 있습니다.</p>
+    ${available.length ? `<fieldset class="archive-project-options"><legend>백업할 프로젝트</legend>
+      ${available.map((item, index) => `<label><input type="checkbox" name="archive-project" value="${index}" aria-labelledby="archive-project-name-${index}" aria-describedby="archive-project-count-${index}" checked>
+        <span id="archive-project-name-${index}">${esc(item.company)} · ${esc(item.role)}</span><small id="archive-project-count-${index}" class="metadata">${item === workspace ? "현재 프로젝트 · " : ""}문항 ${item.questions.length}개 · 제출 기록 ${item.application?.snapshots.length ?? 0}개</small></label>`).join("")}</fieldset>` : ""}
+    ${profile ? '<label><input type="checkbox" name="archive-base-profile"> 내 기본 프로필도 포함</label>' : ""}
+    <div class="cta-row"><button class="btn primary" type="button" data-archive-download${available.length || profile ? "" : " disabled"}>백업 JSON 다운로드</button>
+      <button class="btn secondary" type="button" data-archive-open>백업 JSON 복원</button></div>
+    <p data-archive-error role="alert"></p>
+    </div>`, modal => {
+    modal.querySelector("[data-archive-download]").onclick = async () => {
+      const error = modal.querySelector("[data-archive-error]");
+      try {
+        const indexes = new Set([...modal.querySelectorAll('[name="archive-project"]:checked')].map(control => Number(control.value)));
+        const selected = new Set(available.filter((_item, index) => indexes.has(index)));
+        await waitForResumeDrafts();
+        if (!modal.open) return;
+        const records = projects.filter(record => selected.has(record.workspace)).map(captureProject);
+        const included = modal.querySelector('[name="archive-base-profile"]:checked') ? profile : undefined;
+        const text = createWorkspaceArchive(records, included);
+        download("CareerProof-작업-공간.json", text, "application/json;charset=utf-8");
+        error.textContent = "";
+      } catch (failure) { error.textContent = failure.message; }
+    };
+    modal.querySelector("[data-archive-open]").onclick = () => {
+      modal.close();
+      restoreArchiveFile.click();
+    };
+  });
+}
+
+async function archiveDigest(bytes) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function prepareCloseProject(record, archive) {
+  const index = projects.indexOf(record);
+  if (index < 0 || generating() || committeeView?.isBusy() || record.savingResume) {
+    throw new Error("진행 중인 작업을 마친 뒤 프로젝트를 보관하고 닫으세요.");
+  }
+  const session = prepareArchivedProjectClose(captureDesktopSession(), index, archive);
+  const next = projects.filter(project => project !== record)[session.selected];
+  return { session, publish() {
+    const wasCurrent = workspace === record.workspace;
+    if (wasCurrent && next) activateProject(next);
+    projects.splice(index, 1);
+    if (sampleProject === record.workspace) sampleProject = null;
+    if (wasCurrent && !next) {
+      stopModelWork();
+      workspace = sampleProject = null;
+      activeId = researchSelection = linkingRequirement = null;
+      needsBackup = false;
+      drafts = new Map();
+      loops = new Map();
+      currentPage = "writer";
+    }
+    render();
+    publishDesktopTitle();
+    refreshUnloadGuard();
+  } };
+}
+
+function openProjectArchive(record) {
+  if (dialog.open) return;
+  openDialog("프로젝트 보관하고 닫기", `<div class="form-flow">
+    <p><strong>${esc(record.workspace.company)} · ${esc(record.workspace.role)}</strong></p>
+    <p>편집 중인 내용과 제출 기록을 파일에 담습니다. 저장을 확인하면 열린 목록에서 닫을 수 있습니다.</p>
+    <div class="cta-row"><button type="button" class="btn primary" data-project-archive-save>보관 파일 저장</button>
+      <button type="button" class="btn secondary" data-project-archive-retry hidden>다시 닫기</button></div>
+    <label class="field" data-project-archive-check hidden><span>저장한 보관 파일 확인</span>
+      <input type="file" accept=".json,application/json"></label>
+    <p data-archive-status role="status"></p><p data-archive-error role="alert"></p>
+    </div>`, modal => {
+    const save = modal.querySelector("[data-project-archive-save]");
+    const retry = modal.querySelector("[data-project-archive-retry]");
+    const check = modal.querySelector("[data-project-archive-check]");
+    const file = check.querySelector("input");
+    const close = modal.querySelector("[data-close]");
+    const status = modal.querySelector("[data-archive-status]");
+    const error = modal.querySelector("[data-archive-error]");
+    const preventClose = event => event.preventDefault();
+    let archive, sha256, verified = false;
+
+    async function closeProject() {
+      if (desktopMode) await applyDesktopSave(() => prepareCloseProject(record, archive));
+      else {
+        await waitForResumeDrafts();
+        prepareCloseProject(record, archive).publish();
+      }
+      modal.close();
+      tell("프로젝트를 보관하고 닫았습니다. 작업 공간 복원에서 다시 열 수 있습니다.");
+    }
+
+    async function busy(work) {
+      save.disabled = retry.disabled = close.disabled = file.disabled = true;
+      modal.addEventListener("cancel", preventClose);
+      error.textContent = "";
+      try { await work(); }
+      catch (failure) { error.textContent = failure.message; }
+      finally {
+        modal.removeEventListener("cancel", preventClose);
+        save.disabled = retry.disabled = close.disabled = file.disabled = false;
+        retry.hidden = !verified;
+      }
+    }
+
+    save.onclick = () => void busy(async () => {
+      verified = false;
+      check.hidden = true;
+      file.value = "";
+      status.textContent = "";
+      await waitForResumeDrafts();
+      const text = createWorkspaceArchive([captureProject(record)]);
+      archive = readWorkspaceArchive(text);
+      prepareCloseProject(record, archive);
+      sha256 = await archiveDigest(new TextEncoder().encode(text));
+      const result = await saveProjectArchive("CareerProof-보관-프로젝트.json", text);
+      if (result.status === "cancelled") {
+        status.textContent = "저장을 취소했습니다.";
+      } else if (result.status === "verify") {
+        check.hidden = false;
+        file.focus();
+      } else {
+        if (result.status !== "saved" || result.sha256 !== sha256) {
+          throw new Error("보관 파일 쓰기를 확인하지 못했습니다.");
+        }
+        verified = true;
+        await closeProject();
+      }
+    });
+
+    file.onchange = () => {
+      const chosen = file.files[0];
+      if (!chosen) return;
+      void busy(async () => {
+        if (chosen.size > workspaceArchiveLimit || await archiveDigest(await chosen.arrayBuffer()) !== sha256) {
+          file.value = "";
+          throw new Error("방금 내려받은 보관 파일을 선택하세요.");
+        }
+        verified = true;
+        await closeProject();
+      });
+    };
+    retry.onclick = () => { if (verified) void busy(closeProject); };
+  });
+}
+
+function reviewWorkspaceArchive(archive) {
+  const preview = prepareWorkspaceArchiveRestore(captureDesktopSession(), archive, false);
+  const countDrafts = archive.projects.reduce((count, record) => count + record.drafts.length, 0);
+  const knownProfile = baseProfile || unreadableDesktopProfile;
+  openDialog("작업 공간 복원 확인", `<div class="form-flow">
+    <p>프로젝트 ${archive.projects.length}개 · 저장 전 답변 ${countDrafts}개 · 동일 프로젝트 ${preview.duplicates.length}개</p>
+    <p>추가할 프로젝트 ${preview.added.length}개를 확인하세요. 이력서, 연락처, 확인 사실, 답변, 제출 기록 등 백업 파일의 작업 내용을 읽었습니다.</p>
+    ${preview.added.length ? `<ul class="list-reset">${preview.added.map(({ workspace: item }) => `<li>${esc(item.company)} · ${esc(item.role)}</li>`).join("")}</ul>` : ""}
+    ${archive.baseProfile ? `<label><input type="checkbox" name="restore-base-profile"> ${knownProfile ? "현재 기본 프로필을 백업의 기본 프로필로 바꾸기" : "백업의 기본 프로필도 복원하기"}</label>` : ""}
+    <p data-restore-archive-error role="alert"></p>
+    <button class="btn primary" type="button" data-archive-apply${preview.added.length || archive.baseProfile ? "" : " disabled"}>작업 공간 복원</button>
+    </div>`, modal => {
+    const apply = modal.querySelector("[data-archive-apply]");
+    const close = modal.querySelector("[data-close]");
+    const profileChoice = modal.querySelector('[name="restore-base-profile"]');
+    const preventClose = event => event.preventDefault();
+    apply.onclick = async () => {
+      const useProfile = Boolean(profileChoice?.checked);
+      const error = modal.querySelector("[data-restore-archive-error]");
+      if (!useProfile && !preview.added.length) {
+        error.textContent = "복원할 새 프로젝트가 없습니다. 기본 프로필을 복원하려면 선택하세요.";
+        return;
+      }
+      apply.disabled = close.disabled = true;
+      modal.setAttribute("aria-busy", "true");
+      if (profileChoice) profileChoice.disabled = true;
+      error.textContent = "";
+      modal.addEventListener("cancel", preventClose);
+      function prepare() {
+        if (generating() || committeeView?.isBusy()) {
+          throw new Error("진행 중인 작성이나 심사를 마친 뒤 복원하세요.");
+        }
+        const { session, added, duplicates } = prepareWorkspaceArchiveRestore(captureDesktopSession(), archive, useProfile);
+        const restored = added.map(restoredProject);
+        return { session, publish() {
+          if (useProfile && desktopMode) {
+            baseProfile = session.baseProfile;
+            unreadableDesktopProfile = null;
+          }
+          projects.push(...restored);
+          modal.close();
+          if (!workspace && restored.length) activateProject(restored[0]);
+          else render();
+          tell(`프로젝트 ${restored.length}개를 복원했습니다.${duplicates.length ? ` 동일 프로젝트 ${duplicates.length}개는 건너뛰었습니다.` : ""}${useProfile ? " 기본 프로필을 복원했습니다." : ""}`);
+        } };
+      }
+      try {
+        if (desktopMode) await applyDesktopSave(prepare);
+        else {
+          await waitForResumeDrafts();
+          const { session, publish } = prepare();
+          if (useProfile) await storeBaseProfile(session.baseProfile);
+          publish();
+        }
+      } catch (failure) {
+        error.textContent = failure.message;
+      } finally {
+        modal.removeEventListener("cancel", preventClose);
+        modal.removeAttribute("aria-busy");
+        apply.disabled = close.disabled = false;
+        if (profileChoice) profileChoice.disabled = false;
+      }
+    };
+  });
+}
+
 function factSourceProjects(verifiedOnly = false) {
   return projects.map(({ workspace: source }, index) => ({ source, index }))
     .filter(({ source }) => (verifiedOnly || source !== workspace) && source.facts.some(fact => !verifiedOnly || fact.verified));
@@ -781,9 +1144,147 @@ function changeRequirementLink(row, factId, enabled) {
   tell(enabled ? "선택한 사실을 요건에 연결했습니다." : "수동 연결을 해제했습니다.");
 }
 
+function roleQuestionSummary(title, questions) {
+  if (!questions.length) return "";
+  return `<section><h3>${esc(title)} ${questions.length}개</h3>
+    <ul>${questions.map(question => `<li>${esc(question.title)}</li>`).join("")}</ul></section>`;
+}
+
+async function reviewRoleChange(posting) {
+  if (dialog.open) return false;
+  const project = workspace;
+  const plan = planRoleChange(project, posting);
+  const refresh = plan.kind === "same-posting-update";
+  function updateScreen() {
+    activeId = activeSelection(project, activeId);
+    linkingRequirement = researchSelection = null;
+    trackChanges(true, false);
+    goto("research", false);
+  }
+  async function apply() {
+    if (workspace !== project || generating()) {
+      throw new Error("작성 중인 작업을 마치고 공고 화면에서 다시 시도하세요.");
+    }
+    if (plan.requiresSeparateProject) {
+      setWorkspace(createRoleWorkspace(project, plan), true, "research");
+      return;
+    }
+    if (desktopMode && refresh) {
+      await applyDesktopSave(() => {
+        const staged = prepareRoleChange(project, plan);
+        const session = captureDesktopSession();
+        const record = session.projects[projects.findIndex(item => item.workspace === project)];
+        record.workspace = JSON.parse(backupWorkspace(staged.workspace));
+        record.activeId = activeSelection(staged.workspace, activeId);
+        record.page = "research";
+        return { session, publish() { staged.publish(); updateScreen(); } };
+      });
+    } else {
+      applyRoleChange(project, plan);
+      updateScreen();
+    }
+  }
+  if (!plan.requiresReview) {
+    await apply();
+    tell("공고를 저장하고 요구사항을 갱신했습니다.");
+    return true;
+  }
+  const formatDeadline = ({ deadline, deadlineTime }) => deadline ?
+    [deadline, deadlineTime?.time, deadlineTime?.offset ? `UTC${deadlineTime.offset}` : deadlineTime ? "시간대 미확인" : ""].filter(Boolean).join(" ") : "미정";
+  const requirementSummary = (label, rows) => roleQuestionSummary(label, rows.map(row => ({
+    title: `${row.scope === "common" ? "공통 · " : ""}${row.priority === "required" ? "필수" : "우대"} · ${row.text}`,
+  })));
+  return new Promise(resolve => {
+    let applied = false;
+    openDialog(refresh ? "같은 공고 갱신 확인" : "직무 변경 영향 확인", `<div class="form-flow">
+      <p><strong>${esc(plan.currentRole)}</strong> → <strong>${esc(plan.nextRole)}</strong></p>
+      ${refresh ? `${roleQuestionSummary("이어서 쓰는 문항", plan.retainedQuestions)}
+        ${roleQuestionSummary("새 문항", plan.addedQuestions)}
+        ${roleQuestionSummary("확인할 변경 문항", plan.changedQuestions)}
+        ${roleQuestionSummary("보관할 문항", plan.removedQuestions)}
+        ${requirementSummary("추가 요건", plan.requirementChanges.added)}
+        ${requirementSummary("빠진 요건", plan.requirementChanges.removed)}
+        ${plan.deadlineChange ? `<p>공고 마감 ${esc(formatDeadline(plan.deadlineChange.before))} → ${esc(formatDeadline(plan.deadlineChange.after))}. 지원 현황에서 가져온 마감을 적용할 수 있습니다.</p>` : ""}` : `
+      ${plan.requiresSeparateProject ? '<p>이 프로젝트의 제출 기록은 그대로 두고, 저장한 이력서와 확인한 사실로 새 프로젝트를 만듭니다.</p>' : ""}
+      ${roleQuestionSummary(plan.requiresSeparateProject ? "새 프로젝트의 직무 문항" : "변경 후 직무 문항", plan.nextQuestions)}
+      ${roleQuestionSummary(plan.requiresSeparateProject ? "새 프로젝트의 공통 문항" : "계속 쓰는 공통 문항", plan.commonQuestions)}
+      ${roleQuestionSummary(plan.requiresSeparateProject ? "이전 프로젝트에 남는 문항" : "이전 직무에 보관할 문항", plan.previousQuestions)}
+      ${roleQuestionSummary("분류 확인이 필요한 문항", plan.unclassifiedQuestions)}
+      ${plan.unclassifiedQuestions.length && !plan.requiresSeparateProject ? '<p class="metadata">기존 문항은 문항 작성 화면에서 직무를 지정할 수 있습니다.</p>' : ""}`}
+      <p data-role-change-error role="alert"></p>
+      <div class="cta-row"><button type="button" class="btn primary" id="role-change-confirm">${refresh ? "공고 갱신 적용" : plan.requiresSeparateProject ? "새 직무로 프로젝트 만들기" : "직무 변경 적용"}</button>
+        <button type="button" class="btn secondary" id="role-change-cancel">취소</button></div>
+    </div>`, modal => {
+      modal.addEventListener("close", () => resolve(applied), { once: true });
+      const cancel = modal.querySelector("#role-change-cancel");
+      const close = modal.querySelector("[data-close]");
+      const error = modal.querySelector("[data-role-change-error]");
+      const preventClose = event => event.preventDefault();
+      cancel.onclick = () => modal.close();
+      const confirm = modal.querySelector("#role-change-confirm");
+      confirm.onclick = async () => {
+        confirm.disabled = cancel.disabled = close.disabled = true;
+        error.textContent = "";
+        modal.addEventListener("cancel", preventClose);
+        try {
+          await apply();
+          applied = true;
+          modal.close();
+          tell(refresh ? "같은 공고를 갱신했습니다." : plan.requiresSeparateProject ? "선택한 직무의 새 프로젝트를 만들었습니다." : "직무와 현재 문항을 변경했습니다.");
+          document.querySelector("#page-title").focus();
+        } catch (failure) {
+          error.textContent = failure.message;
+        } finally {
+          modal.removeEventListener("cancel", preventClose);
+          confirm.disabled = cancel.disabled = close.disabled = false;
+        }
+      };
+    });
+  });
+}
+
+function roleClassificationNotice() {
+  const count = unclassifiedQuestions(workspace).length;
+  return count ? `<div class="cta-row scope-classification">${button(`문항 범위 지정 · ${count}개`, "classify-role-questions")}</div>` : "";
+}
+
+function openRoleQuestionClassification() {
+  const project = workspace;
+  const pending = unclassifiedQuestions(project);
+  if (!pending.length) return;
+  const selectedRole = currentRoleScope(project)?.title ?? project.role;
+  openDialog("기존 문항 범위 지정", `<p>문항의 원래 공고를 확인해 ${esc(selectedRole)} 또는 공통 문항으로 지정하세요.</p>
+    <ul class="list-reset">${pending.map(question => {
+      const revision = revisionOf(question);
+      return `<li><h3>${esc(question.title)}</h3>
+        ${revision ? `<details class="action-details"><summary>저장한 답변 보기</summary><p class="review-body">${esc(revision.text)}</p></details>` : ""}
+        <div class="cta-row"><button type="button" class="btn secondary" data-role-classification="role" data-classify-question="${esc(question.id)}">현재 직무 문항</button>
+          <button type="button" class="btn secondary" data-role-classification="common" data-classify-question="${esc(question.id)}">공통 문항</button></div></li>`;
+    }).join("")}</ul>`, modal => {
+    modal.querySelectorAll("[data-classify-question]").forEach(control => {
+      control.onclick = () => {
+        if (workspace !== project || generating()) return;
+        try {
+          classifyRoleQuestion(project, control.dataset.classifyQuestion, control.dataset.roleClassification);
+          activeId = activeSelection(project, activeId);
+          trackChanges(true);
+          modal.close();
+          render();
+          tell("문항 범위를 지정했습니다.");
+          document.querySelector("#page-title").focus();
+        } catch (error) { showError(error); }
+      };
+    });
+  });
+}
+
 function editFromCommittee({questionId, revisionId, start, end, quote}) {
-  const question = workspace.questions.find(item => item.id === questionId);
-  const source = question && revisionOf(question, revisionId);
+  const question = activeQuestions(workspace).find(item => item.id === questionId);
+  if (!question) {
+    tell("이 문항이 속한 직무를 먼저 선택하세요.");
+    return;
+  }
+  const source = revisionOf(question, revisionId);
   if (!source || !quote) return;
   const points = [...source.text];
   if (points.slice(start, end).join("") !== quote) return;
@@ -887,7 +1388,7 @@ function recommendedFacts(rows) {
   return `<section class="writer-recommendations" aria-labelledby="recommendations-title"><h3 id="recommendations-title">추천 근거</h3>
     <ul class="list-reset">${rows.map(row => `<li><div class="recommended-copy">
       <p title="${esc(row.span.quote)}">${esc(row.span.quote)}</p>
-      <small title="${esc(row.source)}">${row.priority === "required" ? "필수·업무" : "우대"} · ${esc(row.requirement)} · ${esc(row.source)}</small>
+      <small title="${esc(row.source)}">${row.priority === "required" ? "필수" : "우대"} · ${esc(row.requirement)} · ${esc(row.source)}</small>
     </div><button class="btn ghost" type="button" data-recommended-fact="${esc(row.factId)}"
       aria-label="근거 연결 · ${esc(row.span.quote)}" aria-pressed="false">근거 연결</button></li>`).join("")}</ul></section>`;
 }
@@ -901,7 +1402,7 @@ function writingGuide(question) {
 
 function writerPage() {
   const q = activeQuestion();
-  if (!q) return `<div class="grid-main"><section class="panel"><h2>첫 문항 추가</h2>${questionForm()}</section>
+  if (!q) return `<div class="grid-main"><section class="panel"><h2>첫 문항 추가</h2>${roleClassificationNotice()}${questionForm()}</section>
     <aside class="project-summary"><h2>${esc(workspace.company)}</h2><p class="muted">${esc(workspace.role)}</p>
       <p class="project-count"><strong>${workspace.facts.filter(f => f.verified).length}</strong>건의 확인된 사실</p>
       ${button("사실 원장 열기", "to-facts")}</aside></div>`;
@@ -917,6 +1418,7 @@ function writerPage() {
           <div class="row-between"><h2 class="writer-title">${esc(questionHeading(q))}</h2>
             ${button("복붙 모드", "paste-draft", "secondary", generating())}</div>
           ${q.title.length > 28 ? `<p>${esc(q.title)}</p>` : ""}
+          ${roleClassificationNotice()}
         </header>
         ${recommendedFacts(recommendQuestionFacts(workspace, q.title, requirementRows))}
         <div id="writer-proposal" hidden></div>
@@ -1058,7 +1560,7 @@ function modelPanel(q, draft) {
   const offer = draft.proposal;
   const busy = request?.questionId === q.id;
   const live = ["running", "pausing", "paused"].includes(loops.get(q.id)?.controller.state.phase);
-  const activeElsewhere = workspace.questions.find(item => item.id !== q.id && (locked(item) || request?.questionId === item.id));
+  const activeElsewhere = activeQuestions(workspace).find(item => item.id !== q.id && (locked(item) || request?.questionId === item.id));
   const repeatButton = narrativeKind(q.kind) ? button("반복 작성 설정", "loop-settings", "secondary", generating()) : "";
   const controls = busy ? button("응답 수신 중단", "cancel-request") : !live
     ? button("작성 설정", "model", "secondary", generating()) + repeatButton + button("내 Codex·Claude 연결", "personal-agent", "secondary", generating()) : "";
@@ -1127,26 +1629,49 @@ function setEditorLocks(q) {
 }
 
 function exportPage() {
-  const approved = workspace.questions.filter(q => q.approvedRevisionId);
+  const current = activeQuestions(workspace);
+  const approved = submissionQuestions().filter(q => q.approvedRevisionId);
+  const selectedRole = currentRoleScope(workspace)?.title ?? workspace.role;
   const dirty = workspace.questions.filter(modified).length;
-    return `<div class="grid-main"><section class="panel printable"><div class="print-context">${esc(workspace.company)} · ${esc(workspace.role)}</div><div class="section-line"><h2>제출할 답변</h2>
-    <span class="badge">${approved.length} / ${workspace.questions.length}문항 확정</span></div>
-    ${approved.length ? `<ul class="list-reset">${approved.map(q => `<li><div class="row-between"><h3>${esc(q.title)}</h3>
+  const savedOtherQuestions = workspace.questions.length - current.length - unclassifiedQuestions(workspace).length;
+  const scoped = workspace.roleHistory || workspace.research?.jobPosting?.roleScope;
+  const resume = hasResumeContent(workspace.resume) ? workspace.resume : null;
+  const linked = new Set(approved.flatMap(q => revisionOf(q, q.approvedRevisionId).factIds));
+  const factCount = workspace.facts.filter(fact => fact.verified && linked.has(fact.id)).length;
+  return `<div class="grid-main">
+    <header class="export-overview export-scope-controls">
+      <div><h2>${esc(workspace.company)} · ${esc(workspace.role)}</h2>
+        <p>${current.length ? `확정 답변 ${approved.length} / ${current.length}개` : "등록한 문항 없음"} · 연결 근거 ${factCount}개 · ${resume ? "저장한 이력서 있음" : "저장한 이력서 없음"}</p>
+      </div>
+      ${button("제출 전 확인", "submission-review", "primary")}
+    </header>
+    <section class="panel printable"><div class="print-context">${esc(workspace.company)} · ${esc(workspace.role)}</div>
+    <div class="section-line"><h2>제출할 답변</h2>${approved.length ? button("확정본 인쇄 · PDF 저장", "print") : ""}</div>
+    ${scoped ? `<div class="export-scope-controls">
+      ${savedOtherQuestions ? `<p class="metadata">현재 제출 범위 밖에 보관된 문항 ${savedOtherQuestions}개</p>` : ""}
+      ${roleClassificationNotice()}</div>` : ""}
+    ${approved.length ? `<ul class="list-reset">${approved.map(q => {
+      const revision = revisionOf(q, q.approvedRevisionId);
+      return `<li><div class="row-between"><h3>${esc(q.title)}</h3>
       <span class="revision-tag">확정본 ${revisionLabel(q, q.approvedRevisionId)}</span></div>
-      <p class="plain-output">${esc(revisionOf(q, q.approvedRevisionId).text)}</p>
+      <p class="plain-output">${esc(revision.text)}</p>
+      ${exportAnswerDetails(q, revision, workspace.facts)}
       <div class="cta-row"><button type="button" class="btn secondary" data-copy-answer="${esc(q.id)}"
         aria-label="답변 복사 · ${esc(q.title)}">답변 복사</button>
-      <button type="button" class="btn secondary" data-txt="${esc(q.id)}">답변 TXT 다운로드</button></div></li>`).join("")}</ul>`
-      : `<p class="empty-message">확정한 답변이 없습니다. 문항에서 편집본을 저장한 뒤 확정해 주세요.</p>${button("문항 작성으로", "to-writer")}`}
-      ${approved.length ? button("확정본 인쇄 · PDF 저장", "print") : ""}
+      <button type="button" class="btn secondary" data-txt="${esc(q.id)}">답변 TXT 다운로드</button></div></li>`;
+    }).join("")}</ul>`
+       : selectedRole !== workspace.role ? `<p class="empty-message">공고의 지원 직무를 확인하면 확정한 답변을 내보낼 수 있습니다.</p>${button("공고 직무 확인", "to-role-source")}` :
+       `<p class="empty-message">${resume ? "이력서만 제출할 수 있습니다. 답변도 함께 보관하려면 문항 작성에서 답변을 확정하세요." :
+         "문항 작성에서 답변을 저장하고 확정하면 여기서 근거를 확인하고 답변을 복사할 수 있습니다."}</p>${button("문항 작성으로", "to-writer")}`}
       </section>
       <aside class="rail"><section class="panel"><h2>이력서 · 경력기술서</h2>
-      <p class="description">경력·학력·프로젝트·기술 스택을 A4 제출 문서로 구성합니다.</p>
+      <p class="description">${resume ? `${resumeTemplates[resume.template ?? "modern"]} · 경력 ${resume.experience.length}개 · 프로젝트 ${resume.projects.length}개` :
+        "경력·학력·프로젝트·기술 스택을 A4 제출 문서로 구성합니다."}</p>
       ${button("이력서 · 경력기술서 열기", "to-resume", "secondary")}</section>
       <section class="panel"><h2>전체 작업 JSON</h2>
       <p class="description">${desktopMode ? "프로젝트는 이 기기에 자동 저장됩니다. " : "이 탭을 닫으면 작업 내용이 사라집니다. "}사실 원장, 문항, 저장한 편집 이력과 확정본이 파일에 포함됩니다.</p>
       ${dirty ? `<p class="note">저장 전인 문항 ${dirty}개가 있습니다. 편집본을 저장하면 작업 파일을 받을 수 있습니다.</p>` : ""}
-      <div class="cta-row">${button("작업 JSON 다운로드","backup","primary",Boolean(dirty))}${button("작업 JSON 복원","restore")}</div>
+      <div class="cta-row">${button("작업 JSON 다운로드","backup","secondary",Boolean(dirty))}${button("작업 JSON 복원","restore")}</div>
     </section></aside></div>`;
 }
 
@@ -1166,7 +1691,7 @@ function showError(error) {
 }
 
 async function copyApprovedAnswer(questionId) {
-  const question = workspace.questions.find(item => item.id === questionId);
+  const question = submissionQuestions().find(item => item.id === questionId);
   const revision = question?.approvedRevisionId && revisionOf(question, question.approvedRevisionId);
   if (!revision) throw new Error("확정본을 찾을 수 없습니다.");
   try {
@@ -1475,7 +2000,7 @@ async function reviewRemote(id) {
   const snapshot = await openRemoteRun(id);
   if (original !== workspace || dialog.open) return;
   const next = restoreWorkspace(snapshot.workspace);
-  const q = next.questions.find(item => item.id === snapshot.questionId);
+  const q = activeQuestions(next).find(item => item.id === snapshot.questionId);
   if (!q) throw new Error("서버의 문항 원본을 복원할 수 없습니다.");
   function open() {
     setWorkspace(next);
@@ -1648,6 +2173,7 @@ async function handleAction(action) {
     }
     case "print": window.print(); break;
     case "restore": restoreFile.click(); break;
+    case "workspace-backup": openWorkspaceBackup(); break;
     case "paste-draft": openPasteDraft(q); break;
     case "base-profile": openBaseProfile(); break;
     case "new-project":
@@ -1658,7 +2184,10 @@ async function handleAction(action) {
       break;
     case "to-facts": goto("facts"); break;
     case "to-writer": goto("writer"); break;
+    case "to-role-source": goto("research"); break;
+    case "classify-role-questions": openRoleQuestionClassification(); break;
     case "to-export": goto("export"); break;
+    case "submission-review": openSubmissionReview(); break;
     case "to-resume": goto("resume"); break;
     case "add-question": openDialog("새 문항", questionForm()); break;
     case "save": {
@@ -1810,8 +2339,9 @@ function mountCommands() {
       { title: "샘플 데이터로 바로 보기", execute: () => handleAction("demo") },
       { title: "내 기본 프로필", execute: openBaseProfile },
       { title: "작업 JSON 열기", execute: () => handleAction("restore") },
+      { title: "작업 공간 백업·복원", execute: openWorkspaceBackup },
       ...Object.entries(titles).filter(() => workspace).map(([key, title]) => ({ title, execute: () => goto(key) })),
-      ...projects.flatMap((project, index) => project.workspace.questions.map(question => ({
+      ...projects.flatMap((project, index) => activeQuestions(project.workspace).map(question => ({
         title: question.title, detail: project.workspace.company,
         execute: () => openProjectDocument(index, question.id),
       }))),
@@ -1880,13 +2410,15 @@ stage.addEventListener("click", event => {
       }
     }
     else if (target.dataset.question) {
+      if (activeSelection(workspace, target.dataset.question) !== target.dataset.question) return;
       activeId = target.dataset.question;
       goto("writer", false);
       questionSelect.focus();
     } else if (target.dataset.history) previewRevision(activeQuestion(), revisionOf(activeQuestion(), target.dataset.history));
     else if (target.dataset.copyAnswer) copyApprovedAnswer(target.dataset.copyAnswer).catch(showError);
     else if (target.dataset.txt) {
-      const q = workspace.questions.find(item => item.id === target.dataset.txt);
+      const q = submissionQuestions().find(item => item.id === target.dataset.txt);
+      if (!q?.approvedRevisionId) throw new Error("확정본을 찾을 수 없습니다.");
       const name = `${workspace.company}-${q.title}`.replace(/[\\/:*?"<>|]/g, "-").slice(0, 160).replace(/[.\s]+$/, "");
       download(`${name}.txt`, revisionOf(q,q.approvedRevisionId).text, "text/plain;charset=utf-8");
       tell("확정본 TXT 다운로드를 요청했습니다.");
@@ -1917,6 +2449,13 @@ async function readFile(input) {
   if (!file) return;
   input.value = "";
   const original = workspace;
+  if (input === restoreArchiveFile) {
+    if (file.size > workspaceArchiveLimit) throw new Error("32MiB 이내의 작업 공간 백업 파일을 선택하세요.");
+    const archive = readWorkspaceArchive(await file.text());
+    await waitForResumeDrafts();
+    if (workspace === original && !dialog.open) reviewWorkspaceArchive(archive);
+    return;
+  }
   if (file.size > 12 * 1024 * 1024) throw new Error("12MB 이내의 JSON 파일을 선택해 주세요.");
   let inputJson;
   try { inputJson = JSON.parse((await file.text()).replace(/^\uFEFF/, "")); }
@@ -1954,7 +2493,7 @@ async function readFile(input) {
 }
 
 document.addEventListener("change", event => {
-  if (event.target === restoreFile || event.target.id === "resume-file") readFile(event.target).catch(showError);
+  if (event.target === restoreFile || event.target === restoreArchiveFile || event.target.id === "resume-file") readFile(event.target).catch(showError);
 });
 dialog.addEventListener("close", () => {
   const password = dialog.querySelector('input[type="password"]');
@@ -2016,6 +2555,10 @@ function mountRecovery() {
 }
 document.querySelector("#base-profile-manage").onclick = () => {
   try { openBaseProfile(); }
+  catch (error) { showError(error); }
+};
+document.querySelector("#workspace-backup-manage").onclick = () => {
+  try { openWorkspaceBackup(); }
   catch (error) { showError(error); }
 };
 document.querySelector("#privacy-erase").onclick = () => {
@@ -2099,16 +2642,9 @@ if (desktopMode) {
   const desktopLoad = loadDesktopSession().then(() => {
     if (!workspace) render();
     document.body.inert = false;
-    if (window.chrome?.webview) {
-      // The native startup view can obscure the WebView and throttle animation frames.
-      const announceReady = () => publishDesktopTitle(true);
-      if (document.visibilityState === "visible") {
-        window.requestAnimationFrame(() => window.requestAnimationFrame(announceReady));
-        window.setTimeout(announceReady, 100);
-      } else {
-        window.setTimeout(announceReady, 0);
-      }
-    }
+    // WinForms keeps WebView2 hidden until this message. Hidden views can
+    // throttle both animation frames and timers even after the DOM is ready.
+    publishDesktopTitle(true);
   });
   const flush = async () => {
     await desktopLoad;
@@ -2116,7 +2652,8 @@ if (desktopMode) {
   };
   window.careerProofFlush = flush;
   window.careerProofRequestClose = async () => {
-    const saved = await flush();
+    const pendingChange = desktopChange;
+    const saved = (!pendingChange || await pendingChange.then(() => true, () => false)) && await flush();
     const busy = desktopEraseRunning || request || openingWorker || committeeView?.isBusy() ||
       [...loops.values()].some(run => run.controller.busy || ["running", "pausing"].includes(run.controller.state.phase));
     const reason = !saved ? "save-failed" : busy ? "work-in-progress" : undefined;

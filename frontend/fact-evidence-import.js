@@ -37,10 +37,10 @@ function* boundedParts(text) {
 export function pdfFactCandidates(filename, result) {
   const name = filename.replace(/\p{Cc}/gu, " ").trim().slice(0, 380) || "PDF";
   const candidates = [];
-  for (const { page, text } of result.pages) {
+  for (const { page, text, userText } of result.pages) {
     for (const group of pdfLineGroups(text)) {
       const lines = group.start === group.end ? group.start : `${group.start}–${group.end}`;
-      const source = `${name} · ${page}쪽 · 추출 줄 ${lines}`;
+      const source = `${name} · ${page}쪽 · ${userText ? "붙여넣은 줄" : "추출 줄"} ${lines}`;
       for (const part of boundedParts(group.text)) {
         if (candidates.length === FACT_LIMIT) return { candidates, truncated: true };
         candidates.push({ text: part, source, category: "PDF 자료" });

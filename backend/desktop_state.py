@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
@@ -38,7 +39,7 @@ def validate_session(session):
         or not required <= session.keys() <= required | {"baseProfile"}
         or session["format"] != SESSION_FORMAT
         or type(session["version"]) is not int
-        or session["version"] != 1
+        or session["version"] not in (1, 2)
     ):
         raise error
     projects, selected = session["projects"], session["selected"]
@@ -68,17 +69,30 @@ def validate_session(session):
             )
         ):
             raise error
+    project_keys = {"workspace", "drafts", "activeId", "page"}
+    extras = {"resumeDraft"} if session["version"] == 2 else set()
     for item in projects:
         if (
             not isinstance(item, dict)
-            or set(item) != {"workspace", "drafts", "activeId", "page"}
+            or not project_keys <= item.keys() <= project_keys | extras
             or not isinstance(item["workspace"], dict)
+            or (session["version"] == 1 and item["workspace"].get("version") == 2)
             or not isinstance(item["drafts"], list)
             or not isinstance(item["page"], str)
             or item["page"] not in SESSION_PAGES
             or (item["activeId"] is not None and not isinstance(item["activeId"], str))
         ):
             raise error
+        if "resumeDraft" in item:
+            draft = item["resumeDraft"]
+            if (
+                not isinstance(draft, dict)
+                or set(draft) != {"baseResumeSha256", "fields"}
+                or not isinstance(draft["baseResumeSha256"], str)
+                or not re.fullmatch(r"[a-f0-9]{64}", draft["baseResumeSha256"])
+                or not isinstance(draft["fields"], dict)
+            ):
+                raise error
 
 
 def reject_nonfinite(value):

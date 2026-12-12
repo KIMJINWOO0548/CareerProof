@@ -1,8 +1,10 @@
 """Offline tests for the desktop launcher/server contract."""
 
+import copy
 import http.client
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -90,6 +92,22 @@ class DesktopHttpTests(unittest.TestCase):
             403,
         )
 
+    def test_desktop_serves_local_imports_reachable_from_app(self):
+        pending = {"/app.js"}
+        visited = set()
+        while pending:
+            route = pending.pop()
+            visited.add(route)
+            status, source, _ = self.request("GET", route)
+            self.assertEqual(status, 200, route)
+            for module in re.findall(
+                r"""(?:\bfrom\s+|\bimport\s*\(?\s*)["']\./([^"']+\.js)["']""",
+                source.decode("utf-8"),
+            ):
+                if f"/{module}" not in visited:
+                    pending.add(f"/{module}")
+        self.assertIn("/submission-pdf.js", visited)
+
     def test_session_round_trip_and_atomic_replace_failure(self):
         self.assertEqual(self.request("GET", DESKTOP_WORKSPACES)[:2], (200, b"null"))
         self.assertEqual(self.request("POST", DESKTOP_WORKSPACES, SESSION)[0], 200)
@@ -101,6 +119,26 @@ class DesktopHttpTests(unittest.TestCase):
             self.assertEqual(self.request("POST", DESKTOP_WORKSPACES, SESSION)[0], 503)
         self.assertEqual(self.path.read_bytes(), original)
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_resume_draft_v2_round_trip_preserves_original_on_invalid_write(self):
+        version_two = copy.deepcopy(SESSION)
+        version_two["version"] = 2
+        version_two["projects"][0]["resumeDraft"] = {
+            "baseResumeSha256": "a" * 64,
+            "fields": {"name": "작성 중", "experience": [{"details": "부분 입력"}]},
+        }
+        self.assertEqual(self.request("POST", DESKTOP_WORKSPACES, version_two)[0], 200)
+        self.assertEqual(
+            json.loads(self.request("GET", DESKTOP_WORKSPACES)[1]), version_two
+        )
+        original = self.path.read_bytes()
+        invalid = copy.deepcopy(version_two)
+        invalid["version"] = 1
+        self.assertEqual(self.request("POST", DESKTOP_WORKSPACES, invalid)[0], 422)
+        invalid["version"] = 2
+        invalid["projects"][0]["resumeDraft"]["fields"] = []
+        self.assertEqual(self.request("POST", DESKTOP_WORKSPACES, invalid)[0], 422)
+        self.assertEqual(self.path.read_bytes(), original)
 
     def test_existing_corruption_is_preserved(self):
         self.path.write_bytes(b"{truncated")

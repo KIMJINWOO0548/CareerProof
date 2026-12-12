@@ -1,6 +1,7 @@
-import { normalizeResumeProfile, resumeDocument, resumeFields, resumeSections, resumeTemplates } from "./resume.js";
+import { normalizeResumeProfile, resumeDigest, resumeDocument, resumeDraftChanges, resumeEditFields, resumeFields,
+  resumeSections, resumeTableHeaders, resumeTemplates } from "./resume.js";
 import { base64File, postEvidence } from "./evidence-api.js";
-import { mergeResumeCandidates, parseResumePdf } from "./resume-import.js";
+import { mergePdfPageText, mergeResumeCandidates, parseResumePdf } from "./resume-import.js";
 
 const maxPdfBytes = 5 * 1024 * 1024;
 
@@ -9,6 +10,27 @@ function element(tag, className, text) {
   if (className) node.className = className;
   if (text) node.textContent = text;
   return node;
+}
+
+export function renderResumeCandidateRows(list, candidates, source, hasPages = true) {
+  list.replaceChildren();
+  for (const [index, { key, values, page, endPage, manualPages }] of candidates.entries()) {
+    const row = element("li", "resume-import-row");
+    const label = element("label", "check-row");
+    const check = element("input");
+    check.type = "checkbox";
+    check.value = index;
+    const info = element("span");
+    info.append(element("strong", "", resumeSections[key]?.title ?? resumeFields[key].label));
+    for (const value of Object.values(values).filter(Boolean)) info.append(element("span", "resume-import-value", value));
+    const pages = page === endPage ? String(page) : `${page}–${endPage}`;
+    const origin = hasPages ? `${source} · ${pages}쪽` : source;
+    const pasted = manualPages?.length ? ` · 원문 입력 ${manualPages.join(", ")}쪽` : "";
+    info.append(element("small", "resume-import-source", origin + pasted));
+    label.append(check, info);
+    row.append(label);
+    list.append(row);
+  }
 }
 
 function fieldMarkup(fields) {
@@ -46,8 +68,8 @@ function addRow(rows, section, values) {
   return row;
 }
 
-export function mountResume(stage, rawProfile, { onSave }) {
-  const profile = normalizeResumeProfile(rawProfile);
+export function mountResume(stage, rawProfile, { draft, onDraftChange, onSave }) {
+  const profile = draft?.fields ?? resumeEditFields(rawProfile);
   stage.innerHTML = `<div class="resume-workbench"><form class="resume-editor">
     <div class="resume-toolbar">
       <button class="btn primary" type="submit">이력서 정보 저장</button>
@@ -57,6 +79,12 @@ export function mountResume(stage, rawProfile, { onSave }) {
       <button class="btn secondary" type="button" data-resume-print="career">경력기술서 인쇄 · PDF 저장</button>
     </div>
     <p class="resume-feedback" role="status"></p><p class="resume-feedback" role="alert"></p>
+    <section class="resume-section" data-resume-conflict hidden>
+      <h2>저장본이 바뀌었습니다</h2>
+      <p>저장한 이력서와 보존한 편집 내용을 비교한 뒤 저장하세요.</p>
+      <dl data-resume-conflict-details></dl>
+      <label><input type="checkbox" data-resume-confirm-base> 비교한 편집 내용으로 저장</label>
+    </section>
     <section class="resume-section" data-resume-person>
       <h2>기본 정보</h2>
       <p class="resume-description">연락처는 입력한 경우 인쇄물과 작업 JSON에 포함됩니다.</p>
@@ -86,6 +114,9 @@ export function mountResume(stage, rawProfile, { onSave }) {
   const status = form.querySelector('[role="status"]');
   const alert = form.querySelector('[role="alert"]');
   const submit = form.querySelector('[type="submit"]');
+  const conflict = form.querySelector("[data-resume-conflict]");
+  const confirmBase = conflict.querySelector("[data-resume-confirm-base]");
+  const printButtons = form.querySelectorAll("[data-resume-print]");
   const preview = stage.querySelector(".resume-live");
   const template = preview.querySelector("[data-resume-template]");
   template.value = profile.template ?? "modern";
@@ -93,11 +124,20 @@ export function mountResume(stage, rawProfile, { onSave }) {
     const scope = form.querySelector(`[data-resume-section="${key}"]`);
     return { key, section, scope, rows: scope.querySelector(".resume-rows"), add: scope.querySelector("[data-resume-add]") };
   });
-  const dirty = () => {
-    status.textContent = "저장하지 않은 변경이 있습니다.";
+  const showDraft = edited => {
+    status.textContent = edited ? "편집 내용이 이 프로젝트에 보존됩니다." : "";
+    for (const button of printButtons) {
+      const kind = button.dataset.resumePrint === "resume" ? "이력서" : "경력기술서";
+      button.textContent = `${kind}${edited ? " 편집본" : ""} 인쇄 · PDF 저장`;
+    }
+  };
+  function dirty(event) {
+    if (event?.target === confirmBase) return;
+    const edited = onDraftChange(readProfile());
+    showDraft(edited);
     alert.textContent = "";
     livePreview.schedule();
-  };
+  }
   const readProfile = () => ({
     ...fieldValues(person, resumeFields),
     template: template.value,
@@ -133,6 +173,20 @@ export function mountResume(stage, rawProfile, { onSave }) {
     });
   }
 
+  showDraft(Boolean(draft));
+  if (draft?.baseResumeSha256) {
+    void resumeDigest(rawProfile).then(digest => {
+      if (!form.isConnected || digest === draft.baseResumeSha256) return;
+      conflict.hidden = false;
+      const details = conflict.querySelector("[data-resume-conflict-details]");
+      for (const change of resumeDraftChanges(rawProfile, { fields: readProfile() })) {
+        details.append(element("dt", "", change.label),
+          element("dd", "", `저장본 ${change.saved || "비어 있음"}`),
+          element("dd", "", `편집본 ${change.draft || "비어 있음"}`));
+      }
+    }).catch(error => { alert.textContent = error.message; });
+  }
+
   const closeImport = mountPdfImport(stage.querySelector(".resume-import-dialog"), form.querySelector("[data-resume-import]"), selected => {
     const current = readProfile();
     const merged = mergeResumeCandidates(current, selected);
@@ -154,10 +208,11 @@ export function mountResume(stage, rawProfile, { onSave }) {
     alert.textContent = "";
     submit.disabled = true;
     try {
-      // A later edit stays dirty if the desktop save is still running.
-      const draft = readProfile();
-      await onSave(normalizeResumeProfile(draft));
-      if (JSON.stringify(readProfile()) === JSON.stringify(draft)) status.textContent = "이력서 정보를 저장했습니다.";
+      const edited = await onSave(normalizeResumeProfile(readProfile()), { acceptChangedBase: confirmBase.checked });
+      conflict.hidden = true;
+      confirmBase.checked = false;
+      showDraft(edited);
+      if (!edited) status.textContent = "이력서 정보를 저장했습니다.";
     } catch (error) {
       alert.textContent = error.message;
     } finally {
@@ -165,7 +220,7 @@ export function mountResume(stage, rawProfile, { onSave }) {
     }
   });
 
-  for (const button of form.querySelectorAll("[data-resume-print]")) {
+  for (const button of printButtons) {
     button.addEventListener("click", async () => {
       if (!form.reportValidity()) return;
       alert.textContent = "";
@@ -191,6 +246,7 @@ function mountPdfImport(dialog, launch, apply) {
       <button type="submit" class="btn secondary">항목 찾기</button>
     </form>
     <p class="resume-feedback" role="status"></p><p class="resume-feedback" role="alert"></p>
+    <div data-resume-page-recovery hidden></div>
     <section class="resume-import-results" hidden>
       <header class="resume-import-header"><h3 tabindex="-1">가져올 항목</h3><button type="button" class="btn ghost" data-select-resume-import>모두 선택</button></header>
       <p class="resume-description">PDF와 대조한 항목을 선택하세요. 기본 정보는 빈 칸에만 채웁니다.</p>
@@ -204,6 +260,7 @@ function mountPdfImport(dialog, launch, apply) {
   const message = dialog.querySelector('[role="status"]');
   const error = dialog.querySelector('[role="alert"]');
   const results = dialog.querySelector(".resume-import-results");
+  const recovery = dialog.querySelector("[data-resume-page-recovery]");
   const list = results.querySelector("ul");
   const selectAll = results.querySelector("[data-select-resume-import]");
   const append = results.querySelector("[data-apply-resume-import]");
@@ -214,6 +271,7 @@ function mountPdfImport(dialog, launch, apply) {
     list.replaceChildren();
     results.hidden = true;
     candidates = [];
+    renderPdfPageRecovery(recovery);
     message.textContent = "";
     error.textContent = "";
   }
@@ -227,24 +285,10 @@ function mountPdfImport(dialog, launch, apply) {
 
   function showResults({ candidates: found, skipped }, file, warning) {
     candidates = found;
-    const notes = [found.length ? `${found.length}개 후보를 찾았습니다.` : "분류할 항목을 찾지 못했습니다. 제목과 본문이 있는 텍스트 PDF를 사용하세요.",
+    const notes = [found.length ? `${found.length}개 후보를 찾았습니다.` : "분류할 항목을 찾지 못했습니다. PDF의 제목과 본문을 확인하세요.",
       skipped ? `구분하기 어렵거나 입력 한도를 넘긴 부분 ${skipped}개를 제외했습니다.` : "", warning];
     message.textContent = notes.filter(Boolean).join(" ");
-    for (const [index, { key, values, page, endPage }] of candidates.entries()) {
-      const row = element("li", "resume-import-row");
-      const label = element("label", "check-row");
-      const check = element("input");
-      check.type = "checkbox";
-      check.value = index;
-      const info = element("span");
-      info.append(element("strong", "", resumeSections[key]?.title ?? resumeFields[key].label));
-      for (const value of Object.values(values).filter(Boolean)) info.append(element("span", "resume-import-value", value));
-      const pages = page === endPage ? String(page) : `${page}–${endPage}`;
-      info.append(element("small", "resume-import-source", `${file.name} · ${pages}쪽`));
-      label.append(check, info);
-      row.append(label);
-      list.append(row);
-    }
+    renderResumeCandidateRows(list, candidates, file.name);
     results.hidden = !found.length;
     updateSelection();
     if (found.length) results.querySelector("h3").focus();
@@ -267,7 +311,10 @@ function mountPdfImport(dialog, launch, apply) {
       const payload = { filename: file.name, contentBase64 };
       if (!consent.hidden && form.elements.temporary.checked) payload.allowTemporaryFile = true;
       const output = await postEvidence("/api/extract", payload, {}, current.signal);
-      if (dialog.open && dialog.isConnected && !current.signal.aborted) showResults(parseResumePdf(output.pages), file, output.warning);
+      if (dialog.open && dialog.isConnected && !current.signal.aborted) {
+        showResults(parseResumePdf(output.pages), file, output.warning);
+        renderPdfPageRecovery(recovery, output, updated => showResults(parseResumePdf(updated.pages), file));
+      }
     } catch (problem) {
       if (current.signal.aborted || !dialog.open || !dialog.isConnected) return;
       message.textContent = "";
@@ -322,6 +369,69 @@ function mountPdfImport(dialog, launch, apply) {
   };
 }
 
+export function renderPdfPageRecovery(container, extraction, onUpdate) {
+  const diagnostics = extraction?.pageDiagnostics;
+  container.replaceChildren();
+  container.hidden = !diagnostics?.entries.length;
+  if (container.hidden) return;
+  let current = extraction;
+  const details = element("details", "action-details");
+  const recoverable = diagnostics.entries.filter(entry => entry.status !== "text");
+  details.open = Boolean(recoverable.length);
+  const count = diagnostics.pageCount === null ? `확인한 ${diagnostics.entries.length}쪽` : `원본 ${diagnostics.pageCount}쪽`;
+  details.append(element("summary", "", `PDF 쪽별 상태 · ${count}`));
+  if (diagnostics.pageLimitReached || diagnostics.textLimitReached) {
+    const limits = [diagnostics.pageLimitReached && "앞 30쪽까지 확인합니다.",
+      diagnostics.textLimitReached && "추출 텍스트는 100,000자까지 표시합니다."];
+    details.append(element("p", "metadata", limits.filter(Boolean).join(" ")));
+  }
+  const list = element("ul", "resume-import-list");
+  const labels = { text: "텍스트 추출", no_text: "텍스트 미검출", partial: "텍스트 일부 추출", text_limit: "텍스트 한도 도달" };
+  function showPages() {
+    const pasted = new Set(current.pages.filter(page => page.userText).map(({ page }) => page));
+    list.replaceChildren(...diagnostics.entries.map(({ page, status }) => element("li", "resume-import-row",
+      `${page}쪽 · ${pasted.has(page) ? "원문 입력됨" : labels[status]}`)));
+  }
+  showPages();
+  details.append(list);
+  container.append(details);
+  if (!recoverable.length) return;
+
+  const controls = element("div", "form-flow");
+  const pageLabel = element("label", "field");
+  const pageSelect = element("select");
+  for (const { page } of recoverable) pageSelect.append(new Option(`${page}쪽`, String(page)));
+  pageLabel.append(element("span", "", "보완할 쪽"), pageSelect);
+  const textLabel = element("label", "field");
+  const textarea = element("textarea");
+  textarea.rows = 4;
+  textarea.maxLength = 50000;
+  textLabel.append(element("span", "", "이 쪽 원문 붙여넣기"), textarea);
+  const apply = element("button", "btn secondary", "이 쪽 원문 반영");
+  apply.type = "button";
+  const feedback = element("p", "metadata");
+  feedback.setAttribute("role", "status");
+  function fillText() {
+    textarea.value = current.pages.find(page => page.page === Number(pageSelect.value) && page.userText)?.text ?? "";
+    const page = recoverable.find(entry => entry.page === Number(pageSelect.value));
+    feedback.textContent = page?.status === "partial" ? "이 쪽의 전체 원문을 넣으면 기존 추출 내용을 교체합니다." : "";
+  }
+  pageSelect.addEventListener("change", fillText);
+  apply.addEventListener("click", () => {
+    try {
+      const page = Number(pageSelect.value);
+      const updated = mergePdfPageText(current, page, textarea.value);
+      onUpdate(updated);
+      current = updated;
+      showPages();
+      feedback.textContent = `${page}쪽 원문을 반영했습니다.`;
+    } catch (problem) { feedback.textContent = problem.message; }
+  });
+  fillText();
+  controls.append(pageLabel, textLabel, apply, feedback);
+  details.append(controls);
+}
+
 function makeHeader(doc, continued) {
   const header = element("header", continued ? "resume-continuation" : "resume-document-head");
   if (continued) {
@@ -358,13 +468,6 @@ function record(entry) {
   return article;
 }
 
-const tableHeaders = {
-  experience: ["기간", "근무 회사·직무", "주요 업무와 성과"],
-  education: ["기간", "학교·전공", "학력 세부 내용"],
-  projects: ["기간", "프로젝트·역할", "기여한 내용과 성과"],
-  skills: ["기술 분야", "기술 목록"],
-};
-
 function makeGroup(group, table) {
   const section = element("section", "resume-document-group");
   section.append(element("h2", "", group.title));
@@ -374,7 +477,7 @@ function makeGroup(group, table) {
   grid.dataset.group = group.key;
   const head = element("thead");
   const headings = element("tr");
-  const headers = tableHeaders[group.key];
+  const headers = resumeTableHeaders[group.key];
   for (const label of headers) {
     const cell = element("th", "", label);
     cell.scope = "col";

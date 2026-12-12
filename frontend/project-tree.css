@@ -19,6 +19,31 @@
   padding-inline: 6px;
 }
 
+.project-tree-filter {
+  width: calc(100% - 12px);
+  margin: 0 6px 8px;
+  padding: 4px 6px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.project-tree-archive {
+  width: 100%;
+  border: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  text-align: left;
+  font-size: 12px;
+}
+
+.project-tree-archive:hover { background: var(--bg-subtle); color: var(--text-primary); }
+.project-tree-empty { padding: 6px; color: var(--text-secondary); font-size: 12px; }
+
 .project-tree-header span {
   display: flex;
   align-items: center;

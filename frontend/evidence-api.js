@@ -22,3 +22,10 @@ export function base64File(file) {
     reader.readAsDataURL(file);
   });
 }
+
+export async function extractResume(file, allowTemporaryFile, signal) {
+  const contentBase64 = await base64File(file);
+  return postEvidence("/api/extract", {
+    filename: file.name, contentBase64, ...(allowTemporaryFile ? { allowTemporaryFile: true } : {}),
+  }, {}, signal);
+}

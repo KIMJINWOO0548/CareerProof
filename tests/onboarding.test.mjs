@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildOnboardingProject } from "../frontend/onboarding.js";
-import { backupWorkspace, checkApproval, restoreWorkspace } from "../frontend/workspace.js";
+import { buildOnboardingProject, withOnboardingResume } from "../frontend/onboarding.js";
+import { backupWorkspace, checkApproval, restoreWorkspace, setResumeProfile } from "../frontend/workspace.js";
 
 const posting = {
   text: "자격요건\n- React 개발 경험\n- SQL 사용 경험\n\n지원 문항\n1. 프론트엔드 프로젝트 경험을 작성해 주세요. (800자 이내)\n2. 지원 동기를 작성해 주세요.",
@@ -62,4 +62,54 @@ test("onboarding requires picking a role and keeps only that role's requirements
   assert.doesNotMatch(workspace.research.jdText, /보험 영업/u);
   assert.equal(question.title, "분석 경험을 기술하세요.");
   assert.equal(restoreWorkspace(backupWorkspace(workspace)).research.jobPosting.roleScope.selected, 1);
+});
+
+test("onboarding uses the same PDF pages for unverified facts and selected resume fields", () => {
+  const pages = [
+    { page: 1, text: "이력서\n성명: 김가상\n이메일: private@example.test\n경력\n가상회사 | 백엔드 개발자 | 2024.02–현재\n- PostgreSQL 쿼리를 튜닝하고 회귀 테스트 14건을 추가했습니다." },
+    { page: 2, text: "" },
+    { page: 3, text: "학력\n가상대학교 2020.03–2024.02\n컴퓨터공학 학사\n프로젝트\n지표 프로젝트  |  분석 담당  |  2024.04–2024.08\n- 집계 일정을 단축했습니다.\n기술 스택\n데이터베이스: PostgreSQL" },
+  ];
+  const { workspace, resumeImport, draft } = buildOnboardingProject("경력.pdf", { pages }, posting);
+  assert.equal(workspace.resume, undefined);
+  assert.deepEqual(resumeImport.candidates.map(({ key, page, endPage }) => [key, page, endPage]), [
+    ["name", 1, 1], ["email", 1, 1], ["experience", 1, 1], ["education", 3, 3], ["projects", 3, 3], ["skills", 3, 3],
+  ]);
+  assert.ok(workspace.facts.some(({ text, source }) => text.includes("회귀 테스트 14건") && source.includes("1쪽")));
+  assert.ok(workspace.facts.every(({ verified, text }) => !verified && !text.includes("private@example.test")));
+  assert.deepEqual(draft.factIds, []);
+
+  setResumeProfile(workspace, { name: "이미 작성한 이름", email: "keep@example.test" });
+  const original = backupWorkspace(workspace);
+  assert.equal(backupWorkspace(withOnboardingResume(workspace, [])), original);
+  const selected = resumeImport.candidates.filter(({ key }) => ["email", "experience", "skills"].includes(key));
+  const merged = withOnboardingResume(workspace, selected);
+  assert.equal(backupWorkspace(workspace), original);
+  assert.equal(merged.resume.name, "이미 작성한 이름");
+  assert.equal(merged.resume.email, "keep@example.test");
+  assert.equal(merged.resume.experience[0].company, "가상회사");
+  assert.equal(merged.resume.skills[0].details, "PostgreSQL");
+  assert.equal(merged.resume.projects.length, 0);
+  assert.equal(merged.resume.education.length, 0);
+  assert.deepEqual(merged.facts, workspace.facts);
+  assert.deepEqual(restoreWorkspace(backupWorkspace(merged)), merged);
+});
+
+test("onboarding keeps per-page pasted evidence unverified with its original page source", () => {
+  const pages = [
+    { page: 1, text: "경력\n첫 회사 | 개발자 | 2021–2023" },
+    { page: 3, text: "경력\n복원 회사 | 개발자 | 2023–현재\n- 회귀 테스트를 검증했습니다.", userText: true },
+  ];
+  const { workspace, resumeImport } = buildOnboardingProject("경력.pdf", { pages }, posting);
+  const recovered = workspace.facts.find(({ text }) => text.includes("회귀 테스트"));
+  assert.equal(recovered.verified, false);
+  assert.match(recovered.source, /경력\.pdf · 3쪽 · 붙여넣은 줄 3/u);
+  assert.deepEqual(resumeImport.candidates.find(({ page }) => page === 3).manualPages, [3]);
+  assert.equal(workspace.resume, undefined);
+});
+
+test("onboarding with no extracted pages leaves the resume empty for manual entry", () => {
+  const { workspace, resumeImport } = buildOnboardingProject("스캔.pdf", { pages: [] }, posting);
+  assert.deepEqual(resumeImport, { candidates: [], skipped: 0 });
+  assert.equal(workspace.resume, undefined);
 });

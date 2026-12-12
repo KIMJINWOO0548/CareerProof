@@ -86,16 +86,19 @@ function chooseEvidence(source, excerpt, value, evidenceCue) {
 
 export function prepareInterview(snapshot, workspace) {
   const facts = new Map(workspace.facts.filter(fact => fact.verified).map(fact => [fact.id, fact]));
+  const archivedFacts = snapshot.facts && new Map(snapshot.facts.map(fact => [fact.id, { ...fact, verified: true }]));
   const revisions = new Map(workspace.questions.flatMap(question => question.revisions.map(revision => [revision.id, revision])));
   let missingRevisionCount = 0;
   const answers = snapshot.answers.map(answer => {
     // Revisions remain immutable, as do the text, source and quantity of facts referenced by them.
     const revision = revisions.get(answer.revisionId);
-    const linked = revision?.text === answer.text ? revision.factIds.map(id => facts.get(id)).filter(Boolean) : [];
+    const linked = archivedFacts ? (answer.factIds ?? []).map(id => archivedFacts.get(id)).filter(Boolean) :
+      revision?.text === answer.text ? revision.factIds.map(id => facts.get(id)).filter(Boolean) : [];
     if (!linked.length) missingRevisionCount++;
     return { kind: "answer", label: `제출 답변 · ${answer.title}`, text: answer.text, facts: linked };
   });
-  const savedFacts = [...new Map(answers.flatMap(answer => answer.facts.map(fact => [fact.id, fact]))).values()];
+  const savedFacts = archivedFacts ? [...archivedFacts.values()] :
+    [...new Map(answers.flatMap(answer => answer.facts.map(fact => [fact.id, fact]))).values()];
   const resume = resumeMaterials(snapshot.resume).map(source => ({ ...source, facts: savedFacts }));
   const materials = [...answers, ...resume];
   const narrative = materials.filter(item => item.kind !== "skills");

@@ -74,22 +74,15 @@ internal sealed class BackendProcess : IAsyncDisposable
         try
         {
             var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(15));
-            await process.StandardInput.WriteLineAsync(token.AsMemory(), timeout.Token);
-            await process.StandardInput.FlushAsync(timeout.Token);
-            var readyLine = await process.StandardOutput.ReadLineAsync(timeout.Token);
+            await process.StandardInput.WriteLineAsync(token.AsMemory(), cancellationToken);
+            await process.StandardInput.FlushAsync(cancellationToken);
+            var readyLine = await process.StandardOutput.ReadLineAsync(cancellationToken);
             var ready = Regex.Match(readyLine ?? "", @"^CareerProof http://127\.0\.0\.1:(\d{1,5})$");
             if (!ready.Success || !int.TryParse(ready.Groups[1].Value, out var port) || port is < 1 or > 65535)
                 throw new InvalidOperationException("로컬 백엔드가 시작되지 않았습니다. Python 런타임과 앱 파일을 확인하세요.");
 
             _ = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
             return new BackendProcess(process, new Uri($"http://127.0.0.1:{port}/"), token, python, sourceDirectory);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            await StopAsync(process);
-            throw new InvalidOperationException("로컬 백엔드가 시작 제한 시간 안에 응답하지 않았습니다.");
         }
         catch
         {

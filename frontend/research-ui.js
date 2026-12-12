@@ -1,5 +1,6 @@
-import { addFact, addQuestion, setResearch } from "./workspace.js";
+import { activeQuestions, addFact, addQuestion, setResearch } from "./workspace.js";
 import { emptyResearch, parseJobDescription, matchRequirements, prioritizedActions, portfolioCandidates, jobPostingRoleOptions, selectJobPostingRole } from "./research.js";
+import { eventDisplay } from "./schedule-ui.js";
 import { base64File, postEvidence as post } from "./evidence-api.js";
 
 function node(tag, text, className) {
@@ -38,7 +39,8 @@ function renderPostingMeta(host, posting) {
   if (!posting) return;
   const scope = posting.roleScope;
   const selectedRole = scope?.roles[scope.selected]?.title;
-  const details = [posting.title, posting.organization, selectedRole && `선택 직무 ${selectedRole}`, posting.deadline && `마감일 ${posting.deadline}`].filter(Boolean);
+  const details = [posting.title, posting.organization, selectedRole && `선택 직무 ${selectedRole}`,
+    posting.deadline && `마감 ${eventDisplay(posting.deadline, posting.deadlineTime)}`].filter(Boolean);
   if (details.length) host.append(node("p", details.join(" · "), "metadata"));
   if (posting.source) safeLink(host, "가져온 공고 열기", posting.source);
 }
@@ -144,10 +146,12 @@ function jobImportPanel(onApply, hasCurrentPosting) {
     text.append(node("summary", "가져온 전체 공고 텍스트"), node("p", posting.roleText ?? posting.text, "plain-output"));
     preview.append(text);
     if (hasCurrentPosting()) preview.append(node("p", "적용하면 이 프로젝트의 공고가 바뀝니다.", "metadata"));
-    const apply = button(preview, "검토한 공고 적용", () => {
+    const apply = button(preview, "검토한 공고 적용", async () => {
       if (!picked) return;
-      try { onApply(picked); reset(); }
+      apply.disabled = true;
+      try { if (await onApply(picked)) reset(); }
       catch (error) { showStatus(error.message, true); }
+      finally { apply.disabled = !picked; }
     }, true);
     apply.disabled = !picked;
     showSections(picked);
@@ -159,8 +163,10 @@ function jobImportPanel(onApply, hasCurrentPosting) {
       if (!candidate) return;
       const parsed = parseJobDescription(candidate.text);
       const sections = [
-        ["필수·업무", parsed.requirements.filter(row => row.priority === "required").map(row => row.text)],
+        ["필수 자격요건", parsed.requirements.filter(row => row.priority === "required").map(row => row.text)],
         ["우대사항", parsed.requirements.filter(row => row.priority === "preferred").map(row => row.text)],
+        ["담당업무", parsed.duties.map(row => row.text)],
+        ["지원 안내", parsed.applicationGuidance.map(row => row.text)],
         ["지원 문항", parsed.questions.map(row => `${row.title}${row.inferredCharLimit ? "" : ` (${row.limit}자)`}`)],
       ];
       for (const [label, items] of sections) {
@@ -220,7 +226,7 @@ function renderEvidenceCard(match, selected, unlink) {
   return card;
 }
 
-export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, onQuestion, onLinkRequirement, onUnlinkRequirement, selectedRequirementId }) {
+export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, onQuestion, onApplyPosting, onLinkRequirement, onUnlinkRequirement, selectedRequirementId }) {
   stage.replaceChildren();
   const layout = node("div", null, "research-workbench"); stage.append(layout);
   const status = node("p", "", "status-message research-status"); status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite");
@@ -248,10 +254,10 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
   function activate(active) { for (const row of views) { const selected = row.tab === active; row.tab.setAttribute("aria-selected", String(selected)); row.tab.tabIndex = selected ? 0 : -1; row.view.hidden = !selected; } }
 
   const jdView = addTab("공고 분석", "research-jd", view => {
-    const summary = node("section", null, "coverage-summary"); summary.setAttribute("aria-label", "요구사항 근거 요약");
+    const summary = node("section", null, "coverage-summary"); summary.setAttribute("aria-label", "필수 자격요건 근거 요약");
     const summaryLabel = node("strong", "", "coverage-label");
-    summaryLabel.title = "자동으로 충족한 요건의 비율입니다. 수동 연결은 검토용 근거에 표시합니다.";
-    const progress = node("progress"); progress.setAttribute("aria-label", "확인된 근거 비율"); progress.max = 100;
+    summaryLabel.title = "자동으로 충족한 필수 자격요건의 비율입니다. 수동 연결은 검토용 근거에 표시합니다.";
+    const progress = node("progress"); progress.setAttribute("aria-label", "필수 자격요건 충족률"); progress.max = 100;
     const summaryStats = node("div", null, "coverage-stats");
     summary.append(summaryLabel, progress, summaryStats);
     view.append(summary);
@@ -264,9 +270,10 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
     sourceDetails.append(sourceMeta, roleChoices);
     renderPostingMeta(sourceMeta, research.jobPosting);
     let roleIndex;
-    const saveSource = button(sourceDetails, "공고 저장 · 요구사항 갱신", guard(() => {
-      applyPosting(selectJobPostingRole(sourcePosting(), roleIndex));
-      tell("공고를 저장하고 요구사항을 갱신했습니다.");
+    const saveSource = button(sourceDetails, "공고 저장 · 요구사항 갱신", guard(async () => {
+      if (await applyPosting(selectJobPostingRole(sourcePosting(), roleIndex))) {
+        tell("공고를 저장하고 요구사항을 갱신했습니다.");
+      }
     }), true);
     jdInput.addEventListener("input", updateRoleChoices);
     updateRoleChoices();
@@ -295,20 +302,28 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
       }
     }
 
-    function applyPosting({ text, ...metadata }) {
+    async function applyPosting(posting) {
+      const prior = workspace.research?.jobPosting;
+      const sameSource = prior?.source && prior.source === posting.source;
+      if (onApplyPosting && (workspace.roleHistory || prior?.roleScope || posting.roleScope || sameSource)) {
+        return onApplyPosting(posting);
+      }
+      const { text, ...metadata } = posting;
       const jobPosting = Object.values(metadata).some(Boolean) ? metadata : undefined;
       save({ jdText: text, jobPosting });
       jdInput.value = text;
       renderPostingMeta(sourceMeta, jobPosting);
       updateRoleChoices();
       renderRequirements();
+      return true;
     }
 
-    const importHost = jobImportPanel(posting => {
-      applyPosting(posting);
+    const importHost = jobImportPanel(async posting => {
+      if (!await applyPosting(posting)) return false;
       selectTool(null);
-      toolEntries.at(-1).control.focus();
+      if (view.isConnected) toolEntries.at(-1).control.focus();
       tell("검토한 공고를 저장했습니다.");
+      return true;
     }, () => Boolean(workspace.research?.jdText.trim()));
     const requirements = node("div", null, "requirement-matrix");
     const requirementColumn = node("section", null, "matrix-column");
@@ -351,29 +366,33 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
       entry.control.setAttribute("aria-controls", entry.content.id);
       toolBody.append(entry.content);
     }
-    view.append(requirements, tools, toolBody);
+    const postingNotes = node("div", null, "form-flow");
+    view.append(requirements, postingNotes, tools, toolBody);
     selectTool(research.jdText ? null : toolEntries[0]);
 
     function renderRequirements() {
-      const currentParsed = parseJobDescription(workspace.research?.jdText ?? "");
+      const jdText = workspace.research?.jdText ?? "";
+      const currentParsed = parseJobDescription(jdText);
       const matches = matchRequirements(workspace, currentParsed.requirements);
+      const required = matches.filter(row => row.priority === "required");
       const counts = { covered: 0, weak: 0, missing: 0, review: 0 };
       const allEvidence = new Map();
+      for (const row of required) counts[requirementStatus(row)]++;
       for (const row of matches) {
-        counts[requirementStatus(row)]++;
         for (const match of row.matches) {
           const key = evidenceKey(match);
           if (!allEvidence.has(key)) allEvidence.set(key, match);
         }
       }
-      const percent = matches.length ? Math.round(100 * counts.covered / matches.length) : 0;
-      summaryLabel.textContent = matches.length ? `확인된 근거 비율 ${percent}%` : "공고 원문을 저장하면 요구사항을 표시합니다.";
+      const percent = required.length ? Math.round(100 * counts.covered / required.length) : 0;
+      summaryLabel.textContent = required.length ? `필수 자격요건 충족률 ${percent}% · ${counts.covered}/${required.length}` :
+        jdText.trim() ? "공고에서 구분된 필수 자격요건이 없습니다." : "공고 원문을 저장하면 요구사항을 표시합니다.";
       progress.value = percent;
-      progress.hidden = !matches.length;
-      summaryStats.hidden = !matches.length;
+      progress.hidden = !required.length;
+      summaryStats.hidden = !required.length;
       summaryStats.replaceChildren();
       for (const [state, count] of Object.entries(counts)) {
-        if (!matches.length || (state === "review" && !count)) continue;
+        if (!required.length || (state === "review" && !count)) continue;
         summaryStats.append(node("span", `${requirementLabels[state]} ${count}`, `requirement-status ${state}`));
       }
       requirementList.replaceChildren();
@@ -387,7 +406,7 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
         select.addEventListener("click", () => selectRequirement(row));
         const state = requirementStatus(row);
         const meta = node("span", null, "requirement-meta");
-        meta.append(node("span", row.priority === "required" ? "필수·업무" : "우대", "requirement-priority"));
+        meta.append(node("span", row.priority === "required" ? "필수" : "우대", "requirement-priority"));
         meta.append(node("span", requirementLabels[state], `requirement-status ${state}`));
         select.append(node("span", row.text, "matrix-requirement-text"), meta);
         item.append(select);
@@ -431,6 +450,34 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
         }
       }
       selectRequirement(matches.find(row => row.id === selectedRequirementId) ?? matches[0]);
+      postingNotes.replaceChildren();
+      for (const [label, items] of [["담당업무", currentParsed.duties], ["지원 안내", currentParsed.applicationGuidance]]) {
+        if (!items.length) continue;
+        const details = node("details", null, "action-details research-section");
+        const list = node("ul");
+        details.append(node("summary", `${label} ${items.length}건`), list);
+        for (const row of items) {
+          const item = node("li", row.text);
+          reference(item, row.span);
+          list.append(item);
+        }
+        postingNotes.append(details);
+      }
+      const inactive = workspace.research?.inactiveRequirementLinks ?? [];
+      if (inactive.length) {
+        const details = node("details", null, "action-details research-section");
+        const list = node("ul");
+        const facts = new Map(workspace.facts.map(fact => [fact.id, fact]));
+        details.append(node("summary", `보관한 수동 근거 ${inactive.length}건`), list);
+        for (const row of inactive) {
+          const item = node("li", row.text);
+          const fact = facts.get(row.factId);
+          if (fact) item.append(node("p", `${fact.text} · ${fact.source}`, "metadata"));
+          list.append(item);
+        }
+        postingNotes.append(details);
+      }
+      postingNotes.hidden = !postingNotes.childElementCount;
       actionsHost.replaceChildren();
       const actions = prioritizedActions(matches);
       if (actions.length) { const area = panel(actionsHost, "먼저 보완할 일"); for (const action of actions) { const row = node("article", null, "action-card"); row.append(node("h3", `${action.priority}. ${action.text}`), node("p", action.action), node("p", action.reason, "metadata")); reference(row, action.span); area.append(row); } }
@@ -443,7 +490,7 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
       for (const candidate of currentParsed.questions) {
         const row = node("article", null, "evidence-preview"); row.append(node("h3", candidate.title));
         row.append(node("p", `${candidate.inferredCharLimit ? "문자 제한 미명시 (임시 50,000자)" : `${candidate.limit}자`}${candidate.rule.maxBytes ? ` · ${candidate.rule.maxBytes}바이트` : ""}${candidate.rule.maxLines ? ` · ${candidate.rule.maxLines}줄` : ""}${candidate.rule.includeSpaces === false ? " · 공백 제외" : candidate.rule.includeSpaces ? " · 공백 포함" : ""}`, "metadata")); reference(row, candidate.span);
-        const exists = workspace.questions.some(q => q.title === candidate.title);
+        const exists = activeQuestions(workspace).some(q => q.title === candidate.title);
         const add = button(row, exists ? "이미 추가한 문항" : "이 문항 추가", guard(() => {
           const question = addQuestion(workspace, { title: candidate.title, limit: candidate.limit, rule: candidate.rule, inferredCharLimit: candidate.inferredCharLimit }); onChanged(); add.disabled = true; add.textContent = "추가 완료"; onQuestion?.(question); tell("문항을 추가했습니다.");
         })); add.disabled = exists; questions.append(row);

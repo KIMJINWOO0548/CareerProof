@@ -1,4 +1,4 @@
-import { resumeFields, resumeSections } from "./resume.js";
+import { resumeFields, resumeSections, resumeTableHeaders } from "./resume.js";
 
 const headings = [
   ["experience", /^(?:경력\s*(?:사항|이력)?|업무\s*경력|근무\s*경력|work\s+experience|(?:professional\s+)?experience)$/iu],
@@ -18,6 +18,9 @@ const degree = /전공|학과|(?:공|이|경영)학|학사|석사|박사|(?:degr
 const skillGroup = /^(?:언어|프로그래밍 언어|프레임워크|도구|인프라|데이터베이스|클라우드|languages?|frameworks?|tools?|databases?|infrastructure|cloud)$/iu;
 const companyOrSchool = /(?:회사|대학교|대학원|고등학교|university|college|institute)$/iu;
 const description = /[.!?。！？]$|(?:했습니다|하였습니다|됩니다|입니다|있습니다|습니다)$/u;
+const columnGap = /\s{3,}/u;
+const tableGap = /\s{2,}/u;
+const tableTitles = { experience: "회사", education: "학교", projects: "프로젝트" };
 
 function trimDivider(value) {
   return value.replace(/^[\t |｜·]+|[\t |｜·]+$/gu, "");
@@ -37,8 +40,97 @@ function basicKey(label) {
   return undefined;
 }
 
+function headingKey(line) {
+  const heading = line.replace(/[:：]$/u, "").trim();
+  return headings.find(([, expression]) => expression.test(heading))?.[0];
+}
+
+function separateColumns(lines) {
+  // Two independent section headings on the same extracted row identify this layout.
+  const first = lines.findIndex(raw => {
+    const cells = raw.trim().split(columnGap);
+    return cells.length === 2 && cells.every(headingKey);
+  });
+  if (first < 0) return lines;
+  const sidebarStart = lines[first].lastIndexOf(lines[first].trim().split(columnGap)[1]);
+  const left = [];
+  const right = [];
+  for (const raw of lines.slice(first)) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (raw.length - raw.trimStart().length >= sidebarStart / 2) {
+      right.push(line);
+      continue;
+    }
+    const cells = line.split(columnGap);
+    const aside = cells.at(-1);
+    const alignedPeriod = cells.length === 2 && aside.match(dateRange)?.[0] === aside;
+    if (cells.length > 1 && !alignedPeriod) {
+      left.push(cells.slice(0, -1).join("   "));
+      right.push(aside);
+    } else left.push(line);
+  }
+  return [...lines.slice(0, first), ...left, ...right];
+}
+
+function pdfLines(text) {
+  const result = [];
+  let section;
+  let table;
+  let detailsStart;
+  for (const raw of separateColumns(text.split(/\r?\n/u))) {
+    const line = raw.trim();
+    if (!line) continue;
+    const heading = headingKey(line);
+    if (heading || excludedHeading.test(line)) {
+      section = heading;
+      table = undefined;
+      result.push(line);
+      continue;
+    }
+    const cells = line.split(tableGap);
+    const columns = resumeTableHeaders[section];
+    if (columns && cells.length === columns.length && cells.every((cell, index) => cell === columns[index])) {
+      table = section;
+      detailsStart = raw.lastIndexOf(columns.at(-1));
+      continue;
+    }
+    const titleField = tableTitles[table];
+    if (titleField) {
+      const period = line.match(dateRange);
+      if (period?.index === 0) {
+        const [title, ...details] = line.slice(period[0].length).trim().split(tableGap);
+        if (title) result.push(`${titleField}: ${title}`, `기간: ${period[0]}`, ...details.map(value => `상세: ${value}`));
+      } else if (raw.length - raw.trimStart().length >= detailsStart - 2) result.push(`상세: ${line}`);
+      else if (cells.length > 1) result.push(`직무: ${cells[0]}`, `상세: ${cells.slice(1).join(" ")}`);
+      else result.push(`직무: ${line}`);
+    } else if (table && cells.length > 1) result.push(`${cells[0]}: ${cells.slice(1).join(" ")}`);
+    else if (!section && cells.length === 2 && ["성명", "직무", "연락처"].includes(cells[0])) {
+      const [label, value] = cells;
+      const field = label === "직무" ? "직무 소개" : label === "연락처" ? (value.includes("@") ? "이메일" : "전화") : label;
+      result.push(`${field}: ${value}`);
+    } else result.push(line);
+  }
+  return result;
+}
+
+export function mergePdfPageText(extraction, page, input) {
+  const entry = extraction.pageDiagnostics?.entries.find(row => row.page === page);
+  if (!entry || entry.status === "text") throw new Error("보완할 PDF 쪽을 선택하세요.");
+  const text = input.trim();
+  if (!text || text.length > 50000) throw new Error("이 쪽의 원문을 50,000자 이내로 입력하세요.");
+  const pages = extraction.pages.filter(row => row.page !== page);
+  if (pages.reduce((total, row) => total + (row.userText ? row.text.length : 0), text.length) > 100000) {
+    throw new Error("붙여 넣은 원문은 총 100,000자까지 보완할 수 있습니다.");
+  }
+  pages.push({ page, text, userText: true });
+  pages.sort((left, right) => left.page - right.page);
+  return { ...extraction, pages };
+}
+
 export function parseResumePdf(pages) {
   const candidates = [];
+  const pastedPages = pages.filter(page => page.userText).map(({ page }) => page);
   let skipped = 0;
   let section;
   let record;
@@ -47,7 +139,10 @@ export function parseResumePdf(pages) {
     const fields = resumeSections[key]?.fields ?? { [key]: resumeFields[key] };
     if (candidates.length >= 80 || Object.entries(values).some(([field, value]) => value.length > fields[field].max)) {
       skipped++;
-    } else candidates.push({ key, values, page, endPage });
+    } else {
+      const manualPages = pastedPages.filter(number => number >= page && number <= endPage);
+      candidates.push({ key, values, page, endPage, ...(manualPages.length ? { manualPages } : {}) });
+    }
   }
 
   function flush() {
@@ -62,14 +157,14 @@ export function parseResumePdf(pages) {
   }
 
   for (const { page, text } of pages) {
-    const lines = text.split(/\r?\n/u).map(line => line.trim());
+    const lines = pdfLines(text);
     let first = true;
     for (const line of lines) {
       if (!line || /^\d+\s*(?:\/\s*\d+)?$/u.test(line)) continue;
       if (first && continuation.test(line)) { first = false; continue; }
       first = false;
       const heading = line.replace(/[:：]$/u, "").trim();
-      const foundSection = headings.find(([, expression]) => expression.test(heading))?.[0];
+      const foundSection = headingKey(heading);
       if (foundSection || excludedHeading.test(heading)) {
         if (section !== foundSection) flush();
         section = foundSection;

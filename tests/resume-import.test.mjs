@@ -1,6 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mergeResumeCandidates, parseResumePdf } from "../frontend/resume-import.js";
+import { mergePdfPageText, mergeResumeCandidates, parseResumePdf } from "../frontend/resume-import.js";
+
+test("manual recovery replaces only the source page and retains provenance", () => {
+  const extraction = {
+    pages: [{ page: 1, text: "경력\n원본 회사 | 개발 | 2021–2023" }],
+    pageDiagnostics: { entries: [{ page: 1, status: "text" }, { page: 3, status: "no_text" }] },
+  };
+  const supplied = mergePdfPageText(extraction, 3, "경력\n복원 회사 | 개발 | 2023–현재");
+  const replaced = mergePdfPageText(supplied, 3, "경력\n수정 회사 | 개발 | 2023–현재");
+  assert.deepEqual(replaced.pages, [extraction.pages[0], {
+    page: 3, text: "경력\n수정 회사 | 개발 | 2023–현재", userText: true,
+  }]);
+  assert.equal(extraction.pages.length, 1);
+  assert.throws(() => mergePdfPageText(extraction, 1, "덮어쓰기"));
+  assert.throws(() => mergePdfPageText(extraction, 2, "범위 밖"));
+  assert.deepEqual(parseResumePdf(replaced.pages).candidates.map(({ page, manualPages }) => [page, manualPages]), [
+    [1, undefined], [3, [3]],
+  ]);
+});
 import { resumeDocument } from "../frontend/resume.js";
 
 test("PDF extraction keeps career fields, exact achievements and the pages that supplied them", () => {
@@ -32,6 +50,46 @@ test("PDF extraction reads stacked degree and skill labels without changing sour
   assert.deepEqual(candidates.filter(candidate => candidate.key === "skills").map(candidate => candidate.values), [
     { name: "Languages", details: "Python, Kotlin" }, { name: "AWS", details: "Lambda, ECS" },
   ]);
+});
+
+test("aligned PDF columns keep headings, dates, and values in their own sections", () => {
+  const { candidates } = parseResumePdf([{ page: 1, text: [
+    "이력서", "경력 요약                                               학력",
+    "장비 검증과 문제 재현을 맡았습니다.                       가상대학교",
+    "                                                      컴퓨터공학",
+    "                                                      2018.03–2022.02",
+    "경력                                                 자료구조 연구",
+    "가상 기업 01                         2024.01–2025.01    기술 스택",
+    "데이터 엔지니어",
+    "SQL 대시보드의 측정치를 대조했습니다.                     도구: Python, SQL",
+    "프로젝트", "응답 분석 프로젝트                           2025.02–2025.07", "- 지연 17% 감소",
+  ].join("\n") }]);
+  assert.equal(candidates.find(candidate => candidate.key === "summary").values.summary, "장비 검증과 문제 재현을 맡았습니다.");
+  assert.equal(candidates.find(candidate => candidate.key === "education").values.program, "컴퓨터공학");
+  assert.equal(candidates.find(candidate => candidate.key === "experience").values.period, "2024.01–2025.01");
+  assert.equal(candidates.find(candidate => candidate.key === "projects").values.period, "2025.02–2025.07");
+  assert.deepEqual(candidates.find(candidate => candidate.key === "skills").values, { name: "도구", details: "Python, SQL" });
+});
+
+test("the Korean table header separates period, role, and details after a blank page", () => {
+  const { candidates } = parseResumePdf([
+    { page: 1, text: "이력서\n성명              가상 지원자\n연락처             reviewer@example.test" },
+    { page: 2, text: "" },
+    { page: 3, text: [
+      "경력", "기간              근무 회사·직무                 주요 업무와 성과",
+      "2024.01–2025.01 가상 기업 01                 테스트 기준을 정리했습니다.",
+      "                데이터 엔지니어              운영 로그를 검증했습니다.",
+      "                                         자료를 기록했습니다.",
+      "학력", "기간              학교·전공                    학력 세부 내용",
+      "2018.03–2022.02 가상대학교                    자료구조 연구",
+      "                컴퓨터공학", "기술 스택", "기술 분야          기술 목록", "개발 기술          C++, SQL",
+    ].join("\n") },
+  ]);
+  assert.deepEqual(candidates.map(({ key, page }) => [key, page]), [["name", 1], ["email", 1], ["experience", 3], ["education", 3], ["skills", 3]]);
+  assert.deepEqual(candidates[2].values, { company: "가상 기업 01", role: "데이터 엔지니어", period: "2024.01–2025.01",
+    details: "테스트 기준을 정리했습니다.\n운영 로그를 검증했습니다.\n자료를 기록했습니다." });
+  assert.equal(candidates[3].values.program, "컴퓨터공학");
+  assert.deepEqual(candidates[4].values, { name: "개발 기술", details: "C++, SQL" });
 });
 
 test("applying only selected candidates appends new rows, keeps original profile and skips repeats", () => {

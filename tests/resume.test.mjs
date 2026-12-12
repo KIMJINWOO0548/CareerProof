@@ -2,13 +2,28 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { recordSubmission } from "../frontend/application.js";
 import { baseProfileFromWorkspace } from "../frontend/base-profile.js";
-import { emptyResumeProfile, normalizeResumeProfile, resumeDocument } from "../frontend/resume.js";
+import { emptyResumeProfile, normalizeResumeDraft, normalizeResumeProfile, resumeDigest, resumeDocument, resumeEditFields } from "../frontend/resume.js";
 import { backupWorkspace, createWorkspace, restoreWorkspace, setResumeProfile } from "../frontend/workspace.js";
 
 test("a legacy workspace without a profile is a valid empty form", () => {
   assert.deepEqual(normalizeResumeProfile(), emptyResumeProfile());
   assert.equal(emptyResumeProfile().name, "");
   assert.deepEqual(emptyResumeProfile().experience, []);
+});
+
+test("resume drafts preserve partial, empty and untrimmed fields separately from saved profiles", async () => {
+  const fields = resumeEditFields({ name: "저장본" });
+  const digest = await resumeDigest({ name: "저장본", template: "modern" });
+  assert.equal(digest, await resumeDigest({ name: "저장본" }));
+  assert.equal(fields.template, "modern");
+  fields.name = " 편집 중 ";
+  fields.experience.push({ company: "", role: "", period: "", details: "작성 중\n" }, {});
+  const draft = normalizeResumeDraft({ baseResumeSha256: digest, fields });
+  assert.equal(draft.fields.name, " 편집 중 ");
+  assert.equal(draft.fields.experience[0].details, "작성 중\n");
+  assert.equal(draft.fields.experience.length, 2);
+  assert.throws(() => normalizeResumeProfile(draft.fields), /근무 회사/u);
+  assert.throws(() => normalizeResumeDraft({ baseResumeSha256: digest, fields: { ...fields, name: "x".repeat(101) } }), /최대 100/u);
 });
 
 test("resume profiles preserve order and content while trimming empty entries", () => {
