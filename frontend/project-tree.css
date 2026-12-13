@@ -1,7 +1,7 @@
 .project-tree {
   min-height: 0;
   min-width: 0;
-  padding: 12px 12px 8px;
+  padding: 16px 12px 10px;
   overflow: auto;
   scrollbar-width: thin;
 }
@@ -11,29 +11,29 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 650;
+  color: var(--blue-hover);
+  font-size: 15px;
+  font-weight: 700;
   min-height: 36px;
   margin-bottom: 7px;
   padding-inline: 6px;
 }
 
-.project-tree-filter {
+.sidebar select.project-tree-filter {
   width: calc(100% - 12px);
-  margin: 0 6px 8px;
-  padding: 4px 6px;
+  margin: 4px 6px 12px;
+  padding: 4px 8px;
   border: 1px solid var(--border-default);
   border-radius: 6px;
   background: var(--bg-surface);
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .project-tree-archive {
   width: 100%;
   border: 0;
-  padding: 6px 8px;
+  padding: 6px 10px;
   border-radius: 6px;
   background: transparent;
   color: var(--text-secondary);
@@ -63,7 +63,7 @@
   padding: 0;
   border: 0;
   border-radius: 6px;
-  background: transparent;
+  background: var(--bg-surface);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -72,6 +72,8 @@
 .project-tree-new:hover,
 .project-tree-folder:hover,
 .project-tree-question:hover { background: var(--bg-subtle); }
+.project-tree-new:hover { background: var(--tint); }
+.project-tree-header .project-tree-icon { color: var(--accent); }
 
 .project-tree-list,
 .project-tree-questions {
@@ -87,8 +89,8 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 6px;
-  min-height: 34px;
+  padding: 8px;
+  min-height: 38px;
   border-radius: 6px;
   color: var(--text-primary);
   cursor: pointer;
@@ -98,6 +100,7 @@
 .project-tree-folder {
   list-style: none;
   font-weight: 650;
+  font-size: 15px;
 }
 
 .project-tree-folder::-webkit-details-marker { display: none; }
@@ -126,12 +129,12 @@
   margin-top: 2px;
   color: var(--text-secondary);
   font-weight: 400;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .project-tree-questions {
-  margin: 1px 0 1px 29px;
-  padding-left: 5px;
+  margin: 3px 0 1px 14px;
+  padding-left: 9px;
   border-left: 1px solid var(--border-default);
 }
 
@@ -146,18 +149,9 @@
 }
 
 .project-tree-question[aria-current="page"] {
-  background: #e8efff;
-  color: var(--blue-hover);
-  font-weight: 650;
-}
-
-.project-tree-question[aria-current="page"]::after {
-  content: "";
-  flex: 0 0 5px;
-  height: 5px;
-  margin-inline-start: auto;
-  border-radius: 50%;
   background: var(--accent);
+  color: var(--bg-surface);
+  font-weight: 600;
 }
 
 .project-tree-question[aria-current="page"] svg { color: currentColor; }

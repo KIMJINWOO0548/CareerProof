@@ -114,6 +114,17 @@ function callTool(port, code, name, args = {}) {
 }
 
 async function checkWriter(page) {
+  const answer = page.locator("#answer");
+  const focusMode = page.locator("[data-focus-writing]");
+  await focusMode.click();
+  assert.equal(await page.locator(".writer-inspector").isVisible(), false);
+  assert.equal(await answer.inputValue(), originalDraft);
+  await page.keyboard.press("Escape");
+  await page.locator(".writer-inspector").waitFor();
+  assert.equal(await focusMode.getAttribute("aria-pressed"), "false");
+  await page.locator("[data-open-evidence]").click();
+  await page.locator("[data-fact]:checked").waitFor();
+  assert.equal(await answer.inputValue(), originalDraft);
   console.log("Checking masked facts and draft proposals through the bundled MCP bridge");
   const connect = page.locator('[data-action="personal-agent"]');
   const tools = page.locator("details").filter({ has: connect }).last();

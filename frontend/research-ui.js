@@ -24,9 +24,16 @@ function panel(parent, title, description) {
   const section = node("section", null, "research-section form-flow"); section.append(node("h2", title));
   if (description) section.append(node("p", description, "description")); parent.append(section); return section;
 }
+function appendExcerpt(parent, span) {
+  const source = span.source === "jd" ? "공고 원문" : span.source;
+  const origin = `${source}${span.page ? ` ${span.page}쪽` : ""} · 문자 ${span.start}–${span.end} (끝 제외)`;
+  parent.append(node("p", origin, "metadata"), node("blockquote", span.quote, "plain-output"));
+}
 function reference(parent, span) {
-  const details = node("details", null, "action-details"); details.append(node("summary", `원문 근거 · ${span.source === "jd" ? "공고 원문" : span.source}${span.page ? ` ${span.page}쪽` : ""} · 문자 ${span.start}–${span.end} (끝 제외)`));
-  details.append(node("blockquote", span.quote, "plain-output")); parent.append(details);
+  const details = node("details", null, "action-details");
+  details.append(node("summary", span.source === "jd" ? "공고에서 위치 확인" : "원문 근거 보기"));
+  appendExcerpt(details, span);
+  parent.append(details);
 }
 function check(parent, text) { const label = node("label", null, "check-row"); const input = node("input"); input.type = "checkbox"; label.append(input, node("span", text)); parent.append(label); return input; }
 function safeLink(parent, title, url) {
@@ -206,23 +213,61 @@ function requirementStatus(row) {
 
 const requirementLabels = { covered: "충족", weak: "부분", missing: "누락", review: "확인 필요" };
 
+export function requirementListView(rows, selectedId, gapsOnly) {
+  const counts = { covered: 0, weak: 0, missing: 0, review: 0 };
+  let totalRequired = 0;
+  for (const row of rows) {
+    if (row.priority !== "required") continue;
+    totalRequired++;
+    counts[requirementStatus(row)]++;
+  }
+  const gaps = rows.filter(row => row.status !== "covered");
+  const filtered = gapsOnly && gaps.length > 0;
+  const visible = filtered ? gaps : rows;
+  return {
+    counts, totalRequired,
+    percent: totalRequired ? Math.round(100 * counts.covered / totalRequired) : null,
+    visible, gapsOnly: filtered, gapCount: gaps.length,
+    selected: visible.find(row => row.id === selectedId) ?? visible[0],
+  };
+}
+
+// Display a shared quotation once, keeping each source and its own verification state.
+export function groupEvidenceQuotes(matches) {
+  const quotes = new Map();
+  for (const match of matches) {
+    const key = match.span.quote;
+    if (!quotes.has(key)) quotes.set(key, []);
+    quotes.get(key).push(match);
+  }
+  return [...quotes.values()];
+}
+
 function evidenceKey(match) {
   if (match.revisionId) return JSON.stringify([match.revisionId, match.factId]);
   if (match.factId) return match.factId;
   return JSON.stringify([match.source, match.page]);
 }
 
-function renderEvidenceCard(match, selected, unlink) {
+function renderEvidenceCard(group, unlink) {
   const card = node("article", null, "matrix-evidence-card");
-  card.classList.toggle("is-selected", selected);
-  const kind = match.revisionId ? "확정본" : match.factId ? "사실 원장" : "포트폴리오";
-  const state = match.verified ? "확인됨" : "미확인";
-  card.append(node("h4", `${kind} · ${state}${match.manual ? " · 수동 연결" : ""}`));
-  card.append(node("p", match.span.quote, "matrix-evidence-quote"));
-  card.append(node("p", `${match.source}${match.page ? ` · ${match.page}쪽` : ""}`, "metadata"));
-  card.append(node("p", match.detail, "metadata"));
-  for (const span of match.supportingSpans.length ? match.supportingSpans : [match.span]) reference(card, span);
-  if (unlink) button(card, "수동 연결 해제", unlink);
+  card.append(node("blockquote", group[0].span.quote, "matrix-evidence-quote"));
+  for (const match of group) {
+    const source = node("div", null, "matrix-source");
+    const heading = node("div", null, "matrix-source-title");
+    const kind = match.revisionId ? "확정본" : match.factId ? "사실 원장" : "포트폴리오";
+    const state = match.verified ? "확인됨" : "미확인";
+    heading.append(node("h4", kind), node("span", state, match.verified ? "verified" : "unverified"));
+    if (match.manual) heading.append(node("span", "수동 연결"));
+    source.append(heading, node("p", `${match.source}${match.page ? ` · ${match.page}쪽` : ""}`, "metadata"));
+    const spans = match.supportingSpans.length ? match.supportingSpans : [match.span];
+    const proof = node("details", null, "action-details");
+    proof.append(node("summary", match.detail));
+    for (const span of spans) appendExcerpt(proof, span);
+    source.append(proof);
+    if (match.manual && unlink) button(source, "수동 연결 해제", unlink(match.factId));
+    card.append(source);
+  }
   return card;
 }
 
@@ -255,11 +300,14 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
 
   const jdView = addTab("공고 분석", "research-jd", view => {
     const summary = node("section", null, "coverage-summary"); summary.setAttribute("aria-label", "필수 자격요건 근거 요약");
+    const summaryTitle = node("h2", null, "coverage-role");
+    const summaryLine = node("div", null, "coverage-line");
     const summaryLabel = node("strong", "", "coverage-label");
     summaryLabel.title = "자동으로 충족한 필수 자격요건의 비율입니다. 수동 연결은 검토용 근거에 표시합니다.";
     const progress = node("progress"); progress.setAttribute("aria-label", "필수 자격요건 충족률"); progress.max = 100;
     const summaryStats = node("div", null, "coverage-stats");
-    summary.append(summaryLabel, progress, summaryStats);
+    summaryLine.append(summaryLabel, progress, summaryStats);
+    summary.append(summaryTitle, summaryLine);
     view.append(summary);
 
     const sourceDetails = node("section", null, "jd-source research-section form-flow");
@@ -327,16 +375,21 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
     }, () => Boolean(workspace.research?.jdText.trim()));
     const requirements = node("div", null, "requirement-matrix");
     const requirementColumn = node("section", null, "matrix-column");
-    requirementColumn.append(node("h3", "공고 요구사항", "matrix-heading"));
+    const requirementHeading = node("div", null, "matrix-heading");
+    const requirementCount = node("h3");
+    requirementHeading.append(requirementCount);
+    const onlyGaps = check(requirementHeading, "보완할 요건만");
+    requirementColumn.append(requirementHeading);
     const requirementList = node("ul", null, "matrix-requirements");
+    requirementList.id = "research-requirements";
+    onlyGaps.setAttribute("aria-controls", requirementList.id);
     requirementColumn.append(requirementList);
     const evidenceColumn = node("section", null, "matrix-column");
-    evidenceColumn.append(node("h3", "연결 근거", "matrix-heading"));
     const evidenceDetails = node("div", null, "matrix-evidence-details");
     evidenceDetails.id = "research-evidence";
     evidenceDetails.tabIndex = 0;
     evidenceDetails.setAttribute("role", "region");
-    evidenceDetails.setAttribute("aria-label", "선택한 요구사항의 근거");
+    evidenceDetails.setAttribute("aria-labelledby", "selected-requirement");
     evidenceColumn.append(evidenceDetails);
     requirements.append(requirementColumn, evidenceColumn);
     const actionsHost = node("div", null, "research-actions");
@@ -367,32 +420,33 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
       toolBody.append(entry.content);
     }
     const postingNotes = node("div", null, "form-flow");
-    view.append(requirements, postingNotes, tools, toolBody);
+    summary.append(tools);
+    view.append(toolBody, requirements, postingNotes);
     selectTool(research.jdText ? null : toolEntries[0]);
 
     function renderRequirements() {
       const jdText = workspace.research?.jdText ?? "";
       const currentParsed = parseJobDescription(jdText);
       const matches = matchRequirements(workspace, currentParsed.requirements);
-      const required = matches.filter(row => row.priority === "required");
-      const counts = { covered: 0, weak: 0, missing: 0, review: 0 };
+      const initial = requirementListView(matches, selectedRequirementId, onlyGaps.checked);
+      const { counts, percent, totalRequired, gapCount } = initial;
       const allEvidence = new Map();
-      for (const row of required) counts[requirementStatus(row)]++;
       for (const row of matches) {
         for (const match of row.matches) {
           const key = evidenceKey(match);
           if (!allEvidence.has(key)) allEvidence.set(key, match);
         }
       }
-      const percent = required.length ? Math.round(100 * counts.covered / required.length) : 0;
-      summaryLabel.textContent = required.length ? `필수 자격요건 충족률 ${percent}% · ${counts.covered}/${required.length}` :
-        jdText.trim() ? "공고에서 구분된 필수 자격요건이 없습니다." : "공고 원문을 저장하면 요구사항을 표시합니다.";
-      progress.value = percent;
-      progress.hidden = !required.length;
-      summaryStats.hidden = !required.length;
+      const scope = workspace.research?.jobPosting?.roleScope;
+      summaryTitle.textContent = scope?.roles[scope.selected]?.title || workspace.role;
+      summaryLabel.textContent = totalRequired ? `필수 자격요건 ${totalRequired}개 중 ${counts.covered}개 충족 · ${percent}%` :
+        jdText.trim() ? "공고에서 필수 자격요건을 구분하지 못했습니다." : "공고 원문을 붙여넣거나 URL로 가져오면 사실 원장과 비교합니다.";
+      progress.value = percent ?? 0;
+      progress.hidden = !totalRequired;
+      summaryStats.hidden = !totalRequired;
       summaryStats.replaceChildren();
       for (const [state, count] of Object.entries(counts)) {
-        if (!required.length || (state === "review" && !count)) continue;
+        if (!count) continue;
         summaryStats.append(node("span", `${requirementLabels[state]} ${count}`, `requirement-status ${state}`));
       }
       requirementList.replaceChildren();
@@ -408,10 +462,10 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
         const meta = node("span", null, "requirement-meta");
         meta.append(node("span", row.priority === "required" ? "필수" : "우대", "requirement-priority"));
         meta.append(node("span", requirementLabels[state], `requirement-status ${state}`));
-        select.append(node("span", row.text, "matrix-requirement-text"), meta);
+        select.append(meta, node("span", row.text, "matrix-requirement-text"));
         item.append(select);
         requirementList.append(item);
-        rows.push({ row, select });
+        rows.push({ row, select, item });
       }
 
       function selectRequirement(row) {
@@ -422,18 +476,23 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
         if (!row) return;
         const selected = new Map(row.matches.map(match => [evidenceKey(match), match]));
         const detail = node("div", null, "matrix-requirement-detail");
-        detail.append(node("p", row.reason, "metadata"));
+        const heading = node("h3", row.text);
+        heading.id = "selected-requirement";
+        heading.setAttribute("aria-live", "polite");
+        const state = requirementStatus(row);
+        detail.append(heading, node("p", row.reason, `matrix-reason ${state}`));
         reference(detail, row.span);
-        if (!selected.size) detail.append(node("p", "이 요구사항에 연결된 근거가 없습니다.", "empty-message"));
         if (row.status !== "covered" && onLinkRequirement) {
           button(detail, "사실 원장에서 직접 연결", guard(() => onLinkRequirement(row)));
         }
         evidenceDetails.append(detail);
+        const groups = groupEvidenceQuotes(selected.values());
+        evidenceDetails.append(node("h3", groups.length
+          ? `연결 근거 · 발췌 ${groups.length}개 · 출처 ${selected.size}개`
+          : "연결된 근거가 없습니다.", "matrix-evidence-heading"));
         const cards = node("div", null, "matrix-evidence-cards");
-        for (const match of selected.values()) {
-          const unlink = match.manual && onUnlinkRequirement ? guard(() => onUnlinkRequirement(row, match.factId)) : undefined;
-          cards.append(renderEvidenceCard(match, true, unlink));
-        }
+        const unlink = onUnlinkRequirement && (factId => guard(() => onUnlinkRequirement(row, factId)));
+        for (const group of groups) cards.append(renderEvidenceCard(group, unlink));
         evidenceDetails.append(cards);
         if (selected.size < allEvidence.size) {
           const others = node("details", null, "matrix-other-evidence");
@@ -441,15 +500,22 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
           others.addEventListener("toggle", () => {
             if (!others.open || others.childElementCount > 1) return;
             const list = node("div", null, "matrix-evidence-cards");
-            for (const [key, match] of allEvidence) {
-              if (!selected.has(key)) list.append(renderEvidenceCard(match, false));
-            }
+            const rest = [...allEvidence].filter(([key]) => !selected.has(key)).map(([, match]) => match);
+            for (const group of groupEvidenceQuotes(rest)) list.append(renderEvidenceCard(group));
             others.append(list);
           });
           evidenceDetails.append(others);
         }
       }
-      selectRequirement(matches.find(row => row.id === selectedRequirementId) ?? matches[0]);
+      function showList(list) {
+        onlyGaps.checked = list.gapsOnly;
+        requirementCount.textContent = `공고 요건 ${list.visible.length}개`;
+        for (const entry of rows) entry.item.hidden = list.gapsOnly && entry.row.status === "covered";
+        selectRequirement(list.selected);
+      }
+      onlyGaps.parentElement.hidden = !gapCount;
+      onlyGaps.onchange = () => showList(requirementListView(matches, selectedRequirementId, onlyGaps.checked));
+      showList(initial);
       postingNotes.replaceChildren();
       for (const [label, items] of [["담당업무", currentParsed.duties], ["지원 안내", currentParsed.applicationGuidance]]) {
         if (!items.length) continue;

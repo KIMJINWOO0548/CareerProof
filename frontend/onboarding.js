@@ -75,17 +75,28 @@ export function withOnboardingResume(workspace, selected) {
   return next;
 }
 
-export function mountOnboarding(container, { onCreate, showSample = false }) {
+export function mountOnboarding(container, { onCreate }) {
   container.innerHTML = `<section class="quick-start" aria-labelledby="quick-start-title">
     <header class="quick-start-header">
-      <div class="row-between"><h2 id="quick-start-title">이력서와 공고로 시작</h2>
-        ${showSample ? '<button type="button" class="btn secondary" data-action="demo">샘플 데이터로 바로 보기</button>' : ""}</div>
+      <h2 id="quick-start-title">이력서와 공고로 시작</h2>
       <p>PDF에서 사실 후보를 뽑고, 공고와 얼마나 관련 있는지 살핀 뒤 첫 문항 초안을 만듭니다.</p>
     </header>
     <form data-quick-start-form class="form-flow">
       <div class="quick-start-fields">
-        <label class="field"><span>이력서 PDF</span><input type="file" name="resume" accept=".pdf,application/pdf" aria-describedby="quick-start-note" required></label>
-        <label class="field"><span>지원 공고 URL</span><input type="url" name="posting" inputmode="url" maxlength="4096" placeholder="https://…" required></label>
+        <label class="field"><span id="resume-pdf-label">이력서 PDF</span>
+          <span class="resume-picker">
+            <svg viewBox="0 0 24 24" class="study-icon" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6m-8 10v-7m-3 3 3-3 3 3"/></svg>
+            <strong data-selected-file>이력서 파일 선택</strong>
+            <small>텍스트 PDF · 최대 5 MiB</small>
+            <input type="file" name="resume" accept=".pdf,application/pdf" aria-labelledby="resume-pdf-label" aria-describedby="quick-start-note" required>
+          </span>
+        </label>
+        <label class="field"><span>지원 공고 URL</span>
+          <span class="posting-field">
+            <svg viewBox="0 0 24 24" class="study-icon" aria-hidden="true"><path d="m9 15 6-6m-4-3 2-2a5 5 0 0 1 7 7l-3 3m-4 4-2 2a5 5 0 0 1-7-7l3-3"/></svg>
+            <input type="url" name="posting" inputmode="url" maxlength="4096" placeholder="채용 공고 링크를 붙여넣으세요" required>
+          </span>
+        </label>
       </div>
       <label class="check-row" data-quick-start-temporary hidden>
         <input name="temporary" type="checkbox"><span>PDF 추출을 위한 임시 파일 생성을 허용합니다.</span>
@@ -96,9 +107,11 @@ export function mountOnboarding(container, { onCreate, showSample = false }) {
       <label class="field" data-quick-start-fallback hidden><span>공고 원문 붙여넣기</span>
         <textarea name="manualPosting" rows="5" maxlength="${MAX_JOB_TEXT}" placeholder="업무, 지원 자격, 자소서 문항을 붙여 넣으세요."></textarea>
       </label>
-      <p id="quick-start-note" class="metadata">텍스트 PDF는 5 MiB까지 지원합니다. 외부 AI 없이 이 앱에서 자료를 처리합니다.</p>
+      <p id="quick-start-note" class="visually-hidden">텍스트 PDF는 5 MiB까지 지원합니다. 외부 AI 없이 이 앱에서 자료를 처리합니다.</p>
       <div class="cta-row">
-        <button class="btn primary" type="submit">사실·매칭·초안 만들기</button>
+        <button class="btn primary" type="submit">공고 분석하고 초안 만들기
+          <svg class="study-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+        </button>
         <button class="btn ghost" type="button" data-quick-start-cancel hidden>취소</button>
       </div>
     </form>
@@ -235,6 +248,7 @@ export function mountOnboarding(container, { onCreate, showSample = false }) {
   });
 
   resume.addEventListener("change", () => {
+    form.querySelector("[data-selected-file]").textContent = resume.files[0]?.name ?? "이력서 파일 선택";
     temporaryOption.hidden = true;
     temporary.checked = false;
     resumeFallback.hidden = true;

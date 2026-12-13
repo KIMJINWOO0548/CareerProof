@@ -510,10 +510,11 @@ function renderChrome() {
   const title = document.querySelector("#page-title");
   const writing = workspace && currentPage === "writer";
   const question = writing && activeQuestion();
-  title.textContent = question ? questionHeading(question) : workspace ? titles[currentPage] : "새 지원 프로젝트";
+  title.textContent = question ? `${kinds[question.kind]} · ${activeQuestions(workspace).indexOf(question) + 1}번` :
+    workspace ? titles[currentPage] : "새 지원 프로젝트";
   const breadcrumb = document.querySelector("#breadcrumb-project");
   breadcrumb.hidden = !workspace || currentPage === "applications";
-  breadcrumb.textContent = workspace ? "지원서  ›  " + workspace.company + "  ›" : "";
+  breadcrumb.textContent = workspace?.company ?? "";
   document.querySelector("#project-company").textContent = workspace?.company ?? "지원 프로젝트";
   const role = document.querySelector("#project-role");
   role.textContent = workspace?.role ?? "";
@@ -577,12 +578,6 @@ function openProjectDocument(index, questionId) {
     if (!questionId) goto("writer");
   }
   catch (error) { showError(error); }
-}
-
-function questionHeading(question) {
-  const index = activeQuestions(workspace).indexOf(question) + 1;
-  const title = question.title.length > 28 ? kinds[question.kind] : question.title;
-  return `${index}. ${title || question.title}`;
 }
 
 function render() {
@@ -723,22 +718,41 @@ function openSubmissionReview(target = workspace, application, onRecorded) {
 }
 
 function welcome() {
-  return `<div id="one-click-onboarding"></div><div class="grid-main">
-    <section class="panel"><div class="section-line"><h2>직접 프로젝트 만들기</h2></div>
-      ${createProjectForm()}
+  return `<div class="study-entry">
+    <section class="study-intro" aria-labelledby="study-title">
+      <h2 id="study-title">어떤 경험을<br>담아볼까요?</h2>
+      <p>이력서에서 경험을 찾고, 공고에 맞춰<br>첫 문항의 답변을 준비하세요.</p>
+      <img src="/study.webp" alt="" width="1536" height="1024">
+      <button type="button" class="study-sample" data-action="demo">
+        <svg viewBox="0 0 24 24" class="study-icon" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/></svg>
+        샘플 데이터로 바로 보기
+      </button>
     </section>
-    <aside class="rail">
-      <section class="project-summary"><h2>이어서 작성</h2>
-        <p class="muted">이전에 내려받은 CareerProof 작업 JSON에서 문항과 작성 이력을 복원합니다.</p>
-        <div class="actions">${button("작업 JSON 복원", "restore")}${button("작업 공간 백업·복원", "workspace-backup")}</div>
-      </section>
-      <p class="metadata">${desktopMode ? "프로젝트와 작성 중인 답변을 이 기기에 자동 저장합니다." :
-        "작업은 이 탭의 메모리에 보관됩니다. 창을 닫거나 새로고침하기 전에 작업 JSON을 내보내세요."}</p>
-    </aside></div>`;
+    <section class="study-start" aria-labelledby="start-title">
+      <h2 id="start-title">새 지원서 만들기</h2>
+      <div class="start-method" role="radiogroup" aria-label="시작 방법">
+        <input type="radio" class="visually-hidden" id="start-pdf" name="start-method" checked>
+        <label for="start-pdf">이력서와 공고로 시작</label>
+        <input type="radio" class="visually-hidden" id="start-manual" name="start-method">
+        <label for="start-manual">직접 입력</label>
+      </div>
+      <div id="one-click-onboarding"></div>
+      <div id="manual-project">${createProjectForm()}</div>
+      <p class="study-privacy">
+        <svg viewBox="0 0 24 24" class="study-icon" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>
+        ${desktopMode ? "작성 내용은 이 기기에 자동 저장됩니다." :
+          "작업은 이 탭에만 보관됩니다. 닫기 전에 작업 JSON을 내보내세요."}
+      </p>
+      <div class="study-restore">
+        <h3>이어서 작성</h3>
+        <div class="actions">${button("작업 JSON 열기", "restore", "ghost")}${button("작업 공간 백업·복원", "workspace-backup", "ghost")}</div>
+      </div>
+    </section>
+  </div>`;
 }
 
 function mountProjectOnboarding(container) {
-  mountOnboarding(container, { showSample: !workspace, onCreate: (next, page) => {
+  mountOnboarding(container, { onCreate: (next, page) => {
     setWorkspace(next, true, page);
     if (dialog.open) dialog.close();
     tell(page === "resume" ? "지원 프로젝트를 만들고 선택한 이력서 항목을 채웠습니다." :
@@ -1412,15 +1426,26 @@ function writerPage() {
     <input type="checkbox" data-fact="${esc(fact.id)}" ${draft.factIds.includes(fact.id) ? "checked" : ""}>
     <span><strong>${esc(fact.text)}</strong><small>${esc(fact.source)}</small></span>
     </label></li>`).join("");
+  const number = String(activeQuestions(workspace).indexOf(q) + 1).padStart(2, "0");
   return `<div class="writer-workspace">
       <section class="writer-editor">
         <header class="writer-question">
-          <div class="row-between"><h2 class="writer-title">${esc(questionHeading(q))}</h2>
-            ${button("복붙 모드", "paste-draft", "secondary", generating())}</div>
-          ${q.title.length > 28 ? `<p>${esc(q.title)}</p>` : ""}
+          <div class="writer-toolbar">
+            <span class="page-number" aria-hidden="true">${number}</span>
+            <button type="button" data-open-evidence class="writer-tool" aria-controls="writer-pane-facts">
+              <svg viewBox="0 0 24 24" class="study-icon" aria-hidden="true"><path d="m9 15 6-6m-4-3 2-2a5 5 0 0 1 7 7l-3 3m-4 4-2 2a5 5 0 0 1-7-7l3-3"/></svg>
+              근거 <span id="linked-fact-count">${draft.factIds.length}</span>건
+            </button>
+            <button type="button" class="writer-tool" data-action="paste-draft" ${generating() ? "disabled" : ""}>
+              <svg viewBox="0 0 24 24" class="study-icon" aria-hidden="true"><path d="M8 4H5v17h14V4h-3M9 11h6m-6 4h4"/><rect x="8" y="2" width="8" height="5" rx="1"/></svg>복붙 모드
+            </button>
+            <button type="button" class="writer-tool" data-focus-writing aria-pressed="false" aria-label="집중 모드" title="집중 모드 전환">
+              <svg viewBox="0 0 24 24" class="study-icon" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg><span>집중 모드</span>
+            </button>
+          </div>
+          <h2 class="writer-title"><span class="visually-hidden">문항 ${number}. </span>${esc(q.title)}</h2>
           ${roleClassificationNotice()}
         </header>
-        ${recommendedFacts(recommendQuestionFacts(workspace, q.title, requirementRows))}
         <div id="writer-proposal" hidden></div>
         <div class="writer-document">
           <div class="editor-mirror" aria-hidden="true"></div>
@@ -1430,18 +1455,19 @@ function writerPage() {
       </section>
       <aside class="writer-inspector" aria-label="문항 인스펙터">
         <div class="writer-inspector-tabs" role="tablist" aria-label="문항 보기">
-          <button type="button" id="writer-tab-review" role="tab" aria-selected="true" aria-controls="writer-pane-review">AI 검사</button>
+          <button type="button" id="writer-tab-review" role="tab" aria-selected="true" aria-controls="writer-pane-review">문장 검토</button>
           <button type="button" id="writer-tab-research" role="tab" aria-selected="false" tabindex="-1" aria-controls="writer-pane-research">공고 매칭</button>
           <button type="button" id="writer-tab-committee" role="tab" aria-selected="false" tabindex="-1" aria-controls="writer-pane-committee">심사 위원</button>
         </div>
         <section class="writer-inspector-pane" id="writer-pane-review" role="tabpanel" aria-labelledby="writer-tab-review">
-          <div class="writer-metrics" aria-label="AI 탐지율과 구체성"></div>
-          ${writingGuide(q)}
-          <div class="writer-findings-head"><h2 id="writer-inspector-title" tabindex="-1">지적 사항</h2></div>
+          <div class="writer-findings-head"><h2 id="writer-inspector-title" tabindex="-1">검토할 표현</h2><span data-issue-count></span></div>
           <ol class="writer-findings"></ol>
+          <div class="writer-metrics"></div>
+          ${writingGuide(q)}
+          ${recommendedFacts(recommendQuestionFacts(workspace, q.title, requirementRows))}
           <details class="action-details writer-questions"><summary>근거 보강 질문</summary><ul></ul></details>
           <details id="writer-pane-facts" class="writer-accessory action-details">
-            <summary>연결 근거 <span id="linked-fact-count">${draft.factIds.length}</span>건</summary>
+            <summary>연결 근거 관리</summary>
             ${evidenceRecommendations(requirementRows)}
             ${choices ? `<ul class="list-reset">${choices}</ul>` : '<p class="empty-message">원장에서 사실을 확인하면 선택할 수 있습니다.</p>'}
             <div class="actions">${button("사실 원장 열기", "to-facts", "ghost")}</div>
@@ -1470,7 +1496,33 @@ function mountWriterTabs() {
     draft.inspectorTab = tab.id;
     if (focus) tab.focus();
   }
-  tabs.forEach(tab => tab.addEventListener("click", () => select(tab)));
+  for (const tab of tabs) tab.addEventListener("click", () => select(tab));
+  const editor = stage.querySelector("#answer");
+  const container = stage.querySelector(".writer-workspace");
+  const focusButton = container.querySelector("[data-focus-writing]");
+  function setFocusMode(active) {
+    container.classList.toggle("is-focused", active);
+    focusButton.setAttribute("aria-pressed", String(active));
+    focusButton.querySelector("span").textContent = active ? "집중 해제" : "집중 모드";
+    focusButton.title = active ? "집중 모드 해제 (Esc)" : "집중 모드 전환";
+  }
+  focusButton.addEventListener("click", () => {
+    setFocusMode(!container.classList.contains("is-focused"));
+    if (!editor.closest("[hidden]")) editor.focus({ preventScroll: true });
+  });
+  container.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !event.isComposing && container.classList.contains("is-focused")) {
+      setFocusMode(false);
+    }
+  });
+  container.querySelector("[data-open-evidence]").addEventListener("click", () => {
+    setFocusMode(false);
+    select(tabs[0]);
+    const facts = stage.querySelector("#writer-pane-facts");
+    facts.open = true;
+    facts.querySelector("summary").focus({ preventScroll: true });
+    facts.scrollIntoView({ block: "nearest" });
+  });
   tablist.addEventListener("keydown", event => {
     const index = tabs.indexOf(event.target);
     if (index < 0) return;
@@ -1588,7 +1640,8 @@ function updateEditor() {
     q.rule.maxBytes && `${bytes} / ${q.rule.maxBytes}바이트 (${esc(q.rule.byteEncoding || "utf-8")})`,
     q.rule.maxLines && `${counts.lines} / ${q.rule.maxLines}줄`,
   ].filter(Boolean);
-  stage.querySelector("#counter").innerHTML = `<strong class="count-line" data-level="${esc(counts.status)}">${counts.chars} / ${q.limit}자</strong>
+  stage.querySelector("#counter").innerHTML = `<progress class="writer-length" aria-label="답변 글자 수" max="${q.limit}" value="${counts.chars}"></progress>
+    <strong class="count-line" data-level="${esc(counts.status)}">${counts.chars} / ${q.limit}자</strong>
     <span>${counts.status === "ok" ? (q.rule.includeSpaces === false ? "공백 제외" : "공백 포함") : statusLabel[counts.status]}</span>
     ${otherLimits.map(limit => `<span>${limit}</span>`).join("")}
     ${counts.violations.map(message => `<span class="visually-hidden">${esc(message)}</span>`).join("")}`;
@@ -1617,7 +1670,9 @@ function setEditorLocks(q) {
   const selected = new Set(draftOf(q).factIds);
   for (const recommendation of stage.querySelectorAll("[data-recommended-fact]")) {
     recommendation.disabled = lock;
-    recommendation.setAttribute("aria-pressed", String(selected.has(recommendation.dataset.recommendedFact)));
+    const linked = selected.has(recommendation.dataset.recommendedFact);
+    recommendation.setAttribute("aria-pressed", String(linked));
+    recommendation.textContent = linked ? "연결 해제" : "근거 연결";
   }
   const controller = loops.get(q.id)?.controller;
   const stale = controller?.conflict || controller?.missing;
@@ -2180,7 +2235,10 @@ async function handleAction(action) {
       if (workspace) openDialog("새 지원 프로젝트", `<details class="action-details">
         <summary>이력서 PDF와 공고로 시작</summary><div data-project-onboarding></div>
       </details>${createProjectForm()}`, modal => mountProjectOnboarding(modal.querySelector("[data-project-onboarding]")));
-      else stage.querySelector('#create-form [name="company"]').focus();
+      else {
+        stage.querySelector("#start-manual").checked = true;
+        stage.querySelector('#create-form [name="company"]').focus();
+      }
       break;
     case "to-facts": goto("facts"); break;
     case "to-writer": goto("writer"); break;
@@ -2642,6 +2700,15 @@ if (desktopMode) {
   const desktopLoad = loadDesktopSession().then(() => {
     if (!workspace) render();
     document.body.inert = false;
+    // WebView2 moves focus to the first link when WinForms reveals the view.
+    // Clear only that initial focus. Tab must still reach the skip link first.
+    const skip = document.querySelector(".skip-link");
+    const initialFocus = new AbortController();
+    const options = { once: true, signal: initialFocus.signal };
+    skip.addEventListener("focus", () => skip.blur(), options);
+    for (const event of ["keydown", "pointerdown"]) {
+      document.addEventListener(event, () => initialFocus.abort(), options);
+    }
     // WinForms keeps WebView2 hidden until this message. Hidden views can
     // throttle both animation frames and timers even after the DOM is ready.
     publishDesktopTitle(true);

@@ -24,9 +24,10 @@
   <div class="app-shell">
     <header class="topbar">
       <div class="shell-brand">
-        <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path fill="#18181b" d="M12 1.5 22 7v10l-10 5.5L2 17V7z"/>
-          <path fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M15.5 8h-4a4 4 0 1 0 2.8 6.85L18 11m-6 1 2 2"/>
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+          <path fill="currentColor" d="M2 5q8 0 13 4v20Q10 25 2 25zm28 0q-8 0-13 4v20q5-4 13-4z"/>
+          <path fill="none" stroke="#fffefa" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="m9 15 5 5L25 9"/>
+          <path fill="#b7833d" d="M22 2h4v6l-2-1.5L22 8z"/>
         </svg>
         <span>CareerProof</span>
       </div>
@@ -37,7 +38,7 @@
       </div>
       <button id="command-open" type="button" class="command-trigger" aria-haspopup="dialog" aria-labelledby="command-label command-shortcut">
         <svg class="shell-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
-        <span id="command-label">검색 또는 명령어 입력</span>
+        <span id="command-label">빠른 검색</span>
         <kbd id="command-shortcut">Ctrl K</kbd>
       </button>
       <div id="topbar-actions" class="topbar-actions"></div>
@@ -79,7 +80,7 @@
         </div>
       </details>
       <nav id="navigation" aria-label="작업 메뉴">
-        <span class="sidebar-section-label">참고 자료</span>
+        <span class="sidebar-section-label">지원 도구</span>
         <div class="nav-group">
           <button type="button" data-nav="writer" class="nav-link">
             <svg class="shell-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -107,7 +108,7 @@
               <path d="M22 13a18.15 18.15 0 0 1-20 0"/>
               <rect width="20" height="14" x="2" y="6" rx="2"/>
             </svg>
-            공고 원문
+            공고 매칭
           </button>
           <button type="button" data-nav="committee" class="nav-link">
             <svg class="shell-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">

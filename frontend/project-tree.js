@@ -66,7 +66,7 @@ export function mountProjectTree(container, options) {
     label.querySelector(".project-tree-folder-label span").textContent = company;
     const roleLabel = label.querySelector("small");
     roleLabel.textContent = role;
-    roleLabel.hidden = !projects.some(other => other !== project && other.workspace.company === company);
+    roleLabel.hidden = !role;
 
     const children = document.createElement("ul");
     children.className = "project-tree-questions";

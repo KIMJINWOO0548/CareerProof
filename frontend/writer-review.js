@@ -60,7 +60,8 @@ export function mountWriterReview(stage, workspace, question, draft, onShowEdito
   const mirror = stage.querySelector(".editor-mirror");
   const metrics = stage.querySelector(".writer-metrics");
   const list = stage.querySelector(".writer-findings");
-  const dismissed = draft.dismissedFindings ??= new Set();
+  draft.dismissedFindings ??= new Set();
+  const dismissed = draft.dismissedFindings;
   let cursor = null;
   let issues = [];
   let composing = false;
@@ -71,8 +72,13 @@ export function mountWriterReview(stage, workspace, question, draft, onShowEdito
       (workspace.externalReviews ?? []).findLast(entry =>
         entry.kind === "ai_detection" && entry.questionId === question.id && entry.revisionId === question.headRevisionId);
     const specificity = score.abstain ? null : score.axes.specificity_deficit;
-    metrics.innerHTML = `<div><span>AI 탐지율</span><strong>${external ? `${external.score}<small>%</small>` : "—"}</strong><small>${external ? escapeHTML(external.provider) : "외부 평가 미기록"}</small></div>
-      <div><span>구체성</span><strong>${specificity === null ? "—" : `${40 - specificity}<small> / 40</small>`}</strong><small>${specificity === null ? "지표 산출 보류" : "연결된 사실 기준"}</small></div>`;
+    const canScore = ["self_intro", "career_desc"].includes(question.kind);
+    const detail = specificity === null
+      ? (canScore ? "<small>구체성 점수는 300자부터 표시합니다.</small>" : "")
+      : `<div>구체성 <strong>${40 - specificity} / 40</strong><small>연결된 사실 기준</small></div>`;
+    metrics.innerHTML = detail + (external
+      ? `<div>AI 탐지율 <strong>${external.score}%</strong><small>${escapeHTML(external.provider)}</small></div>`
+      : "");
   }
 
   function underline() {
@@ -96,7 +102,7 @@ export function mountWriterReview(stage, workspace, question, draft, onShowEdito
     if (!issue) return;
     cursor = issue.id;
     const cards = [...list.querySelectorAll(".writer-finding")];
-    cards.forEach((card, i) => card.classList.toggle("is-selected", i === index));
+    cards.forEach((card, i) => { card.classList.toggle("is-selected", i === index); });
     if (move) {
       onShowEditor();
       highlightAnswer(editor, issue.start, issue.end);
@@ -114,6 +120,7 @@ export function mountWriterReview(stage, workspace, question, draft, onShowEdito
     const score = scoreText(editor.value, { kind: question.kind, facts });
     updateMetrics(score);
     issues = writingIssues(editor.value, score, facts).filter(issue => !dismissed.has(issue.id));
+    stage.querySelector("[data-issue-count]").textContent = issues.length ? `${issues.length}건` : "";
     underline();
     list.innerHTML = issues.length ? issues.map((issue, i) => `
       <li class="writer-finding${cursor === issue.id ? " is-selected" : ""}" data-finding-card="${i}">
@@ -126,7 +133,9 @@ export function mountWriterReview(stage, workspace, question, draft, onShowEdito
           <button class="btn ghost" type="button" data-ignore="${i}">무시</button></div>
         ${issue.replacement === null ? "" : '<small>문장 첫 접속어를 삭제합니다.</small>'}
       </li>`).join("")
-      : `<li class="writer-empty">${editor.value.trim() ? "표시할 지적 사항이 없습니다." : "답변을 입력하면 점검 결과가 표시됩니다."}</li>`;
+      : `<li class="writer-empty">${editor.value.trim()
+        ? '<svg viewBox="0 0 24 24" class="study-icon" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>지금 표시할 수정 제안이 없습니다.'
+        : "답변을 입력하면 점검 결과가 표시됩니다."}</li>`;
     const questions = stage.querySelector(".writer-questions");
     questions.hidden = !editor.value.trim() || !score.questions.length;
     questions.querySelector("ul").innerHTML = score.questions.map(question => `<li>${escapeHTML(question)}</li>`).join("");

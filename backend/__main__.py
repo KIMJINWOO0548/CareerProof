@@ -30,6 +30,7 @@ ASSETS = {
     "/index.html": ("frontend/index.html", "text/html"),
     "/design.css": ("docs/ui/style.css", "text/css"),
     "/app.css": ("frontend/app.css", "text/css"),
+    "/study.webp": ("frontend/study.webp", "image/webp"),
     "/onboarding.css": ("frontend/onboarding.css", "text/css"),
     "/facts.css": ("frontend/facts.css", "text/css"),
     "/facts-ui.js": ("frontend/facts-ui.js", "text/javascript"),

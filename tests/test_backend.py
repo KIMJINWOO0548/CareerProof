@@ -361,7 +361,7 @@ class LocalHTTPTests(unittest.TestCase):
             ("/demo.js", "text/javascript"), ("/remote-runs.js", "text/javascript"),
             ("/research-ui.js", "text/javascript"), ("/research.js", "text/javascript"),
             ("/style-tools.js", "text/javascript"), ("/review.css", "text/css"),
-            ("/research.css", "text/css"),
+            ("/research.css", "text/css"), ("/study.webp", "image/webp"),
         ]:
             with self.subTest(path=path):
                 status, headers, body = self.request("GET", path)
