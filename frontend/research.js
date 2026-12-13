@@ -41,11 +41,11 @@ const TECHNOLOGIES = [
   ["Spring MVC", /\bspring\s+mvc\b|스프링\s*mvc/iu], ["Java", /\bjava\b|자바(?!\s*스크립트)/iu],
   ["JUnit", /\bjunit\b|제이\s*유닛/iu],
   ["Node.js", /\bnode[.\s-]?js\b|노드\s*제이에스/iu], ["Kotlin", /\bkotlin\b|코틀린/iu],
-  ["Android", /\bandroid\b|안드로이드/iu], ["Swift", /\bSwift\b|스위프트/u], ["SwiftUI", /\bswiftui\b/iu], ["iOS", /\bios\b/iu],
+  ["Android", /\bandroid\b|안드로이드/iu], ["Swift", /\bSwift\b|스위프트/u], ["SwiftUI", /\bswiftui\b/iu], ["iOS", /\bios\b|아이폰(?:용)?\s*.{0,12}앱/iu],
   ["OAuth 2.0", /\boauth\s*2(?:\.0)?\b(?!\.\d)/iu], ["OAuth", /\boauth\b(?!\s*\d)/iu], ["JWT", /\bjwt\b|json web token/iu],
   ["AWS S3", /\bs3\b|amazon simple storage service/iu], ["AWS Lambda", /\b(?:AWS\s+Lambda|Lambda)\b|람다\s*(?:함수|서비스)/u],
   ["AWS", /\baws\b(?!\s+(?:s3|lambda)\b)|\bamazon web services\b/iu], ["EC2", /\bec2\b/iu],
-  ["Airflow", /\bairflow\b|에어플로우/iu],
+  ["Airflow", /\bairflow\b|에어플로(?:우)?(?=로|를|에|의|\s|$)/iu],
   ["GitHub Actions", /\bgithub\s+actions\b|깃허브\s*액션/iu], ["LLM", /\bllms?\b|large language models?|대규모\s*언어\s*모델/iu],
   ["RAG", /\bRAG\b|retrieval[- ]augmented generation|검색\s*(?:증강|보강)\s*생성/u], ["추천 모델", /추천\s*모델|recommender models?/iu],
   ["Terraform", /\bterraform\b|테라폼/iu], ["Go", /\bgolang\b|\bGo(?=로|를|언어|\s+(?:HTTP|API|code|language|service|서버|핸들러|개발|경험)|$)|고\s*언어/u],
@@ -284,7 +284,7 @@ export function parseJobDescription(text, source = "jd", { includeDuplicates = f
     const relevantSection = section === "required" || section === "preferred";
     if (!relevantSection && !/(?:필수|우대|경험|역량|능력|가능|숙련|이해|개발|구현)/u.test(value)) continue;
     const terms = requirementTerms(value);
-    if (!terms.length && !relevantSection) continue;
+    if (!terms.length && !relevantSection && !WORK_TOPICS.some(([, pattern]) => pattern.test(value))) continue;
     const priority = section === "preferred" || (!relevantSection && /우대/u.test(value)) ? "preferred" : "required";
     const identity = `${priority}:${value.normalize("NFKC").toLowerCase().replace(/[\s.,·]/gu, "")}`;
     if ((!includeDuplicates && known.has(identity)) || value.length < 3) continue;
@@ -310,6 +310,7 @@ const DONE = /했|하였|되었|됐|낮췄|만들었|넣었|줄였|줄었|맡았
 
 function actionIssue(text, sharedCompletion = false) {
   const actionText = text.replace(/(?:실행|조회|쿼리)\s*계획(?!(?:서|을?\s*수립))/gu, "실행 정보")
+    .replace(/문제가\s*생기지\s*않았는지(?=.{0,32}(?:테스트|검증).{0,24}확인했)/gu, "문제 여부")
     .replace(/(?:되지|하지)\s*않는\s*(?:문제|오류|현상)(?:을|를)\s*(?:해결|수정)하기\s*위해(?=.{0,96}(?:수정|변경|추가|교체|조정)(?:했|하였))/gu, " 문제 해결 ")
     .replace(/중복\s*(?:증가|발생)하지\s*않(?:는지|는\s*것을)\s*(?=(?:검증|확인)(?:했|하였))/gu, "중복 방지 ");
   const blocked = BLOCKED_ACTIONS.find(([, pattern]) => pattern.test(actionText));
@@ -466,7 +467,7 @@ const CONDITIONS = [
   ["업로드 이벤트 연동", /업로드\s*이벤트|객체\s*생성\s*이벤트|\bObjectCreated\b/iu,
     /업로드.{0,22}(?:이벤트|알림|트리거).{0,25}(?:호출|실행|시작|연결했)|(?:이벤트\s*알림|이벤트\s*트리거).{0,30}(?:업로드|파일).{0,24}(?:호출|실행|시작)|\bObjectCreated\b.{0,25}(?:호출|실행|시작)/iu],
   ["비동기 흐름", /비동기/u, /비동기|이벤트\s*(?:알림|트리거).{0,25}(?:실행|호출)/u],
-  ["캐시 적용", /캐시.{0,14}(?:적용|구현|구성|설계)|캐싱/u, /캐시.{0,16}(?:적용|구현|구성|설계|추가)\s*(?:해|했|하[고였며여]|함|완료)|캐싱(?:했|해|하[고였여])/u],
+  ["캐시 적용", /캐시.{0,14}(?:적용|구현|구성|설계)|캐싱/u, /캐시.{0,16}(?:적용|구현|구성|설계|추가)\s*(?:해|했|하[고였며여]|함|완료)|캐싱(?:했|해|하[고였여])|저장.{0,16}(?:같은|동일).{0,8}요청.{0,20}(?:DB|데이터베이스)\s*조회\s*없이.{0,20}반환/iu],
   ["세션 저장", /세션\s*(?:저장(?:소)?|보관|스토어)|\bsession\s+stor(?:e|age)\b/iu,
     /세션(?:을|를)?\s*(?:저장(?:소)?|보관|스토어)|\bsession\s+stor(?:e|age)\b/iu],
   ["테넌트 범위 유일성", /(?:테넌트|\btenant(?:_id)?\b).{0,36}(?:복합|유일|유니크|중복\s*방지|\bunique(?:ness)?\b)|(?:복합|유일|유니크|\bunique(?:ness)?\b).{0,28}(?:테넌트|\btenant(?:_id)?\b)/iu,
@@ -510,6 +511,12 @@ const CONDITIONS = [
   ["모델 학습", /모델을?\s*(?:직접\s*)?학습/u, /모델을?\s*(?:직접\s*)?학습(?:했|해|하[고였여]|한\s*(?:뒤|후)|시켰|시켜|을\s*완료)/u],
   ["모델 서빙", /서빙/u, /서빙/u],
   ["테스트", /테스트|\btests?(?:ing)?\b/iu, /테스트|시험|\btests?(?:ing|ed)?\b/iu],
+  ["CI 연동", /\bCI\b(?:에|와)?\s*(?:통합|연동|연결)/iu,
+    /\bCI\b(?:에|와)?\s*(?:통합|연동|연결)(?:했|해|하였)|(?:CI|워크플로).{0,28}테스트.{0,12}실행(?:하도록|되도록).{0,15}(?:구성|설정)했/iu],
+  ["회귀", /회귀\s*테스트/u, /회귀\s*테스트.{0,20}(?:수행|실행)|(?:기존|이전)\s*테스트.{0,20}(?:다시|재)\s*실행/u],
+  ["배포 전", /(?:릴리스|배포)\s*전.{0,18}테스트/u, /(?:릴리스|배포)(?:하기)?\s*전.{0,60}테스트/u],
+  ["배치 자동화", /배치\s*(?:작업)?\s*자동화/u,
+    /(?:배치|\bDAG\b).{0,48}자동(?:화|으로).{0,40}(?:했|하였|개발|배포|설정)|(?:배치|\bDAG\b).{0,30}매(?:일|주|월).{0,36}실행하도록/iu],
   ["테스트 자동화", /테스트(?:를)?\s*자동화|자동화\s*테스트/u,
     /테스트(?:를)?\s*자동화(?:했|하[고였여]|해|를?\s*완료)|자동화\s*테스트(?:를)?.{0,20}(?:작성|구현|개발)(?:했|하[고였여]|해)|(?:마다|자동으로|자동\s*실행).{0,32}테스트.{0,10}실행(?:하도록|되도록).{0,40}(?:작성|구성|구축|설정)(?:했|하였)|\bautomated\s+(?:unit\s+)?tests?\b/iu],
   ["타임아웃 검증", /(?:타임\s*아웃|\btimeout\b).{0,28}(?:검증|테스트|시험)/iu,
@@ -619,7 +626,7 @@ function indexEvidence(item, { cache, candidates }) {
     literals = partRanges(item.text).map(([start, end, sharedIssue]) => {
       const text = item.text.slice(start, end);
       const issue = sharedIssue ?? actionIssue(text);
-      const terms = termsIn(text);
+      const terms = termsIn(text).filter(term => !GENERIC_TERMS.has(term) || !/학습\s*목표/u.test(text));
       if (candidates.size) {
         for (const [token] of text.normalize("NFKC").matchAll(/[\w+#]+(?:[.-][\w+#]+)*/gu)) {
           const candidate = candidates.get(token.toLowerCase());
@@ -636,6 +643,7 @@ function indexEvidence(item, { cache, candidates }) {
       }
       previousEndpoint = endpoint;
       const conditions = issue ? [] : CONDITIONS.filter(([, , evidence]) => evidence.test(text)).map(([label]) => label);
+      if (conditions.includes("성능 개선") && !terms.includes("성능")) terms.push("성능");
       if (!issue && !conditions.includes("개발·구현") && IMPLEMENTED_BEHAVIOR.some(pattern => pattern.test(text))) {
         conditions.push("개발·구현");
       }
@@ -874,6 +882,151 @@ function bestBranch(branches, groupIndex, unasserted) {
       a.missingTerms.length - b.missingTerms.length || a.missingConditions.length - b.missingConditions.length)[0] ?? assessed[0];
 }
 
+// Work without a named technology is indexed by business object. Every
+// requested action and qualifier must be supported in the same statement.
+// Each entry defines a posting phrase and, optionally, its evidence aliases.
+const WORK_TOPICS = [
+  ["급여", /급여|임금|월급/u],
+  ["손익", /손익|영업이익/u],
+  ["인보이스", /인보이스|상업\s*송장|\binvoice\b/iu],
+  ["패킹리스트", /패킹\s*리스트|포장\s*명세서|\bpacking list\b/iu],
+  ["이메일", /이?메일|\be-?mail\b/iu],
+  ["신규 입사자", /신입\s*사원|신규\s*입사자|온보딩/u],
+  ["예산", /예산|광고비/u],
+  ["물류센터", /물류\s*센터|물류\s*창고/u],
+  ["고객 상담", /고객.{0,10}(?:상담|문의)|교환.{0,12}환불\s*문의/u],
+  ["스프레드시트", /구글\s*스프레드시트|\bgoogle\s+sheets\b/iu],
+  ["피벗 테이블", /피벗\s*테이블|\bpivot\s*table\b/iu],
+  ["대시보드", /대시보드|\bdashboard\b/iu],
+  ["접근성", /접근성/u, /접근성|스크린\s*리더|키보드.{0,35}탭\s*이동/u],
+  ["푸시 알림", /푸시\s*알림|\bpush notifications?\b/iu],
+  ["고객사", /고객사|기업\s*고객|\bb2b\b/iu],
+  ["재구매율", /재구매율|반복\s*구매율/u, /재구매율|(?:다시|반복).{0,8}(?:주문|구매).{0,14}비율/u],
+  ["통역", /통역/u],
+  ["기술 문서", /기술\s*문서|개발\s*매뉴얼|(?:연동|기술|개발)\s*가이드/u],
+  ["경비 증빙", /경비|비용\s*청구서|영수증/u],
+  ["결측값", /결측(?:치|값)|누락\s*값/u],
+  ["중복 데이터", /중복.{0,8}(?:데이터|행|레코드)/u],
+  ["외주", /외주|외부\s*개발사/u],
+  ["제안서", /제안서/u],
+  ["면접", /면접/u],
+  ["고객 여정", /고객\s*여정/u, /고객\s*여정|유입.{0,18}결제.{0,18}(?:단계|이탈)/u],
+  ["추천 시스템", /추천\s*(?:시스템|알고리즘)/u],
+];
+const WORK_ACTIONS = [
+  ["정산", /정산/u, /정산(?:했|하였|하고|해|을\s*완료)|계산.{0,40}(?:지급액|급여).{0,12}확정/u],
+  ["분석", /분석(?!용)/u, /분석(?:했|하였|해|하고)|(?:비율|수치|지표).{0,12}비교(?:했|하였|해)/u],
+  ["보고", /보고(?!서)/u, /보고(?:했|하였|하고|드렸|를\s*완료)/u],
+  ["일정 관리", /일정\s*관리/u, /(?:일정|납기).{0,10}(?:관리|조정|변경)(?:했|하였|하고|해)/u],
+  ["작성", /작성/u, /작성(?:했|하였|하고|해)|기안했/u],
+  ["기획", /기획|설계/u, /(?:기획|설계)(?:했|하였|하고|해)/u],
+  ["운영", /운영/u, /(?:운영|진행|관리)(?:했|하였|하고|해)/u],
+  ["예산 편성", /편성/u, /편성(?:했|하였|하고|해)|예산안.{0,10}작성/u],
+  ["집행", /집행/u, /집행(?:했|하였|하고|해)/u],
+  ["상담", /고객\s*상담/u, /상담.{0,16}(?:담당|진행|수행|했)|문의.{0,12}처리/u],
+  ["교육", /교육/u, /교육(?:했|하였|하고|해)|교육.{0,32}(?:진행|실시)(?:했|하였)/u],
+  ["제작·구현", /제작|구현|개발/u, /(?:제작|구현|개발)(?:했|하였|하고|해)|만들었/u],
+  ["활용", /활용/u, /활용(?:했|하였|해)|(?:집계|분석|산출|계산)했/u],
+  ["자동화", /자동화/u, /자동화(?:했|하였|하고|해)/u],
+  ["개선", /개선/u, /(?:개선|수정|보완|연결)(?:했|하고|해)/u],
+  ["검토", /검토/u, /(?:검토|대조|확인)(?:했|하고|해)/u],
+  ["반려", /반려/u, /반려(?:했|하고|해)|돌려보냈/u],
+  ["번역", /번역/u, /번역(?:했|해|하고)|(?:어|말)로\s*옮(?:겼|겨)/u],
+  ["통역", /통역/u, /통역(?:했|하였|하고|해)/u],
+  ["배포", /배포/u, /배포(?:했|완료|하고|해)/u],
+  ["발표", /발표/u, /발표(?:했|하였|하고|해)/u],
+  ["협상", /협상/u, /협상(?:했|하였|하고|해)/u],
+];
+const WORK_QUALIFIERS = [
+  ["월별", /매월|월별|월\s*\d/u, /매월|월별|매달|월평균|월\s*(?:주문|처리|\d)/u],
+  ["연간", /연간|매년|연별/u, /연간|매년|연별|연초/u],
+  ["경영진", /경영진|임원/u, /(?:경영진|임원|대표이사)(?:에게|께|에|진에게).{0,20}보고/u],
+  ["영문", /영문|영어/u],
+  ["비즈니스", /비즈니스|업무용/u, /비즈니스|업무용|바이어|고객|협력사|거래처|납기|발주|계약/u],
+  ["공공기관", /공공기관|지자체|정부/u],
+  ["입찰", /입찰/u],
+  ["영어 → 한국어", /영어에서\s*한국어/u, /(?:영어|영문).{0,40}(?:한국어|우리말|국문)로/u],
+  ["일본어", /일본어|일문/u],
+  ["순차 통역", /순차\s*통역/u, /순차\s*통역|발언.{0,16}(?:마칠|끝날|이후)/u],
+  ["마케팅", /마케팅|광고/u],
+  ["주문", /주문/u],
+  ["이탈", /이탈/u],
+  ["계약서", /계약서/u],
+  ["오프라인 매장", /오프라인\s*매장/u],
+  ["전자상거래", /전자상거래|온라인몰|쇼핑몰|자사몰/u],
+  ["SaaS", /\bSaaS\b/iu, /\bSaaS\b|구독형.{0,12}클라우드/iu],
+  ["모바일 앱", /모바일\s*앱/u, /(?:모바일|안드로이드|아이폰|iOS|Android)\s*앱/iu],
+  ["엑셀", /엑셀|\bExcel\b/iu],
+  ["Tableau", /\bTableau\b|태블로/iu],
+  ["Power BI", /\bPower\s*BI\b/iu],
+];
+
+function workCriteria(text, rules) {
+  return rules.filter(([, request]) => request.test(text)).map(([label, request, evidence]) =>
+    ({ label, pattern: evidence ?? request }));
+}
+
+function workThreshold(text) {
+  const match = /(\d[\d,]*)\s*(만|천)?\s*(건|년|개월)\s*이상/u.exec(text);
+  if (!match) return null;
+  const amount = ([, value, scale, unit]) => Number(value.replaceAll(",", "")) *
+    (scale === "만" ? 10000 : scale === "천" ? 1000 : unit === "년" ? 12 : 1);
+  const count = match[3] === "건";
+  return { label: match[0], pattern: { test: evidence => {
+    const result = count ? /(\d[\d,]*)\s*(만|천)?\s*(건)/u.exec(evidence)
+      : /(\d+)\s*(만|천)?(년|개월)(?:\s*(\d+)개월)?/u.exec(evidence);
+    return result && amount(result) + Number(result[4] ?? 0) >= amount(match);
+  } } };
+}
+
+function workEvidence(requirement, indexed) {
+  const { text, terms } = requirement;
+  if (terms.some(term => !/^(?:Tableau|Excel)$/iu.test(term))) return null;
+  const topics = workCriteria(text, WORK_TOPICS);
+  if (!topics.length) return null;
+  const actions = workCriteria(text, WORK_ACTIONS);
+  const criteria = [...topics, ...actions, ...workCriteria(text, WORK_QUALIFIERS)];
+  const minimum = workThreshold(text);
+  if (minimum) criteria.push(minimum);
+  const manualConditions = [];
+  if (!actions.length || ALTERNATIVE.test(text)) manualConditions.push("업무 수행 범위");
+  if (/주도|총괄|책임자|초과|이하|미만/u.test(text) || (!minimum && /\d/u.test(text.replace(/\bb2b\b/iu, "")))) {
+    manualConditions.push("업무 범위·수치");
+  }
+  let missingConditions = criteria.map(rule => rule.label);
+  const matches = [];
+  for (const { clauses } of indexed) {
+    let best = null;
+    for (const clause of clauses) {
+      const evidence = clause.item.text.slice(clause.start, clause.end);
+      // A completed proposal document can prove authorship, never the
+      // implementation of the proposed work.
+      const issue = clause.issue === "계획·학습 단계" && /제안서/u.test(text) ?
+        actionIssue(evidence.replaceAll("제안서", "문서")) : clause.issue;
+      if (["타인 수행", "부정 표현", "계획·학습 단계", "개인 역할 확인 필요"].includes(issue)) continue;
+      const matchedTerms = topics.filter(rule => rule.pattern.test(evidence)).map(rule => rule.label);
+      if (!matchedTerms.length) continue;
+      const performed = !issue || (issue === "기술 언급" && DONE.test(evidence));
+      const absent = criteria.filter(rule => !rule.pattern.test(evidence)).map(rule => rule.label);
+      if (!absent.length && topics.length > 1 && actions.length === 1) {
+        const parts = evidence.split(/(?<=하고|했으며|했고|받고)\s+/u);
+        if (topics.some(topic => !parts.some(part => topic.pattern.test(part) && actions[0].pattern.test(part)))) {
+          absent.push("각 대상의 " + actions[0].label);
+        }
+      }
+      if (performed && absent.length < missingConditions.length) missingConditions = absent;
+      const strong = performed && !absent.length && !manualConditions.length;
+      if (best && !strong) continue;
+      const span = evidenceSpan(clause);
+      best = { ...clause.item, span, matchedTerms, strong, strongTerms: strong ? matchedTerms : [],
+        supportingSpans: strong ? [span] : [], detail: strong ? "업무 대상과 수행 조건 확인" : issue || "관련 업무 · 조건 확인 필요" };
+    }
+    if (best) matches.push(best);
+  }
+  return { terms: topics.map(rule => rule.label), matches, supported: matches.some(match => match.strong),
+    missingConditions, manualConditions, conditions: [], missingTerms: [] };
+}
+
 export function matchRequirements(workspace, requirements = parseJobDescription(workspace.research?.jdText ?? "").requirements) {
   const evidence = workspace.facts.map(fact => ({
     text: fact.text, source: fact.source, factId: fact.id, verified: fact.verified && Boolean(fact.source.trim()),
@@ -910,9 +1063,10 @@ export function matchRequirements(workspace, requirements = parseJobDescription(
   const factsById = new Map(evidence.filter(item => item.verified).map(item => [item.factId, item]));
 
   return requirements.map(requirement => {
-    const terms = matchingTerms(requirement.terms);
+    const work = workEvidence(requirement, indexed);
+    const terms = work?.terms ?? matchingTerms(requirement.terms);
     const parts = requirement.text.split(/(?<=경험|경력|역량)(?:과|와|\s+및)\s*/u).flatMap(splitTasks);
-    const checks = parts.map(part => {
+    const checks = work ? [work] : parts.map(part => {
       const partTerms = parts.length === 1 ? terms : matchingTerms(requirementTerms(part));
       const branches = requirementBranches({ text: part }, partTerms);
       const check = bestBranch(branches, groupIndex, unasserted);
@@ -935,7 +1089,7 @@ export function matchRequirements(workspace, requirements = parseJobDescription(
     const relevantEvidence = new Set(rowsForTerms(terms, evidenceIndex));
     for (const proof of contextProofs) relevantEvidence.add(sections.get(proof));
 
-    const matches = [...relevantEvidence].sort((a, b) => a.order - b.order).flatMap(({ clauses, terms: mentioned }) => {
+    const matches = work?.matches ?? [...relevantEvidence].sort((a, b) => a.order - b.order).flatMap(({ clauses, terms: mentioned }) => {
       const matchedTerms = terms.filter(term => mentioned.has(term));
       const candidates = clauses.filter(clause => matchedTerms.some(term => clause.terms.includes(term)) || contextProofs.has(clause));
       if (!candidates.length) return [];
