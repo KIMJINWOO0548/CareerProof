@@ -125,7 +125,7 @@ export function mountResume(stage, rawProfile, { draft, onDraftChange, onSave })
     return { key, section, scope, rows: scope.querySelector(".resume-rows"), add: scope.querySelector("[data-resume-add]") };
   });
   const showDraft = edited => {
-    status.textContent = edited ? "편집 내용이 이 프로젝트에 보존됩니다." : "";
+    status.textContent = edited ? "제출본에 반영하려면 ‘이력서 정보 저장’을 누르세요." : "";
     for (const button of printButtons) {
       const kind = button.dataset.resumePrint === "resume" ? "이력서" : "경력기술서";
       button.textContent = `${kind}${edited ? " 편집본" : ""} 인쇄 · PDF 저장`;

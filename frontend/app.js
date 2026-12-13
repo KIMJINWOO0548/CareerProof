@@ -46,16 +46,16 @@ const tree = document.querySelector("#project-tree");
 const commandPalette = document.querySelector("#command-palette");
 const projects = [];
 const sampleSteps = [
-  { page: "resume", label: "A4 템플릿", hint: "미리보기에서 2단형이나 한국형 표형을 골라 보세요." },
+  { page: "resume", label: "A4 템플릿", hint: "‘깔끔한 2단형’이나 ‘한국형 표형’을 골라 A4 미리보기를 비교해 보세요." },
   { page: "research", label: "공고 매칭", hint: "C++ 장비 제어 요건에 연결된 시험일지 문장을 확인하세요." },
-  { page: "writer", label: "무키 초안", hint: "복붙 모드에서 응답을 점검하고 수치 근거를 비교하세요." },
+  { page: "writer", label: "초안 검토", hint: "복붙 모드에서 답변의 시험 횟수를 시험일지와 대조해 보세요." },
   { page: "applications", label: "면접 질문", hint: "제출한 이력서와 답변에서 나온 후속 질문을 살펴보세요." },
 ];
 let sampleProject = null;
 let drafts = new Map();
 let loops = new Map();
 const recentWriter = new WeakMap();
-const titles = { writer: "문항 작성", facts: "사실 원장", research: "공고·포트폴리오", committee: "심사 위원회", resume: "이력서 · 경력기술서", applications: "지원 현황", export: "확정본 내보내기" };
+const titles = { writer: "문항 작성", facts: "사실 원장", research: "공고 매칭", committee: "심사 위원회", resume: "이력서 · 경력기술서", applications: "지원 현황", export: "확정본 내보내기" };
 let committeeView;
 let disposeResume;
 let writerReview;
@@ -549,7 +549,7 @@ function renderSampleTour() {
       ${sampleSteps.map(step => `<button type="button" class="btn ghost" data-sample-page="${step.page}"
         ${step.page === currentPage ? 'aria-current="step"' : ""}>${step.label}</button>`).join("")}
     </div><div class="sample-tour-actions">
-      ${next ? `<button type="button" class="btn primary" data-sample-page="${next.page}">다음 보기</button>` : ""}
+      ${next ? `<button type="button" class="btn primary" data-sample-page="${next.page}">다음 · ${next.label}</button>` : ""}
       <button type="button" class="btn ghost" data-sample-stop>${next ? "안내 닫기" : "둘러보기 마치기"}</button>
     </div>
     ${current >= 0 ? `<p class="metadata">${sampleSteps[current].hint}</p>` : ""}`;
@@ -1453,7 +1453,7 @@ function writerPage() {
         </div>
         <div class="writer-status"><div id="counter" class="counter-box"></div><span class="metadata" id="version-state"></span></div>
       </section>
-      <aside class="writer-inspector" aria-label="문항 인스펙터">
+      <aside class="writer-inspector" aria-label="문항 검토 도구">
         <div class="writer-inspector-tabs" role="tablist" aria-label="문항 보기">
           <button type="button" id="writer-tab-review" role="tab" aria-selected="true" aria-controls="writer-pane-review">문장 검토</button>
           <button type="button" id="writer-tab-research" role="tab" aria-selected="false" tabindex="-1" aria-controls="writer-pane-research">공고 매칭</button>
@@ -1723,7 +1723,7 @@ function exportPage() {
       <p class="description">${resume ? `${resumeTemplates[resume.template ?? "modern"]} · 경력 ${resume.experience.length}개 · 프로젝트 ${resume.projects.length}개` :
         "경력·학력·프로젝트·기술 스택을 A4 제출 문서로 구성합니다."}</p>
       ${button("이력서 · 경력기술서 열기", "to-resume", "secondary")}</section>
-      <section class="panel"><h2>전체 작업 JSON</h2>
+      <section class="panel"><h2>현재 프로젝트 JSON</h2>
       <p class="description">${desktopMode ? "프로젝트는 이 기기에 자동 저장됩니다. " : "이 탭을 닫으면 작업 내용이 사라집니다. "}사실 원장, 문항, 저장한 편집 이력과 확정본이 파일에 포함됩니다.</p>
       ${dirty ? `<p class="note">저장 전인 문항 ${dirty}개가 있습니다. 편집본을 저장하면 작업 파일을 받을 수 있습니다.</p>` : ""}
       <div class="cta-row">${button("작업 JSON 다운로드","backup","secondary",Boolean(dirty))}${button("작업 JSON 복원","restore")}</div>
@@ -1892,7 +1892,8 @@ function openPasteDraft(question, sample = false) {
   if (!question || generating()) return;
   const project = workspace;
   const facts = selectedFacts(question);
-  const sampleNext = sample ? `<div class="cta-row">${button("다음 · 면접 질문", "sample-interview", "secondary")}</div>` : "";
+  const sampleNext = sample ? `<div class="cta-row"><p>예시 답변의 13건을 시험일지에 적힌 12건으로 고친 뒤 ‘답변 점검’을 눌러 보세요.</p>
+    ${button("다음 · 면접 질문", "sample-interview", "secondary")}</div>` : "";
   openDialog("API 키 없이 초안 쓰기", sampleNext + pasteDraftMarkup, modal => {
     const initialAnswer = sample ? draftOf(question).text.replace("12건", "13건") : "";
     mountPasteDraft(modal, { question, facts, initialAnswer, charLimit: generationCharLimit(question), onApply: text => {
@@ -1901,7 +1902,7 @@ function openPasteDraft(question, sample = false) {
         return;
       }
       draftOf(question).proposal = {
-        text, factIds: selectedFacts(question).map(fact => fact.id), context: "외부 대화에서 붙여넣은 답변",
+        text, factIds: selectedFacts(question).map(fact => fact.id), context: sample ? "예시 답변" : "외부 대화에서 붙여넣은 답변",
       };
       dialog.close();
       void handleAction("apply-offer").catch(showError);

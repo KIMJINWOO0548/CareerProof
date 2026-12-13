@@ -150,7 +150,7 @@ function jobImportPanel(onApply, hasCurrentPosting) {
     }
     preview.append(grid);
     const text = node("details", null, "action-details");
-    text.append(node("summary", "가져온 전체 공고 텍스트"), node("p", posting.roleText ?? posting.text, "plain-output"));
+    text.append(node("summary", "가져온 공고 원문 보기"), node("p", posting.roleText ?? posting.text, "plain-output"));
     preview.append(text);
     if (hasCurrentPosting()) preview.append(node("p", "적용하면 이 프로젝트의 공고가 바뀝니다.", "metadata"));
     const apply = button(preview, "검토한 공고 적용", async () => {
@@ -345,7 +345,7 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
       }, roleIndex);
       if (posting.roleScope) {
         const original = node("details", null, "action-details");
-        original.append(node("summary", "가져온 전체 공고 텍스트"), node("p", posting.roleScope.rawText, "plain-output"));
+        original.append(node("summary", "공고 전체 보기"), node("p", posting.roleScope.rawText, "plain-output"));
         roleChoices.append(original);
       }
     }

@@ -456,7 +456,7 @@ export function mountApplications(stage, { projects, onSave, onOpen, onReview, s
     feedback.textContent = "PDF 지문을 비교하고 있습니다.";
     try {
       feedback.textContent = await matchesPdfFingerprint(pdf, input.files[0]) ?
-        "보관한 제출 PDF와 일치합니다." : "보관한 제출 PDF와 다릅니다.";
+        "제출 당시 기록한 PDF 지문과 일치합니다." : "제출 당시 기록한 PDF 지문과 다릅니다.";
     } catch (failure) { feedback.textContent = failure.message; }
     finally { input.disabled = false; input.value = ""; }
   });

@@ -125,13 +125,13 @@ export function mountOnboarding(container, { onCreate }) {
       <h3 id="quick-start-result-title" tabindex="-1">검토용 초안</h3>
       <dl class="quick-start-metrics">
         <div><dt>사실 후보</dt><dd data-quick-start-facts></dd></div>
-        <div><dt>공고 관련도</dt><dd data-quick-start-score></dd></div>
+        <div><dt>필수 요건 관련도</dt><dd data-quick-start-score></dd></div>
       </dl>
       <p data-quick-start-match class="metadata"></p>
       <p data-quick-start-source class="metadata"></p>
       <h4 data-quick-start-question></h4>
       <p data-quick-start-draft class="plain-output"></p>
-      <p class="metadata">원장에 담은 사실은 검토 필요 상태입니다. 원문과 본인 역할을 확인한 뒤 초안을 편집하세요.</p>
+      <p class="metadata">가져온 사실은 ‘검토 필요’로 표시됩니다. 사실 원장에서 원문과 본인의 역할을 대조한 뒤 ‘사실 확인’을 누르세요.</p>
       <details class="action-details" data-quick-start-resume-import hidden>
         <summary>이력서 양식에 추가</summary>
         <p class="metadata" data-quick-start-resume-note></p>
@@ -206,7 +206,7 @@ export function mountOnboarding(container, { onCreate }) {
     const scope = workspace.research.jobPosting?.roleScope;
     const scopeNote = scope && !scope.roles[scope.selected].text ? "직무별 요건을 찾지 못해 공통 요건만 반영했습니다. " : "";
     preview.querySelector("[data-quick-start-match]").textContent = scopeNote + (match.total ?
-      `필수 요건 ${match.total}건 중 이력서에 같은 기술어가 있는 요건 ${match.related}건 · 확인된 사실로 충족 ${match.confirmed}건` :
+      `필수 요건 ${match.total}건 중 이력서에 관련 표현이 있는 요건 ${match.related}건 · 확인한 사실로 충족한 요건 ${match.confirmed}건` :
       "공고 원문에서 필수 요건을 확인한 뒤 직접 비교하세요.");
     preview.querySelector("[data-quick-start-source]").textContent = [workspace.company, workspace.role,
       workspace.application?.deadline && `마감 ${workspace.application.deadline}`].filter(Boolean).join(" · ");

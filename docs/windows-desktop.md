@@ -3,7 +3,8 @@
 ## 실행
 
 1. [Windows x64 배포 ZIP](https://github.com/KIMJINWOO0548/CareerProof/releases/latest/download/CareerProof-win-x64.zip)을 풀고 그 안의 `CareerProof.exe`를 실행합니다.
-2. 지원서를 선택하거나 추가하면 앱 창에서 문항 작성, 사실 원장, 공고 매칭, 심사와 내보내기를 사용할 수 있습니다.
+2. 처음이라면 **샘플 데이터로 바로 보기**를 누르세요. 가상 지원서로 **A4 템플릿 → 공고 매칭 → 초안 검토 → 면접 질문**을 둘러볼 수 있습니다. [데모 영상 보기](ui/workbench-tour.mp4?raw=true)
+3. 내 지원서를 만들려면 **이력서와 공고로 시작**에서 PDF와 공고 URL을 입력하거나 **직접 입력**에서 회사명과 직무를 적으세요. [첫 답변 작성 방법](../README.md#첫-답변-작성)
 
 .NET, Python, Node.js, Poppler가 배포 폴더에 포함됩니다. 실행 파일과 함께 배포 폴더 전체를 보관하세요. Windows에 Microsoft Edge WebView2 Evergreen Runtime이 필요한 경우 Microsoft 설치 페이지에서 받을 수 있습니다. [WebView2 Runtime 다운로드](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
 
