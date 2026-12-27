@@ -97,7 +97,18 @@ foreach ($source in $popplerManifest.sources) {
     [void](Get-VerifiedArchive $source.url $source.sha256)
 }
 
-& $dotnet publish $project --configuration Release --runtime win-x64 --self-contained true --output $outputDirectory
+# Self-contained builds carry the SDK's runtime patch even on fully updated PCs.
+# Keep newer SDK defaults and override only SDKs below the .NET 10 security floor.
+$minimumRuntime = [version]'10.0.16'
+$frameworkInfo = & $dotnet msbuild $project -nologo -getItem:KnownFrameworkReference
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the SDK runtime pack versions.' }
+$references = ($frameworkInfo -join [Environment]::NewLine | ConvertFrom-Json).Items.KnownFrameworkReference
+$runtime = $references | Where-Object { $_.Identity -eq 'Microsoft.NETCore.App' -and $_.TargetFramework -eq 'net10.0' }
+$runtimeOptions = @()
+if ([version]$runtime.LatestRuntimeFrameworkVersion -lt $minimumRuntime) {
+    $runtimeOptions += "-p:RuntimeFrameworkVersion=$minimumRuntime"
+}
+& $dotnet publish $project --configuration Release --runtime win-x64 --self-contained true --output $outputDirectory @runtimeOptions
 if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed with exit code $LASTEXITCODE."
 }
@@ -106,6 +117,9 @@ $assets = Get-Content -LiteralPath (Join-Path $repo 'desktop\obj\project.assets.
 $runtimeConfig = Get-Content -LiteralPath (Join-Path $outputDirectory 'CareerProof.runtimeconfig.json') -Raw | ConvertFrom-Json
 $licensePackages = [ordered]@{}
 foreach ($framework in $runtimeConfig.runtimeOptions.includedFrameworks) {
+    if ([version]$framework.version -lt $minimumRuntime) {
+        throw "$($framework.name) $($framework.version) is below the required runtime $minimumRuntime."
+    }
     $licensePackages[$framework.name] = "$($framework.name.ToLowerInvariant()).runtime.win-x64/$($framework.version)"
 }
 $webViewPackage = $assets.libraries.Keys | Where-Object { $_ -like 'Microsoft.Web.WebView2/*' }

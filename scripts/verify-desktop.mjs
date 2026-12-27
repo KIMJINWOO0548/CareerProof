@@ -1,4 +1,5 @@
 // Exercise WebView2 and the unpacked release's own API, Poppler and MCP bridge.
+import { checkRoleSession, roleFixture, switchRoles } from "./verify-role-switch.mjs";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -19,6 +20,7 @@ const folder = resolve(process.argv[2]);
 const python = join(folder, "runtime/python/python.exe");
 const launcher = fileURLToPath(new URL("./verify-desktop.py", import.meta.url));
 const domain = await import(pathToFileURL(join(folder, "app/frontend/workspace.js")));
+const research = await import(pathToFileURL(join(folder, "app/frontend/research.js")));
 const fixture = await readFile(new URL("./pdf-diagnostics.hurl", import.meta.url), "utf8");
 const { filename, contentBase64 } = JSON.parse(fixture.split(/\r?\n/u).find(line => line.startsWith("{")));
 const buffer = Buffer.from(contentBase64, "base64");
@@ -28,19 +30,33 @@ const summary = "Evidence: 54 test cases.";
 const originalDraft = "기존 초안입니다.";
 const evidence = `${company}에서 주문 12건을 처리했습니다.`;
 
+const roleProject = roleFixture(domain, research);
+
 async function seed(file) {
   const workspace = domain.createWorkspace({ company, role: "검수 담당자" });
   domain.setResumeProfile(workspace, { name: "가상 지원자", summary });
   await writeFile(file, JSON.stringify({
     format: "careerproof-desktop-session", version: 1, selected: 0,
-    projects: [{ workspace, drafts: [], activeId: null, page: "export" }],
+    projects: [{ workspace, drafts: [], activeId: null, page: "export" }, roleProject],
   }));
 }
 
-async function checkSnapshot(file) {
+async function checkSnapshot(file, reopened = false) {
   const raw = await readFile(file, "utf8");
   const { projects } = JSON.parse(raw);
-  assert.equal(projects.length, 1);
+  assert.equal(projects.length, reopened ? 3 : 2);
+  if (reopened) {
+    checkRoleSession(domain, projects[1], roleProject);
+    const imported = domain.restoreWorkspace(projects[2].workspace);
+    assert.equal(imported.application.tracker.status, "Applied");
+    assert.equal(imported.application.tracker.date, "2024-06-15");
+    assert.equal(imported.application.submittedOn, "2024-06-17");
+    assert.equal(imported.application.nextAction.type, "followup");
+    assert.equal(imported.facts.length, 1);
+    assert.equal(imported.facts[0].verified, false);
+    assert.ok(!raw.includes("PRIVATE_NOTE") && !raw.includes("private@example.org"));
+    assert.equal(projects[0].workspace.facts.length, 0);
+  }
   const { workspace } = projects[0];
   assert.equal(workspace.company, company);
   assert.equal(workspace.application.snapshots.length, 1);
@@ -77,6 +93,63 @@ async function checkReopened(page) {
   await snapshot.locator(":scope > summary").click();
   await snapshot.getByText("제출 PDF 지문 확인", { exact: true }).click();
   await snapshot.getByText(fingerprint.sha256).waitFor();
+  await checkCareerOps(page);
+  await switchRoles(page);
+}
+
+async function checkCareerOps(page) {
+  const markdown = (name, content) => ({ name, mimeType: "text/markdown", buffer: Buffer.from(content) });
+  const tracker = [
+    "| # | Date | Company | Role | Score | Status | PDF | Report | Notes |",
+    "|---|---|---|---|---|---|---|---|---|",
+    `| 12 | 2024-06-14 | ${company} | 검수 담당자 | 3.9/5 | Interview | ❌ | — | — |`,
+    "| 13 | 2024-06-15 | 가상모빌리티 | 서비스 개발 | 4.2/5 | Applied | ✅ | — | PRIVATE_NOTE |",
+    "| 14 | 2024-06-16 | 가상정밀 | 품질 관리 | 4.0/5 | Evaluated | ❌ | — | — |",
+    "| 15 | 2024-06-17 | 미정 | 검수 | — | Unmapped | ❌ | — | — |",
+  ].join("\n");
+  await page.locator('[data-action="import-tracker"]').click();
+  await page.locator("[data-tracker-file]").setInputFiles(markdown("applications.md", tracker));
+  await page.locator("[data-tracker-active]").click();
+  assert.equal(await page.locator('[name="tracker-row"]:disabled').count(), 1);
+  assert.equal(await page.locator('[name="tracker-row"]:checked').count(), 1);
+  assert.equal(await page.locator("[data-tracker-skipped] li").count(), 1);
+  await page.locator("[data-tracker-apply]").click();
+  await page.locator(".tracker-origin").filter({ hasText: "4.2/5" }).waitFor();
+  assert.equal(await page.locator("#application-status").inputValue(), "submitted");
+  assert.equal(await page.locator('[name="submittedOn"]').inputValue(), "");
+  await page.locator('[name="submittedOn"]').fill("2024-06-17");
+  await page.locator('.application-form [type="submit"]').click();
+  await page.locator('[data-new-next-action]').click();
+  await page.locator('[name="actionType"]').selectOption("followup");
+  await page.locator('[name="actionTitle"]').fill("답신 여부 확인");
+  await page.locator('[name="actionDate"]').fill("2024-06-24");
+  await page.locator('.application-action-form [type="submit"]').click();
+  await page.locator("[data-export-next-action]").waitFor();
+
+  await page.locator('[data-nav="facts"]').click();
+  await page.locator("[data-open-import]").click();
+  const cv = [
+    "# CV", "**Email:** private@example.org", "## Work Experience", "### 가상상사 -- 서울", "**개발자**",
+    "2022 -- Present", "- 배포 로그 12건을 검증했습니다.", "- 지연을 80ms로 줄였습니다.",
+  ].join("\n");
+  await page.locator('[data-markdown] input[name="markdown"]').setInputFiles(markdown("cv.md", cv));
+  await page.locator('[data-markdown] button[type="submit"]').click();
+  const boxes = page.locator(".facts-import-candidates li input");
+  await boxes.first().waitFor();
+  assert.equal(await boxes.count(), 2);
+  assert.equal(await page.locator(".facts-import-candidates input:checked").count(), 0);
+  await boxes.first().check();
+  await page.locator("[data-add-import]").click();
+  await page.locator('.facts-indicator[data-verified="false"]').waitFor();
+
+  // A project without a question must still be reachable by keyboard.
+  await page.keyboard.press("Control+k");
+  const query = page.locator("#command-query");
+  await query.fill("검수 담당자");
+  await query.press("Enter");
+  await page.locator('[data-nav="applications"]').click();
+  await page.locator(".application-heading h2").filter({ hasText: company }).waitFor();
+  assert.equal(await page.locator(".tracker-origin").count(), 0);
 }
 
 async function seedWriter(file) {
@@ -176,7 +249,9 @@ async function attach(port, child) {
         console.log("WebView2 ready, waiting for CareerProof navigation");
       }
       if (targets.some(target => target.url.startsWith("http://127.0.0.1:"))) {
-        return await chromium.connectOverCDP(endpoint, { timeout: 30_000 });
+        // Keep WebView2's font and download settings. Replacing the download
+        // handler can remove a PDF just saved through the Windows print UI.
+        return await chromium.connectOverCDP(endpoint, { noDefaults: true, timeout: 30_000 });
       }
     } catch (error) {
       if (error.cause?.code !== "ECONNREFUSED" && error.name !== "TimeoutError") throw error;
@@ -244,7 +319,8 @@ try {
   // Windows releases a WebView2 user-data folder asynchronously after WM_CLOSE.
   await wait(4000);
   await run(data, checkReopened);
-  await checkSnapshot(file);
+  await checkSnapshot(file, true);
+  console.log("PASS Windows Career-Ops tracker, scheduling, Markdown facts project search and role-specific submissions");
   console.log("PASS Windows WebView2 PDF comparison, submission fingerprint, shutdown and relaunch");
   const writer = await mkdtemp(join(data, "CareerProof-Smoke-Writer-"));
   await seedWriter(join(writer, "workspaces.json"));

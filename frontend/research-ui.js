@@ -1,5 +1,6 @@
 import { activeQuestions, addFact, addQuestion, setResearch } from "./workspace.js";
-import { emptyResearch, parseJobDescription, matchRequirements, prioritizedActions, portfolioCandidates, jobPostingRoleOptions, selectJobPostingRole } from "./research.js";
+import { emptyResearch, parseJobDescription, matchRequirements, prioritizedActions, portfolioCandidates, jobPostingRoleOptions,
+  requiredCoverage, requirementLabel, requirementLevel, selectJobPostingRole } from "./research.js";
 import { eventDisplay } from "./schedule-ui.js";
 import { base64File, postEvidence as post } from "./evidence-api.js";
 
@@ -170,13 +171,15 @@ function jobImportPanel(onApply, hasCurrentPosting) {
       if (!candidate) return;
       const parsed = parseJobDescription(candidate.text);
       const sections = [
-        ["필수 자격요건", parsed.requirements.filter(row => row.priority === "required").map(row => row.text)],
-        ["우대사항", parsed.requirements.filter(row => row.priority === "preferred").map(row => row.text)],
+        ["필수 자격요건", parsed.requirements.filter(row => requirementLevel(row) === "required").map(row => row.text)],
+        ["우대사항", parsed.requirements.filter(row => requirementLevel(row) === "preferred").map(row => row.text)],
+        ["구분 확인", parsed.requirements.filter(row => requirementLevel(row) === "unclassified").map(row => row.text)],
         ["담당업무", parsed.duties.map(row => row.text)],
         ["지원 안내", parsed.applicationGuidance.map(row => row.text)],
         ["지원 문항", parsed.questions.map(row => `${row.title}${row.inferredCharLimit ? "" : ` (${row.limit}자)`}`)],
       ];
       for (const [label, items] of sections) {
+        if (label === "구분 확인" && !items.length) continue;
         const section = node("section"); section.append(node("h4", `${label} ${items.length}건`));
         if (items.length) {
           const list = node("ul");
@@ -213,20 +216,24 @@ function requirementStatus(row) {
 
 const requirementLabels = { covered: "충족", weak: "부분", missing: "누락", review: "확인 필요" };
 
+function importanceReason(row) {
+  const { source, label } = row.importance;
+  if (source === "explicit") return `요건 문장에 ${requirementLabel(row)} 조건으로 표시되어 있습니다.`;
+  if (source === "section") return `공고의 ‘${label}’ 항목에 있어 ${requirementLabel(row)} 조건으로 분류했습니다.`;
+  return (source === "mixed" ? "조건에 서로 다른 표현이 있습니다." : "원문에서 필수·우대 구분을 찾지 못했습니다.") +
+    " 필수 충족률에서 제외했습니다.";
+}
+
 export function requirementListView(rows, selectedId, gapsOnly) {
   const counts = { covered: 0, weak: 0, missing: 0, review: 0 };
-  let totalRequired = 0;
-  for (const row of rows) {
-    if (row.priority !== "required") continue;
-    totalRequired++;
-    counts[requirementStatus(row)]++;
-  }
+  const coverage = requiredCoverage(rows);
+  counts.covered = coverage.covered;
+  for (const row of coverage.requiredGaps) counts[requirementStatus(row)]++;
   const gaps = rows.filter(row => row.status !== "covered");
   const filtered = gapsOnly && gaps.length > 0;
   const visible = filtered ? gaps : rows;
   return {
-    counts, totalRequired,
-    percent: totalRequired ? Math.round(100 * counts.covered / totalRequired) : null,
+    counts, ...coverage,
     visible, gapsOnly: filtered, gapCount: gaps.length,
     selected: visible.find(row => row.id === selectedId) ?? visible[0],
   };
@@ -306,7 +313,11 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
     summaryLabel.title = "자동으로 충족한 필수 자격요건의 비율입니다. 수동 연결은 검토용 근거에 표시합니다.";
     const progress = node("progress"); progress.setAttribute("aria-label", "필수 자격요건 충족률"); progress.max = 100;
     const summaryStats = node("div", null, "coverage-stats");
-    summaryLine.append(summaryLabel, progress, summaryStats);
+    const unknownCount = node("small", "", "coverage-unknown");
+    const focusGap = node("button", "", "btn ghost coverage-gap");
+    focusGap.type = "button";
+    focusGap.setAttribute("aria-controls", "research-requirements");
+    summaryLine.append(summaryLabel, progress, summaryStats, unknownCount, focusGap);
     summary.append(summaryTitle, summaryLine);
     view.append(summary);
 
@@ -430,6 +441,16 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
       const matches = matchRequirements(workspace, currentParsed.requirements);
       const initial = requirementListView(matches, selectedRequirementId, onlyGaps.checked);
       const { counts, percent, totalRequired, gapCount } = initial;
+      unknownCount.hidden = initial.unclassified === 0;
+      unknownCount.textContent = `구분 확인 ${initial.unclassified}개 · 충족률 제외`;
+      focusGap.hidden = !initial.requiredGaps.length;
+      focusGap.textContent = `필수 보완 ${initial.requiredGaps.length}개 보기`;
+      focusGap.onclick = () => {
+        const gaps = initial.requiredGaps;
+        const current = gaps.findIndex(row => row.id === selectedRequirementId);
+        const next = gaps[(current + 1) % gaps.length];
+        if (next) focusRequirement(next);
+      };
       const allEvidence = new Map();
       for (const row of matches) {
         for (const match of row.matches) {
@@ -460,12 +481,20 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
         select.addEventListener("click", () => selectRequirement(row));
         const state = requirementStatus(row);
         const meta = node("span", null, "requirement-meta");
-        meta.append(node("span", row.priority === "required" ? "필수" : "우대", "requirement-priority"));
+        meta.append(node("span", requirementLabel(row), "requirement-priority"));
         meta.append(node("span", requirementLabels[state], `requirement-status ${state}`));
         select.append(meta, node("span", row.text, "matrix-requirement-text"));
         item.append(select);
         requirementList.append(item);
         rows.push({ row, select, item });
+      }
+
+      function focusRequirement(row) {
+        selectTool(null);
+        selectRequirement(row);
+        const target = rows.find(item => item.row === row).select;
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: "nearest" });
       }
 
       function selectRequirement(row) {
@@ -480,7 +509,7 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
         heading.id = "selected-requirement";
         heading.setAttribute("aria-live", "polite");
         const state = requirementStatus(row);
-        detail.append(heading, node("p", row.reason, `matrix-reason ${state}`));
+        detail.append(heading, node("p", importanceReason(row), "matrix-importance"), node("p", row.reason, `matrix-reason ${state}`));
         reference(detail, row.span);
         if (row.status !== "covered" && onLinkRequirement) {
           button(detail, "사실 원장에서 직접 연결", guard(() => onLinkRequirement(row)));
@@ -546,7 +575,17 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
       postingNotes.hidden = !postingNotes.childElementCount;
       actionsHost.replaceChildren();
       const actions = prioritizedActions(matches);
-      if (actions.length) { const area = panel(actionsHost, "먼저 보완할 일"); for (const action of actions) { const row = node("article", null, "action-card"); row.append(node("h3", `${action.priority}. ${action.text}`), node("p", action.action), node("p", action.reason, "metadata")); reference(row, action.span); area.append(row); } }
+      if (actions.length) {
+        const area = panel(actionsHost, "먼저 보완할 일");
+        const byId = new Map(matches.map(row => [row.id, row]));
+        for (const action of actions) {
+          const row = node("article", null, "action-card");
+          row.append(node("h3", `${action.priority}. ${action.text}`), node("p", action.action), node("p", action.reason, "metadata"));
+          reference(row, action.span);
+          button(row, "해당 요건과 근거 보기", () => focusRequirement(byId.get(action.requirementId)));
+          area.append(row);
+        }
+      }
       else actionsHost.append(node("p", "등록된 보완 과제가 없습니다.", "empty-message"));
       toolEntries[1].control.textContent = `보완 과제 ${actions.length}`;
 

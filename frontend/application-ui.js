@@ -1,6 +1,7 @@
 import { applicationStatuses, completeNextAction, matchesPdfFingerprint, normalizeApplicationState, pdfFingerprint, recordSubmission,
   reviewSubmission, saveNextAction, submissionPosting } from "./application.js";
 import { actionTypes, applicationEvents, applicationPriority, compareApplicationPriority, nextActionCalendar } from "./schedule.js";
+import { trackerSource } from "./career-ops-import.js";
 import { eventDisplay, importedSchedule, nextActionSection, readNextActionFields, readScheduleFields, scheduleFields,
   setScheduleDeadline } from "./schedule-ui.js";
 import { download } from "./export-file.js";
@@ -10,6 +11,7 @@ import { resumeDraftChanges, resumeFields, resumeSections, resumeTemplates } fro
 import { printResume } from "./resume-ui.js";
 import { bindSubmissionPdf, submissionPdfFields } from "./submission-pdf-ui.js";
 import { countText } from "./analysis.js";
+import { matchRequirements, requiredCoverage } from "./research.js";
 
 const emptyApplication = normalizeApplicationState();
 const captureDate = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "medium", timeStyle: "short" });
@@ -75,35 +77,68 @@ function requirementDetails(links, facts) {
       ${evidenceDetails([facts.get(link.factId)])}</li>`).join("")}</ul></details>` : "";
 }
 
-export function buildSubmissionReview(workspace, { readDraft, readResumeDraft = () => undefined, application, onSave, onRecorded, onEditResume }) {
+function submissionCoverage(workspace) {
+  if (!workspace.research?.jdText?.trim()) return "";
+  const { totalRequired, covered, requiredGaps, unclassified } = requiredCoverage(matchRequirements(workspace));
+  if (!totalRequired && !unclassified) return "";
+  const summary = [totalRequired ? `필수 요건 ${totalRequired}개 중 ${covered}개 충족` : "",
+    unclassified ? `구분 확인 ${unclassified}개 · 충족률 제외` : ""].filter(Boolean).join(" · ");
+  if (!requiredGaps.length) return `<p class="muted">${summary}</p>`;
+  return `<details class="submission-gaps"><summary>${summary}</summary>
+    <p>보완할 요건을 선택하면 공고 매칭에서 근거를 확인할 수 있습니다. 제출 기록은 그대로 진행할 수 있습니다.</p>
+    <ul>${requiredGaps.map(row => `<li><button type="button" class="btn ghost" data-submission-requirement="${escapeHtml(row.id)}">
+      ${row.conditionReview ? "확인 필요" : row.status === "weak" ? "부분" : "누락"} · ${escapeHtml(row.text)}</button></li>`).join("")}</ul>
+    </details>`;
+}
+
+function answerComparison({ title, editing, approved, unsaved }, facts) {
+  const previous = approved?.factIds ?? [];
+  const added = editing.factIds.filter(id => !previous.includes(id));
+  const removed = previous.filter(id => !editing.factIds.includes(id));
+  const evidence = (heading, ids) => ids.length ? `<h4>${heading}</h4>
+    ${evidenceDetails(ids.map(id => facts.get(id)).filter(Boolean)) || '<p class="muted">표시할 수 있는 확인된 사실이 없습니다. 사실 원장에서 내용을 다시 확인하세요.</p>'}` : "";
+  return `<details>
+    <summary>${approved ? "확정 후 변경" : "미확정"} · ${escapeHtml(title)}</summary>
+    ${approved?.text === editing.text ? '<p>본문은 같고 연결한 근거가 달라졌습니다.</p>' : `
+      ${approved ? `<h4>현재 확정본</h4><p class="application-snapshot-answer">${escapeHtml(approved.text)}</p>` : ""}
+      <h4>${unsaved ? "저장 전 편집본" : "저장한 편집본"}</h4>
+      <p class="application-snapshot-answer">${escapeHtml(editing.text.trim() ? editing.text : "본문 없음")}</p>`}
+    ${evidence("편집본에서 추가한 근거", added)}
+    ${evidence("편집본에서 제외한 근거", removed)}
+  </details>`;
+}
+
+export function buildSubmissionReview(workspace, { readDraft, readResumeDraft = () => undefined, application, onSave, onRecorded, onEditResume, onCheckRequirement }) {
   const review = reviewSubmission(workspace, readDraft);
   const openingReview = JSON.stringify(review);
   const resumeDraft = readResumeDraft();
   const openingResumeDraft = JSON.stringify(resumeDraft?.fields);
   const resumeChanges = resumeDraftChanges(workspace.resume, resumeDraft);
   const previousState = workspace.application;
-  const facts = new Map(review.facts.map(fact => [fact.id, fact]));
+  const facts = new Map([...review.facts, ...review.draftFacts].map(fact => [fact.id, fact]));
   const ready = !review.scopeMismatch && Boolean(review.resume || review.answers.length);
+  const checkAnswers = review.unanswered.length > 0 || review.comparisons.length > 0;
   const html = `<form data-submission-review>
     <div class="submission-body">
     <div class="submission-sources">
     <section><h3>${escapeHtml(review.company)} · ${escapeHtml(review.role)}</h3>
     ${review.scopeMismatch ? `<p role="alert">프로젝트 직무는 ${escapeHtml(workspace.role)}입니다. 공고 화면에서 직무 변경을 먼저 확인해 주세요.</p>` : ""}
     ${postingDetails(review.postingText, review.postingSource)}
+    ${review.scopeMismatch ? "" : submissionCoverage(workspace)}
     ${requirementDetails(review.requirementLinks, facts)}
     ${review.excluded.length ? `<details><summary>현재 제출 범위 밖의 문항 ${review.excluded.length}개</summary>
-      <ul>${review.excluded.map(question => `<li>${escapeHtml(question.title)}${question.unclassified ? " · 범위 지정 필요" : ""}</li>`).join("")}</ul>
+      <ul>${review.excluded.map(question => `<li>${escapeHtml(question.title)} · ${question.unclassified ? "범위 지정 필요" : "다른 직무 또는 이전 공고"}</li>`).join("")}</ul>
     </details>` : ""}
     </section>
-    <section><h3>확정 답변 ${review.answers.length}개</h3>
+    <section><h3>현재 직무 문항 ${review.questionCount}개 중 확정 답변 ${review.answers.length}개</h3>
+      ${checkAnswers ? `<div class="submission-answer-changes">
+        <p>미작성·미확정 문항은 제외합니다. 확정 후 수정한 문항은 기존 확정본을 기록합니다.</p>
+        ${review.unanswered.map(question => `<p>미작성 · ${escapeHtml(question.title)}</p>`).join("")}
+        ${review.comparisons.map(item => answerComparison(item, facts)).join("")}
+      </div>` : ""}
       ${review.answers.length ? review.answers.map(answer => `<details><summary>${escapeHtml(answer.title)} · ${answer.count.chars}/${answer.limit}자</summary>
         <p class="application-snapshot-answer">${escapeHtml(answer.text)}</p>
         ${evidenceDetails(answer.factIds.map(id => facts.get(id)).filter(Boolean))}</details>`).join("") : '<p class="muted">저장한 확정 답변이 없습니다.</p>'}
-      ${review.comparisons.map(({ title, editing, approved, unsaved }) => `<details>
-        <summary>${escapeHtml(title)} · ${unsaved ? "저장 전 편집본" : "미확정 편집본"} 비교</summary>
-        <h4>현재 확정본</h4><p class="application-snapshot-answer">${escapeHtml(approved?.text || "아직 확정한 답변이 없습니다.")}</p>
-        <h4>${unsaved ? "저장 전 편집본" : "저장한 편집본"}</h4><p class="application-snapshot-answer">${escapeHtml(editing.text || "본문 없음")}</p>
-        <p class="muted">연결 근거 · 확정본 ${approved?.factIds.length ?? 0}개 / 편집본 ${editing.factIds.length}개</p></details>`).join("")}
     </section>
     <section><h3>저장한 이력서</h3>
       ${resumeChanges.length ? `<details open><summary>이력서 편집본에서 바뀐 항목 ${resumeChanges.length}개</summary>
@@ -122,11 +157,15 @@ export function buildSubmissionReview(workspace, { readDraft, readResumeDraft = 
     </div>
     <footer class="submission-actions">
       <p role="alert" class="application-feedback" data-submission-error></p>
+      ${ready && checkAnswers ? `<label class="check-row submission-answer-scope">
+        <input type="checkbox" name="confirmAnswerScope" required>
+        ${review.answers.length ? `답변은 현재 확정본 ${review.answers.length}개만 기록합니다.` : "답변을 제외하고 저장한 이력서만 기록합니다."}
+      </label>` : ""}
       <p class="muted">${ready ? "이 프로젝트에만 기록되며 채용 사이트로 전송되지 않습니다." :
         review.scopeMismatch ? "제출할 직무를 먼저 확인하세요." : "이력서나 확정 답변을 먼저 준비하세요."}</p>
       <div class="button-row">
         <button type="button" data-submission-cancel class="btn secondary">닫기</button>
-        <button type="submit" class="btn primary"${ready ? "" : " disabled"}>제출 완료 기록</button>
+        <button type="submit" class="btn primary"${ready && !checkAnswers && !resumeChanges.length ? "" : " disabled"}>제출 완료 기록</button>
       </div>
     </footer>
   </form>`;
@@ -140,19 +179,27 @@ export function buildSubmissionReview(workspace, { readDraft, readResumeDraft = 
     const close = dialog.querySelector("[data-close]");
     const preventClose = event => event.preventDefault();
     const useSaved = form.elements.useSavedResume;
+    const confirmAnswers = form.elements.confirmAnswerScope;
+    const confirmed = () => (!useSaved || useSaved.checked) && (!confirmAnswers || confirmAnswers.checked);
     let busy = false;
     let checkingPdf = false;
     function updateControls() {
-      action.disabled = busy || checkingPdf || !ready || Boolean(useSaved && !useSaved.checked);
+      action.disabled = busy || checkingPdf || !ready || !confirmed();
       if (print) print.disabled = busy || Boolean(useSaved && !useSaved.checked);
     }
     bindSubmissionPdf(dialog, form, review.resume, checking => {
       checkingPdf = checking;
       updateControls();
     });
-    if (useSaved) {
-      useSaved.onchange = updateControls;
-      updateControls();
+    if (useSaved) useSaved.onchange = updateControls;
+    if (confirmAnswers) confirmAnswers.onchange = updateControls;
+    updateControls();
+    for (const button of form.querySelectorAll("[data-submission-requirement]")) {
+      button.onclick = () => {
+        if (busy || checkingPdf) return;
+        try { onCheckRequirement?.(button.dataset.submissionRequirement); }
+        catch (failure) { error.textContent = failure.message; }
+      };
     }
     const editResume = form.querySelector("[data-submission-edit-resume]");
     if (editResume) editResume.onclick = () => {
@@ -183,7 +230,7 @@ export function buildSubmissionReview(workspace, { readDraft, readResumeDraft = 
           throw new Error("선택한 제출 문서나 PDF 파일이 바뀌었습니다. 내용을 다시 확인해 주세요.");
         }
         if (workspace.application !== previousState || JSON.stringify(reviewSubmission(workspace, readDraft)) !== openingReview ||
-            JSON.stringify(readResumeDraft()?.fields) !== openingResumeDraft || (useSaved && !useSaved.checked)) {
+            JSON.stringify(readResumeDraft()?.fields) !== openingResumeDraft || !confirmed()) {
           throw new Error("검토 중에 제출 자료가 바뀌었습니다. 제출 전 확인을 다시 열어 주세요.");
         }
         const state = application ?? stateOf(workspace);
@@ -283,6 +330,7 @@ function detailMarkup(workspace, state, draft, editingAction, canOpen) {
       <div><h2 id="application-detail-title" tabindex="-1">${escapeHtml(workspace.company)}</h2><p>${escapeHtml(workspace.role)}</p></div>
       ${canOpen ? '<button class="btn secondary" type="button" data-application-open>프로젝트 열기</button>' : ""}
     </div>
+    ${trackerSource(state.tracker)}
     <form class="application-form">
       <div class="application-fields">
         <div class="field"><label for="application-status">진행 상태</label><select id="application-status" name="status">${statusOptions(draft.status)}</select></div>
@@ -293,6 +341,7 @@ function detailMarkup(workspace, state, draft, editingAction, canOpen) {
       ${scheduleFields(draft)}
       <div class="button-row">
         <button class="btn primary" type="submit">지원 현황 저장</button>
+        <span class="metadata">다른 화면으로 이동하거나 자료를 가져오기 전에 저장하세요.</span>
         ${importedLabel && differentDeadline ? `<button class="btn secondary" type="button" data-application-deadline>공고 마감일 ${importedLabel} 사용</button>` : ""}
       </div>
     </form>
@@ -314,7 +363,10 @@ export function mountApplications(stage, { projects, onSave, onOpen, onReview, s
   }
   stage.innerHTML = `<div class="application-dashboard">
     <section class="application-overview" aria-labelledby="application-overview-title">
-      <h2 id="application-overview-title">지원 프로젝트</h2>
+      <div class="application-heading">
+        <h2 id="application-overview-title">지원 프로젝트</h2>
+        <button type="button" class="btn ghost" data-action="import-tracker">Career-Ops 가져오기</button>
+      </div>
       <div class="application-filters">
         <label class="field"><span>회사·직무 검색</span><input type="search" placeholder="회사 또는 직무"></label>
         <div class="field"><label for="application-filter">상태 필터</label><select id="application-filter"><option value="">전체 상태</option>${statusOptions()}</select></div>

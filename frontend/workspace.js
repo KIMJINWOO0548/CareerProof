@@ -79,7 +79,8 @@ function serialize(workspace) {
 
 function requiresExtendedVersion(workspace) {
   return Boolean((Array.isArray(workspace.roleHistory) && workspace.roleHistory.some(version => version?.questionLinks !== undefined)) ||
-    workspace.research?.inactiveRequirementLinks !== undefined || workspace.application?.completedActions !== undefined);
+    workspace.research?.inactiveRequirementLinks !== undefined || workspace.application?.completedActions !== undefined ||
+    workspace.application?.tracker !== undefined);
 }
 
 function withWorkspaceVersion(workspace) {
@@ -494,7 +495,8 @@ function deadlineDetails(posting) {
 
 function postingRequirements(research, includeDuplicates = false) {
   const parts = postingParts(research, includeDuplicates);
-  return Object.entries(parts).flatMap(([scope, part]) => part.requirements.map(({ text, priority }) => ({ text, priority, scope })));
+  return Object.entries(parts).flatMap(([scope, part]) => part.requirements.map(({ text, priority, importance }) =>
+    ({ text, priority, scope, ...(importance.level !== priority ? { importance } : {}) })));
 }
 
 function sameRequirement(left, right) {

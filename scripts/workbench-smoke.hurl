@@ -120,6 +120,30 @@ HTTP 200
 [Asserts]
 header "Content-Type" contains "text/javascript"
 
+GET {{base_url}}/command-search.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+body contains "createCommandSearch"
+
+GET {{base_url}}/career-ops.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+body contains "parseCareerOpsTracker"
+
+GET {{base_url}}/career-ops-import.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+body contains "openTrackerImport"
+
+GET {{base_url}}/export-file.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+body contains "saveJsonBackup"
+
 GET {{base_url}}/application-ui.js
 HTTP 200
 [Asserts]

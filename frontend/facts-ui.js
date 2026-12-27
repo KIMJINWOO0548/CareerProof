@@ -12,7 +12,7 @@ function icon(name) {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 }
 
-function escape(value) {
+function escapeHTML(value) {
   return String(value ?? "").replace(/[&<>"']/g, character => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[character]);
@@ -21,17 +21,17 @@ function escape(value) {
 function row(fact) {
   const technologies = fact.technologies ?? [];
   const tags = technologies.slice(0, 3).map(technology =>
-    `<span class="facts-tag" title="${escape(technology)}">${escape(technology)}</span>`).join("");
+    `<span class="facts-tag" title="${escapeHTML(technology)}">${escapeHTML(technology)}</span>`).join("");
   const overflow = technologies.length > 3
-    ? `<span class="facts-tag facts-tag-more" title="${escape(technologies.slice(3).join(", "))}">+${technologies.length - 3}</span>` : "";
+    ? `<span class="facts-tag facts-tag-more" title="${escapeHTML(technologies.slice(3).join(", "))}">+${technologies.length - 3}</span>` : "";
   return `<tr>
-    <td><button class="facts-row-button" type="button" data-open-fact="${escape(fact.id)}" title="${escape(fact.text)}">
+    <td><button class="facts-row-button" type="button" data-open-fact="${escapeHTML(fact.id)}" title="${escapeHTML(fact.text)}">
       <span class="facts-indicator" data-verified="${fact.verified}" role="img" aria-label="${fact.verified ? "확인됨" : "검토 필요"}"></span>
-      <span class="facts-ellipsis">${escape(fact.text)}</span>
+      <span class="facts-ellipsis">${escapeHTML(fact.text)}</span>
     </button></td>
-    <td>${fact.quantity ? `<span class="facts-quantity" title="${escape(fact.quantity)}">${escape(fact.quantity)}</span>` : "—"}</td>
+    <td>${fact.quantity ? `<span class="facts-quantity" title="${escapeHTML(fact.quantity)}">${escapeHTML(fact.quantity)}</span>` : "—"}</td>
     <td>${tags ? `<div class="facts-tags">${tags}${overflow}</div>` : "—"}</td>
-    <td class="facts-ellipsis" title="${escape(fact.period)}">${escape(fact.period) || "—"}</td>
+    <td class="facts-ellipsis" title="${escapeHTML(fact.period)}">${escapeHTML(fact.period) || "—"}</td>
   </tr>`;
 }
 
@@ -42,20 +42,20 @@ function editor(fact, canLink, linkLabel) {
   <form class="facts-editor">
     <div class="facts-editor-fields">
       ${fact ? `<p class="facts-verification" data-verified="${fact.verified}">${fact.verified ? "확인됨" : "검토 필요"}</p>` : ""}
-      <label class="field"><span>사실 문장</span><textarea name="text" required maxlength="4000" rows="4" placeholder="맡은 일과 결과를 적으세요.">${escape(fact?.text)}</textarea></label>
-      <label class="field"><span>수치 근거</span><input name="quantity" maxlength="120" value="${escape(fact?.quantity)}" placeholder="예: 12건, 35% 감소"></label>
-      <label class="field"><span>연결 프로젝트</span><input name="project" maxlength="200" value="${escape(fact?.project)}"></label>
-      <label class="field"><span>원본 근거</span><textarea name="source" required maxlength="500" rows="3" placeholder="원문 위치, 기록 또는 URL을 적으세요.">${escape(fact?.source)}</textarea></label>
+      <label class="field"><span>사실 문장</span><textarea name="text" required maxlength="4000" rows="4" placeholder="맡은 일과 결과를 적으세요.">${escapeHTML(fact?.text)}</textarea></label>
+      <label class="field"><span>수치 근거</span><input name="quantity" maxlength="120" value="${escapeHTML(fact?.quantity)}" placeholder="예: 12건, 35% 감소"></label>
+      <label class="field"><span>연결 프로젝트</span><input name="project" maxlength="200" value="${escapeHTML(fact?.project)}"></label>
+      <label class="field"><span>원본 근거</span><textarea name="source" required maxlength="500" rows="3" placeholder="원문 위치, 기록 또는 URL을 적으세요.">${escapeHTML(fact?.source)}</textarea></label>
       <div class="facts-field-pair">
-        <label class="field"><span>분류</span><input name="category" maxlength="60" value="${escape(fact?.category)}"></label>
-        <label class="field"><span>기간</span><input name="period" maxlength="120" value="${escape(fact?.period)}" placeholder="예: 2024.03 ~ 2024.09"></label>
+        <label class="field"><span>분류</span><input name="category" maxlength="60" value="${escapeHTML(fact?.category)}"></label>
+        <label class="field"><span>기간</span><input name="period" maxlength="120" value="${escapeHTML(fact?.period)}" placeholder="예: 2024.03 ~ 2024.09"></label>
       </div>
-      <label class="field"><span>기술</span><input name="technologies" value="${escape(fact?.technologies?.join(", "))}" placeholder="쉼표로 구분" maxlength="1858"></label>
+      <label class="field"><span>기술</span><input name="technologies" value="${escapeHTML(fact?.technologies?.join(", "))}" placeholder="쉼표로 구분" maxlength="1858"></label>
       <p class="facts-error" role="alert"></p>
       <p class="facts-save-message" role="status"></p>
     </div>
     <div class="facts-editor-footer">
-      ${canLink ? `<button class="btn secondary" type="button" data-link-fact ${fact?.verified ? "" : "disabled"}>${escape(linkLabel)}</button>` : ""}
+      ${canLink ? `<button class="btn secondary" type="button" data-link-fact ${fact?.verified ? "" : "disabled"}>${escapeHTML(linkLabel)}</button>` : ""}
       <button class="btn ${fact && !fact.verified ? "secondary" : "primary"}" value="save">저장</button>
       ${fact && !fact.verified ? '<button class="btn primary" value="confirm">사실 확인</button>' : ""}
     </div>
@@ -110,7 +110,7 @@ export function mountFacts(stage, { workspace, onChanged = () => {}, focusFactId
   function options(select, label, values) {
     const previous = select.value;
     const sorted = [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko"));
-    select.innerHTML = `<option value="">${label}</option>${sorted.map(value => `<option value="${escape(value)}">${escape(value)}</option>`).join("")}`;
+    select.innerHTML = `<option value="">${label}</option>${sorted.map(value => `<option value="${escapeHTML(value)}">${escapeHTML(value)}</option>`).join("")}`;
     if (sorted.includes(previous)) select.value = previous;
   }
 
@@ -124,7 +124,7 @@ export function mountFacts(stage, { workspace, onChanged = () => {}, focusFactId
     });
     panel.querySelector(".facts-meta").textContent = `${facts.length}건 · 확인 ${facts.filter(fact => fact.verified).length}건`;
     panel.querySelector("tbody").innerHTML = facts.length ? facts.map(row).join("")
-      : `<tr><td class="facts-empty" colspan="4">${workspace.facts.length ? "검색 조건에 맞는 사실이 없습니다." : "새 사실을 추가하거나 PDF, GitHub, JSON Resume 자료를 가져오세요."}</td></tr>`;
+      : `<tr><td class="facts-empty" colspan="4">${workspace.facts.length ? "검색 조건에 맞는 사실이 없습니다." : "새 사실을 추가하거나 PDF, Markdown, GitHub, JSON Resume 자료를 가져오세요."}</td></tr>`;
   }
 
   function refresh() {

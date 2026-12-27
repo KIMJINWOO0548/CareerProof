@@ -275,12 +275,16 @@ internal sealed class WorkbenchWindow : Form
                 };
                 if (save.ShowDialog(this) != DialogResult.OK)
                     Reply("cancelled");
-                else if (archiveRequestId is null)
-                    File.WriteAllText(save.FileName, content);
-                else if (string.Equals(Path.GetExtension(save.FileName), ".json", StringComparison.OrdinalIgnoreCase))
-                    Reply("saved", WriteProjectArchive(save.FileName, content));
-                else
+                else if (archiveRequestId is not null &&
+                         !string.Equals(Path.GetExtension(save.FileName), ".json", StringComparison.OrdinalIgnoreCase))
                     Reply("failed");
+                else
+                {
+                    var bytes = Encoding.UTF8.GetBytes(content);
+                    var digest = archiveRequestId is null ? null : Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+                    ExportDestination.WriteAtomic(save.FileName, bytes);
+                    Reply("saved", digest);
+                }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
             {
@@ -291,31 +295,6 @@ internal sealed class WorkbenchWindow : Form
             }
             finally { exporting = false; }
         });
-    }
-
-    private static string WriteProjectArchive(string destination, string content)
-    {
-        var bytes = Encoding.UTF8.GetBytes(content);
-        var digest = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
-        var directory = Path.GetDirectoryName(Path.GetFullPath(destination))!;
-        var temporary = Path.Combine(directory, $".careerproof-{Guid.NewGuid():N}.tmp");
-        var created = false;
-        try
-        {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                created = true;
-                stream.Write(bytes);
-                stream.Flush(flushToDisk: true);
-            }
-            File.Move(temporary, destination, overwrite: true);
-            created = false;
-            return digest;
-        }
-        finally
-        {
-            if (created) File.Delete(temporary);
-        }
     }
 
     private void ReceiveMessage(CoreWebView2WebMessageReceivedEventArgs args)

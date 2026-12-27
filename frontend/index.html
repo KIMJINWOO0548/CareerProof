@@ -6,6 +6,8 @@
   <meta name="color-scheme" content="light">
   <title>CareerProof · 지원서 작업 공간</title>
   <link rel="icon" href="data:,">
+  <link rel="preload" href="/fonts/pretendard.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/design.css">
   <link rel="stylesheet" href="/app.css">
   <link rel="stylesheet" href="/onboarding.css">
@@ -61,7 +63,7 @@
         ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
         OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       -->
-      <div id="project-tree"></div>
+      <div id="project-tree" class="project-tree"></div>
       <details id="project-switcher" class="compact-project-switcher">
         <summary class="project-trigger">
           <span class="project-labels">
@@ -204,16 +206,22 @@
           </button>
         </div>
         <nav id="sample-tour" class="sample-tour" aria-label="샘플 둘러보기" hidden></nav>
-        <div id="stage"></div>
+        <div id="stage" data-page="welcome"></div>
         <noscript>지원서 편집기를 열려면 브라우저의 JavaScript를 활성화해 주세요.</noscript>
       </main>
     </div>
   </div>
   <dialog id="command-palette" aria-labelledby="command-title">
     <div class="dialog-head"><h2 id="command-title">검색 또는 명령어 입력</h2><button type="button" class="icon-btn" id="command-close" aria-label="닫기">×</button></div>
-    <label class="visually-hidden" for="command-query">검색어</label>
-    <input type="search" id="command-query" placeholder="회사명, 문항 또는 동작 검색" autocomplete="off">
+    <label class="visually-hidden" for="command-query">회사명, 직무, 문항 또는 동작 검색</label>
+    <input type="search" id="command-query" placeholder="회사명, 직무, 문항 또는 동작 검색" autocomplete="off"
+      aria-controls="command-results" aria-describedby="command-help">
     <ul id="command-results" aria-label="검색 결과"></ul>
+    <div class="command-footer">
+      <span id="command-count" role="status"></span>
+      <button type="button" id="command-more" class="btn ghost" aria-controls="command-results" hidden>더 보기</button>
+      <span id="command-help">↑↓ 이동 · Enter 열기</span>
+    </div>
   </dialog>
   <dialog id="review" aria-labelledby="review-title"></dialog>
   <input id="restore-file" type="file" accept=".json,application/json" hidden>

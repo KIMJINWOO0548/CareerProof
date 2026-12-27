@@ -2,6 +2,7 @@ import { hasResumeContent, normalizeResumeProfile } from "./resume.js";
 import { countText } from "./analysis.js";
 import { activeQuestions, currentRoleScope, unclassifiedQuestions } from "./role-scope.js";
 import { civilDate, normalizeDeadlineTime, normalizeNextAction } from "./schedule.js";
+import { normalizeCareerOpsTracker } from "./career-ops.js";
 
 export { deadlineInfo } from "./schedule.js";
 
@@ -224,7 +225,7 @@ function normalizeCompletedActions(raw, nextAction) {
 }
 
 export function normalizeApplicationState(raw = {}) {
-  record(raw, ["status", "deadline", "deadlineTime", "submittedOn", "snapshots", "nextAction", "completedActions", "postings"], "지원 현황");
+  record(raw, ["status", "deadline", "deadlineTime", "submittedOn", "snapshots", "nextAction", "completedActions", "postings", "tracker"], "지원 현황");
   const { status = "planned", deadline = "", submittedOn = "", snapshots = [] } = raw;
   if (typeof status !== "string" || !Object.hasOwn(applicationStatuses, status)) {
     throw new Error("지원 상태를 확인해 주세요.");
@@ -237,7 +238,9 @@ export function normalizeApplicationState(raw = {}) {
   const completedActions = normalizeCompletedActions(raw.completedActions, nextAction);
   const normalizedSnapshots = Object.freeze(snapshots.map(normalizeSnapshot));
   const postings = normalizeCapturedPostings(raw.postings, normalizedSnapshots);
+  const tracker = normalizeCareerOpsTracker(raw.tracker);
   return { status, deadline: civilDate(deadline), submittedOn: civilDate(submittedOn), snapshots: normalizedSnapshots,
+    ...(tracker ? { tracker } : {}),
     ...(timing ? { deadlineTime: timing } : {}), ...(nextAction ? { nextAction } : {}),
     ...(completedActions ? { completedActions } : {}), ...(postings ? { postings } : {}) };
 }
@@ -259,22 +262,32 @@ export function completeNextAction(application, expectedId, now = new Date()) {
   return normalizeApplicationState({ ...state, completedActions: [...completedActions, completed] });
 }
 
+function sameAnswer(draft, saved) {
+  const ids = saved?.factIds ?? [];
+  return draft.text === (saved?.text ?? "") && draft.factIds.length === ids.length &&
+    draft.factIds.every(id => ids.includes(id));
+}
+
 export function reviewSubmission(workspace, readDraft = () => undefined) {
   const role = currentRoleScope(workspace)?.title ?? workspace.role;
   const active = activeQuestions(workspace);
   const unclassified = new Set(unclassifiedQuestions(workspace).map(question => question.id));
   const excluded = workspace.questions.filter(question => !active.includes(question)).map(({ id, title }) =>
     ({ id, title, unclassified: unclassified.has(id) }));
+  const unanswered = [];
   const comparisons = [];
   const answers = [];
   for (const question of active) {
     const approved = question.revisions.find(revision => revision.id === question.approvedRevisionId);
     const head = question.revisions.find(revision => revision.id === question.headRevisionId);
     const draft = readDraft(question);
-    const unsaved = draft && (draft.text !== (head?.text ?? "") || draft.factIds.length !== (head?.factIds.length ?? 0) ||
-      draft.factIds.some(id => !head?.factIds.includes(id)));
-    const editing = unsaved ? draft : head?.id !== approved?.id ? head : undefined;
-    if (editing) comparisons.push({ title: question.title, editing, approved, unsaved: Boolean(unsaved) });
+    const unsaved = Boolean(draft && !sameAnswer(draft, head));
+    const editing = unsaved ? draft : head;
+    if (!approved && !editing?.text.trim()) {
+      unanswered.push({ id: question.id, title: question.title });
+    } else if (editing && !sameAnswer(editing, approved)) {
+      comparisons.push({ id: question.id, title: question.title, editing, approved, unsaved });
+    }
     if (approved?.text.trim()) answers.push({ title: question.title, revisionId: approved.id, text: approved.text,
       factIds: approved.factIds, count: countText(approved.text, question.rule), limit: question.limit });
   }
@@ -282,11 +295,15 @@ export function reviewSubmission(workspace, readDraft = () => undefined) {
   const requirementLinks = (workspace.research?.requirementLinks ?? []).filter(link => confirmed.has(link.factId));
   const ids = new Set([...answers.flatMap(answer => answer.factIds), ...requirementLinks.map(link => link.factId)]);
   const facts = [...ids].flatMap(id => confirmed.has(id) ? [confirmed.get(id)] : []);
+  // Keep draft-only evidence available for comparison and revalidation, outside the submitted facts.
+  const draftIds = new Set(comparisons.flatMap(({ editing }) => editing.factIds));
+  const draftFacts = [...draftIds].filter(id => !ids.has(id) && confirmed.has(id)).map(id => confirmed.get(id));
   return {
     company: workspace.company, role, scopeMismatch: role !== workspace.role,
     postingText: workspace.research?.jdText ?? "", postingSource: workspace.research?.jobPosting?.source ?? "",
     posting: capturePosting(workspace.research),
-    resume: savedResume(workspace.resume), answers, facts, requirementLinks, comparisons, excluded,
+    resume: savedResume(workspace.resume), answers, facts, requirementLinks,
+    questionCount: active.length, unanswered, comparisons, draftFacts, excluded,
   };
 }
 

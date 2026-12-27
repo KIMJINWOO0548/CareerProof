@@ -230,11 +230,15 @@ function jobRows(text, source) {
   const lines = linesWithSpans(text, source);
   const rows = [];
   let section = "";
+  let sectionLabel = "";
   let codePoints;
   for (let index = 0; index < lines.length; index++) {
     let row = lines[index];
     const heading = postingSection(postingLabel(row.text));
-    if (heading) section = heading.kind;
+    if (heading) {
+      section = heading.kind;
+      sectionLabel = postingLabel(row.text).split(/[:：]/u, 1)[0].trim();
+    }
     if (!heading && LIST_MARKER.test(row.text) && !QUESTION_LIKE.test(row.text) && section !== "questions") {
       let following = lines[index + 1];
       while (following && /^[ \t]/u.test(following.span.quote) &&
@@ -249,13 +253,48 @@ function jobRows(text, source) {
         following = lines[++index + 1];
       }
     }
-    rows.push({ ...row, heading, section });
+    rows.push({ ...row, heading, section, sectionLabel });
   }
   return rows;
 }
 
+// Keep the old priority as the lookup key for manual links and role history.
+// Only a stated condition or a recognized section may count towards the
+// required-coverage denominator. An unlabelled sentence is still reviewable.
+function requirementImportance(value, row) {
+  const required = /필수|\b(?:must(?:[- ]have)?|required|mandatory)\b/iu.test(value);
+  const preferred = /우대|\b(?:preferred|nice[- ]to[- ]have|optional)\b/iu.test(value);
+  const negated = /(?:필수|우대)\s*(?:사항|조건|요건|역량)?\s*(?:은|는|가|이|로)?\s*(?:아니|아닙|아님|아닌|아닐|하지\s*않|없)|\bnot\s+(?:required|mandatory|preferred)\b/iu.test(value);
+  if ((required && preferred) || negated) return { level: "unclassified", source: "mixed" };
+  if (required || preferred) return { level: required ? "required" : "preferred", source: "explicit" };
+  if (row.section === "required" || row.section === "preferred") {
+    return { level: row.section, source: "section", label: row.sectionLabel };
+  }
+  return { level: "unclassified", source: "inferred" };
+}
+
+export const requirementLevel = row => row.importance?.level ?? row.priority;
+export const requirementLabel = row => ({ required: "필수", preferred: "우대", unclassified: "구분 확인" })[requirementLevel(row)];
+
+export function requirementGaps(matches) {
+  const order = { required: 0, preferred: 1, unclassified: 2 };
+  return matches.filter(row => row.status !== "covered").sort((a, b) =>
+    order[requirementLevel(a)] - order[requirementLevel(b)] || Number(b.status === "missing") - Number(a.status === "missing"));
+}
+
+export function requiredCoverage(rows) {
+  const required = rows.filter(row => requirementLevel(row) === "required");
+  const requiredGaps = requirementGaps(required);
+  const covered = required.length - requiredGaps.length;
+  return {
+    totalRequired: required.length, covered, requiredGaps,
+    unclassified: rows.filter(row => requirementLevel(row) === "unclassified").length,
+    percent: required.length ? Math.round(100 * covered / required.length) : null,
+  };
+}
+
 export function parseJobDescription(text, source = "jd", { includeDuplicates = false } = {}) {
-  const requirements = [], questions = [], duties = [], applicationGuidance = [], known = new Set(), knownQuestions = new Set();
+  const requirements = [], questions = [], duties = [], applicationGuidance = [], known = new Map(), knownQuestions = new Set();
   for (const row of jobRows(text, source)) {
     const { heading, section } = row;
     const value = heading ? heading.hint : row.text.replace(LIST_MARKER, "");
@@ -287,9 +326,19 @@ export function parseJobDescription(text, source = "jd", { includeDuplicates = f
     if (!terms.length && !relevantSection && !WORK_TOPICS.some(([, pattern]) => pattern.test(value))) continue;
     const priority = section === "preferred" || (!relevantSection && /우대/u.test(value)) ? "preferred" : "required";
     const identity = `${priority}:${value.normalize("NFKC").toLowerCase().replace(/[\s.,·]/gu, "")}`;
-    if ((!includeDuplicates && known.has(identity)) || value.length < 3) continue;
-    known.add(identity);
-    requirements.push({ id: `${source}-${requirements.length + 1}`, text: value, terms, priority, span: row.span });
+    if (value.length < 3) continue;
+    const importance = requirementImportance(value, row);
+    if (!includeDuplicates && known.has(identity)) {
+      const previous = known.get(identity);
+      if (previous.importance.source === "inferred" && importance.source === "section") {
+        previous.importance = importance;
+        previous.span = row.span;
+      }
+      continue;
+    }
+    const requirement = { id: `${source}-${requirements.length + 1}`, text: value, terms, priority, importance, span: row.span };
+    known.set(identity, requirement);
+    requirements.push(requirement);
   }
   return { requirements, questions, duties, applicationGuidance };
 }
@@ -966,16 +1015,46 @@ function workCriteria(text, rules) {
     ({ label, pattern: evidence ?? request }));
 }
 
-function workThreshold(text) {
-  const match = /(\d[\d,]*)\s*(만|천)?\s*(건|년|개월)\s*이상/u.exec(text);
+// Parse one lower bound, never the last digits of a date, range or compound number.
+// A year and its remaining months form one duration; separate records are not additive.
+function workMeasure(input) {
+  const text = input.normalize("NFKC");
+  const start = text.replace(/\bb2b\b/giu, "B_B").search(/\d/u);
+  if (start < 0) return null;
+  const match = /^(\d[\d.,]*)\s*(?:([만천])\s*)?(건|년|개월)(?:\s*(\d+)\s*개월)?/u.exec(text.slice(start));
   if (!match) return null;
-  const amount = ([, value, scale, unit]) => Number(value.replaceAll(",", "")) *
-    (scale === "만" ? 10000 : scale === "천" ? 1000 : unit === "년" ? 12 : 1);
-  const count = match[3] === "건";
-  return { label: match[0], pattern: { test: evidence => {
-    const result = count ? /(\d[\d,]*)\s*(만|천)?\s*(건)/u.exec(evidence)
-      : /(\d+)\s*(만|천)?(년|개월)(?:\s*(\d+)개월)?/u.exec(evidence);
-    return result && amount(result) + Number(result[4] ?? 0) >= amount(match);
+  const [label, raw, scale, unit, months] = match;
+  const before = text.slice(0, start).trimEnd();
+  const after = text.slice(start + label.length).trimStart();
+  if (/\d/u.test(after.replace(/\bb2b\b/giu, "")) || /합산|합쳐|합한/u.test(text) ||
+      /(?:[.,+±−~∼≤≥<>\p{Pd}]|최대|최장|대략|(?:^|\s)약)$/u.test(before) ||
+      /^(?:[+±−~∼≤≥<>\p{Pd}]|부터|까지|초|말|상반기|하반기|차|째|(?:이|가|을|를|은|는)?\s*(?:미만|이하|이내|미달|내외|가량|정도|안팎|전후|넘지|못\s*되|안\s*되))/u.test(after)) return null;
+
+  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/u.test(raw)) return null;
+  const [whole, fraction = ""] = raw.replaceAll(",", "").split(".");
+  if ((scale && unit !== "건") || (unit === "년" && whole.length >= 4) ||
+      (months && (unit !== "년" || fraction || Number(months) >= 12))) return null;
+  const factor = scale === "만" ? 10000 : scale === "천" ? 1000 : unit === "년" ? 12 : 1;
+  const numerator = Number(whole + fraction) * factor;
+  const amount = numerator / 10 ** fraction.length + Number(months ?? 0);
+  if (!Number.isSafeInteger(numerator) || !Number.isSafeInteger(amount) || amount <= 0) return null;
+  return { text, label, before, after, amount, count: unit === "건" };
+}
+
+function workThreshold(text, criteria) {
+  const minimum = workMeasure(text);
+  if (!minimum || !minimum.after.startsWith("이상")) return null;
+  const orders = minimum.count && criteria.some(rule => rule.label === "주문");
+  return { label: minimum.label + " 이상", pattern: { test: evidence => {
+    const actual = workMeasure(evidence);
+    if (!actual || actual.count !== minimum.count || actual.amount < minimum.amount) return false;
+
+    // Re-check the work around the measurement, not unrelated duties in the same sentence.
+    const part = actual.text.split(/(?<=하고|했고|했으며|하며|하면서|하다가|받고)\s+|\s+(?:중|이후|후|뒤|및)\s+|,(?!\d)/u)
+      .find(segment => segment.includes(actual.label));
+    if (!part || !criteria.every(rule => rule.pattern.test(part))) return false;
+    return !orders || /주문(?:량|건수|을|이|은)?\s*(?:월(?:평균)?)?$/u.test(actual.before) ||
+      /^(?:이상\s*)?(?:의\s*)?주문/u.test(actual.after);
   } } };
 }
 
@@ -985,12 +1064,12 @@ function workEvidence(requirement, indexed) {
   const topics = workCriteria(text, WORK_TOPICS);
   if (!topics.length) return null;
   const actions = workCriteria(text, WORK_ACTIONS);
-  const criteria = [...topics, ...actions, ...workCriteria(text, WORK_QUALIFIERS)];
-  const minimum = workThreshold(text);
-  if (minimum) criteria.push(minimum);
+  const task = [...topics, ...actions, ...workCriteria(text, WORK_QUALIFIERS)];
+  const minimum = workThreshold(text, task);
+  const criteria = minimum ? [...task, minimum] : task;
   const manualConditions = [];
   if (!actions.length || ALTERNATIVE.test(text)) manualConditions.push("업무 수행 범위");
-  if (/주도|총괄|책임자|초과|이하|미만/u.test(text) || (!minimum && /\d/u.test(text.replace(/\bb2b\b/iu, "")))) {
+  if (/주도|총괄|책임자|초과|이하|미만/u.test(text) || (!minimum && /\d/u.test(text.normalize("NFKC").replace(/\bb2b\b/giu, "")))) {
     manualConditions.push("업무 범위·수치");
   }
   let missingConditions = criteria.map(rule => rule.label);
@@ -1142,7 +1221,7 @@ export function recommendQuestionFacts(workspace, title, rows = matchRequirement
   const candidates = rows.flatMap(row => {
     const topic = scopeWords(row.text).some(word => topicWords.has(word));
     return row.recommended.map(match => ({
-      ...match, requirement: row.text, priority: row.priority, status: row.status,
+      ...match, requirement: row.text, priority: requirementLevel(row), status: row.status,
       relevance: 2 * match.strongTerms.filter(term => technologies.has(term)).length + Number(topic),
     }));
   }).sort((a, b) => b.relevance - a.relevance ||
@@ -1158,7 +1237,13 @@ export function recommendQuestionFacts(workspace, title, rows = matchRequirement
 }
 
 export function prioritizedActions(matches) {
-  return matches.filter(row => row.status !== "covered").sort((a, b) => (a.priority === "required" ? 0 : 2) + (a.status === "missing" ? 0 : 1) - ((b.priority === "required" ? 0 : 2) + (b.status === "missing" ? 0 : 1))).map((row, index) => ({ priority: index + 1, requirementId: row.id, text: `${row.priority === "required" ? "필수" : "우대"} · ${row.text}`, action: row.status === "weak" ? "원문의 역할·행동·결과를 확인하여 사실 원장에 근거를 등록하세요." : "실제 경험의 출처를 찾아 등록하세요. 경험이 없다면 답변에 보유 역량으로 쓰지 마세요.", reason: row.reason, span: row.span }));
+  return requirementGaps(matches).map((row, index) => ({
+    priority: index + 1, requirementId: row.id, text: `${requirementLabel(row)} · ${row.text}`,
+    action: requirementLevel(row) === "unclassified" ? "원문에서 필수 조건인지 먼저 확인하세요." :
+      row.status === "weak" ? "원문의 역할·행동·결과를 확인하여 사실 원장에 근거를 등록하세요." :
+        "실제 경험의 출처를 찾아 등록하세요. 경험이 없다면 답변에 보유 역량으로 쓰지 마세요.",
+    reason: row.reason, span: row.span,
+  }));
 }
 
 export function portfolioCandidates(portfolio) {

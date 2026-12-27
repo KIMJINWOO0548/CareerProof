@@ -1,8 +1,16 @@
 .project-tree {
   min-height: 0;
   min-width: 0;
-  padding: 16px 12px 10px;
+  padding: 12px 8px 4px;
+  display: flex;
+  flex-direction: column;
+}
+.project-tree:empty { display: none; }
+.project-tree :is(.project-tree-header, .project-tree-filter) { flex-shrink: 0; }
+.project-tree-list {
+  min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
 }
 
@@ -27,7 +35,7 @@
   border-radius: 6px;
   background: var(--bg-surface);
   color: var(--text-primary);
-  font-size: 13px;
+  font-size: var(--ui-note);
 }
 
 .project-tree-archive {
@@ -38,11 +46,11 @@
   background: transparent;
   color: var(--text-secondary);
   text-align: left;
-  font-size: 12px;
+  font-size: var(--ui-note);
 }
 
 .project-tree-archive:hover { background: var(--bg-subtle); color: var(--text-primary); }
-.project-tree-empty { padding: 6px; color: var(--text-secondary); font-size: 12px; }
+.project-tree-empty { padding: 6px; color: var(--text-secondary); font-size: var(--ui-note); }
 
 .project-tree-header span {
   display: flex;
@@ -94,7 +102,7 @@
   border-radius: 6px;
   color: var(--text-primary);
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--ui-note);
 }
 
 .project-tree-folder {
@@ -129,7 +137,7 @@
   margin-top: 2px;
   color: var(--text-secondary);
   font-weight: 400;
-  font-size: 12px;
+  font-size: var(--ui-note);
 }
 
 .project-tree-questions {
@@ -145,7 +153,7 @@
   border: 0;
   background: transparent;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--ui-note);
 }
 
 .project-tree-question[aria-current="page"] {

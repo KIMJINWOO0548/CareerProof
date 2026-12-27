@@ -1,5 +1,5 @@
 import { base64File, postEvidence } from "./evidence-api.js";
-import { githubFactCandidates, newEvidenceCandidates, pdfFactCandidates } from "./fact-evidence-import.js";
+import { githubFactCandidates, markdownFactCandidates, newEvidenceCandidates, pdfFactCandidates } from "./fact-evidence-import.js";
 import { addFacts } from "./workspace.js";
 
 const MAX_PDF_BYTES = 5 * 1024 * 1024;
@@ -16,6 +16,11 @@ export function mountFactsImport(dialog, { workspace, launch, resume, onImported
         <label class="field"><span>이력서 PDF (최대 5 MiB)</span><input type="file" name="pdf" accept=".pdf,application/pdf" required></label>
         <label class="check-row" data-temporary hidden><input type="checkbox" name="temporary"> <span>PDF 추출을 위한 임시 파일 생성을 허용합니다.</span></label>
         <button class="btn secondary" type="submit">PDF 후보 보기</button>
+      </form>
+      <form data-markdown class="facts-import-source">
+        <label class="field"><span>Markdown 이력서 (최대 256 KiB)</span><input type="file" name="markdown" accept=".md,text/markdown" required></label>
+        <p class="description">이 기기에서 cv.md를 읽습니다. 비공개 표시가 있는 경력도 보일 수 있으니 공개할 문장만 고르세요.</p>
+        <button class="btn secondary" type="submit">Markdown 후보 보기</button>
       </form>
       <form data-github class="facts-import-source">
         <label class="field"><span>GitHub 공개 저장소 URL</span><input type="url" name="url" required maxlength="175" placeholder="https://github.com/owner/repository"></label>
@@ -36,6 +41,7 @@ export function mountFactsImport(dialog, { workspace, launch, resume, onImported
     </section>`;
 
   const pdfForm = dialog.querySelector("[data-pdf]");
+  const markdownForm = dialog.querySelector("[data-markdown]");
   const githubForm = dialog.querySelector("[data-github]");
   const pdfInput = pdfForm.elements.pdf;
   const temporary = pdfForm.querySelector("[data-temporary]");
@@ -81,7 +87,7 @@ export function mountFactsImport(dialog, { workspace, launch, resume, onImported
       label.append(check, text);
       const origin = document.createElement(candidate.source.startsWith("https://github.com/") ? "a" : "small");
       origin.className = "facts-import-origin";
-      origin.textContent = candidate.source;
+      origin.textContent = [candidate.source, candidate.period, candidate.quantity].filter(Boolean).join(" · ");
       if (origin.tagName === "A") {
         origin.href = candidate.source;
         origin.target = "_blank";
@@ -135,6 +141,16 @@ export function mountFactsImport(dialog, { workspace, launch, resume, onImported
     pdfForm.elements.temporary.checked = false;
   });
   githubForm.elements.url.addEventListener("input", () => resetSource(githubForm));
+  markdownForm.elements.markdown.addEventListener("change", () => resetSource(markdownForm));
+  markdownForm.addEventListener("submit", event => {
+    event.preventDefault();
+    lookup(markdownForm, "이력서에서 사실 후보를 찾는 중입니다.", async () => {
+      const { candidates, truncated } = await markdownFactCandidates(markdownForm.elements.markdown.files[0]);
+      const note = [truncated ? "처음 500개의 후보를 표시합니다." : "",
+        candidates.length ? "문장과 출처에 개인정보가 남아 있는지 확인하세요" : "## 제목 아래에 경력이나 성과를 적은 파일을 선택하세요."];
+      return { candidates, note: note.filter(Boolean).join(" ") };
+    });
+  });
   pdfForm.addEventListener("submit", event => {
     event.preventDefault();
     lookup(pdfForm, "PDF에서 사실 후보를 찾는 중입니다.", async signal => {
@@ -185,6 +201,7 @@ export function mountFactsImport(dialog, { workspace, launch, resume, onImported
     currentForm = undefined;
     clearPreview();
     pdfForm.reset();
+    markdownForm.reset();
     githubForm.reset();
     temporary.hidden = true;
     if (launch.isConnected) launch.focus();

@@ -1,24 +1,26 @@
 import { countText } from "./analysis.js";
 import { mountCalibration } from "./calibration.js";
 import { applyCountingPreset, countingPresets } from "./counting-presets.js";
-import { matchRequirements, recommendQuestionFacts } from "./research.js";
+import { matchRequirements, recommendQuestionFacts, requirementLabel } from "./research.js";
 import { mountResearch } from "./research-ui.js";
 import { mountFacts } from "./facts-ui.js";
 import { mountResume } from "./resume-ui.js";
 import { hasResumeContent, resumeDigest, resumeEditFields, resumeTemplates } from "./resume.js";
 import { buildSubmissionReview, exportAnswerDetails, mountApplications } from "./application-ui.js";
+import { openTrackerImport, prepareTrackerImport } from "./career-ops-import.js";
 import { questionGuide } from "./writer-guide.js";
 import { highlightAnswer, mountWriterReview } from "./writer-review.js";
 import { mountWriterProposal } from "./writer-proposal.js";
 import { mountWriterContext } from "./writer-context.js";
 import { mountProjectTree } from "./project-tree.js";
+import { createCommandSearch } from "./command-search.js";
 import { sampleTourWorkspace } from "./demo.js";
 import { mountCommittee } from "./committee-ui.js";
 import { createLoop } from "./loop.js";
 import { createRunJournal, ensureSession, flushRunJournals } from "./journal.js";
 import { mountStyleTools } from "./style-tools.js";
 import { openAgentDraft } from "./agent-ui.js";
-import { download, saveProjectArchive } from "./export-file.js";
+import { archiveDigest, download, saveJsonBackup, saveProjectArchive } from "./export-file.js";
 import { RemoteRun, listRemoteRuns, openRemoteRun, startRemoteRun, deleteRemoteRun } from "./remote-runs.js";
 import { applyBaseProfile, baseProfileFromWorkspace, normalizeBaseProfile } from "./base-profile.js";
 import { mountOnboarding } from "./onboarding.js";
@@ -274,9 +276,9 @@ function applyDesktopSave(prepare) {
   return desktopChange;
 }
 
-async function waitForResumeDrafts() {
-  while (projects.some(record => record.resumeDraftDigest)) {
-    await Promise.all(projects.map(record => record.resumeDraftDigest));
+async function waitForResumeDrafts(records = projects) {
+  while (records.some(record => record.resumeDraftDigest)) {
+    await Promise.all(records.map(record => record.resumeDraftDigest));
   }
 }
 
@@ -702,6 +704,13 @@ function openSubmissionReview(target = workspace, application, onRecorded) {
   const { html, bind } = buildSubmissionReview(target, {
     application, readDraft: question => record.drafts.get(question.id), onSave: next => saveApplication(target, next),
     readResumeDraft: () => record.resumeDraft,
+    onCheckRequirement: id => {
+      if (workspace !== target) activateProject(record);
+      if (dialog.open) dialog.close();
+      researchSelection = id;
+      goto("research", false);
+      stage.querySelector('.matrix-requirement[aria-pressed="true"]')?.focus();
+    },
     onEditResume: () => {
       if (workspace !== target) activateProject(record);
       if (dialog.open) dialog.close();
@@ -740,12 +749,13 @@ function welcome() {
       <div id="manual-project">${createProjectForm()}</div>
       <p class="study-privacy">
         <svg viewBox="0 0 24 24" class="study-icon" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>
-        ${desktopMode ? "작성 내용은 이 기기에 자동 저장됩니다." :
+        ${desktopMode ? (desktopError ? "자동 저장 상태를 확인하고 작업 공간을 백업해 주세요." : "작성 내용은 이 기기에 자동 저장됩니다.") :
           "작업은 이 탭에만 보관됩니다. 닫기 전에 작업 JSON을 내보내세요."}
       </p>
       <div class="study-restore">
         <h3>이어서 작성</h3>
-        <div class="actions">${button("작업 JSON 열기", "restore", "ghost")}${button("작업 공간 백업·복원", "workspace-backup", "ghost")}</div>
+        <div class="actions">${button("작업 JSON 열기", "restore", "ghost")}${button("작업 공간 백업·복원", "workspace-backup", "ghost")}
+          ${button("Career-Ops 가져오기", "import-tracker", "ghost")}</div>
       </div>
     </section>
   </div>`;
@@ -871,6 +881,67 @@ function openBaseProfile() {
   });
 }
 
+function backupStatus(status, saved) {
+  if (status === "cancelled") return "파일 저장을 취소했습니다.";
+  if (status === "verify") return "다운로드를 요청했습니다. 내려받은 파일을 확인해 주세요.";
+  return saved;
+}
+
+async function saveBackupInDialog(modal, prepare) {
+  const controls = modal.querySelectorAll("button:enabled, input:enabled");
+  const status = modal.querySelector("[data-archive-status]");
+  const error = modal.querySelector("[data-archive-error]");
+  const preventClose = event => event.preventDefault();
+  const focused = document.activeElement;
+  for (const control of controls) control.disabled = true;
+  modal.addEventListener("cancel", preventClose);
+  modal.setAttribute("aria-busy", "true");
+  status.textContent = "저장할 파일을 준비하고 있습니다.";
+  error.textContent = "";
+  try {
+    const { name, text, message } = await prepare();
+    const outcome = await saveJsonBackup(name, text);
+    status.textContent = backupStatus(outcome, message);
+  } catch (failure) {
+    status.textContent = "";
+    error.textContent = failure.message;
+  } finally {
+    modal.removeEventListener("cancel", preventClose);
+    modal.removeAttribute("aria-busy");
+    for (const control of controls) control.disabled = false;
+    focused?.focus({ preventScroll: true });
+  }
+}
+
+function importTracker() {
+  if (desktopMode && !desktopReady) throw new Error("로컬 저장을 다시 사용할 수 있을 때 지원 기록을 가져오세요.");
+  openTrackerImport(openDialog, projects.map(record => record.workspace), baseProfile, async (rows, profile) => {
+    function prepare() {
+      if (generating() || committeeView?.isBusy()) {
+        throw new Error("진행 중인 작성이나 심사를 마친 뒤 가져오세요.");
+      }
+      if (profile && profile !== baseProfile) throw new Error("내 기본 프로필이 바뀌었습니다. 가져오기 화면을 다시 열어 주세요.");
+      const { session, added } = prepareTrackerImport(captureDesktopSession(), rows, profile);
+      const imported = added.map(restoredProject);
+      return { session, publish() {
+        projects.push(...imported);
+        dialog.close();
+        activateProject(imported[0]);
+        if (!desktopMode) {
+          for (const project of imported) project.needsBackup = project.unsaved = true;
+          trackChanges(true, false);
+        }
+        tell(`Career-Ops에서 지원 기록 ${imported.length}개를 가져왔습니다. 실제 지원일과 전형 상태를 확인하세요.`);
+      } };
+    }
+    if (desktopMode) await applyDesktopSave(prepare);
+    else {
+      await waitForResumeDrafts();
+      prepare().publish();
+    }
+  });
+}
+
 function openWorkspaceBackup() {
   const available = projects.map(record => record.workspace);
   const profile = baseProfile;
@@ -882,32 +953,22 @@ function openWorkspaceBackup() {
     ${profile ? '<label><input type="checkbox" name="archive-base-profile"> 내 기본 프로필도 포함</label>' : ""}
     <div class="cta-row"><button class="btn primary" type="button" data-archive-download${available.length || profile ? "" : " disabled"}>백업 JSON 다운로드</button>
       <button class="btn secondary" type="button" data-archive-open>백업 JSON 복원</button></div>
-    <p data-archive-error role="alert"></p>
+    <p data-archive-status role="status"></p><p data-archive-error role="alert"></p>
     </div>`, modal => {
-    modal.querySelector("[data-archive-download]").onclick = async () => {
-      const error = modal.querySelector("[data-archive-error]");
-      try {
-        const indexes = new Set([...modal.querySelectorAll('[name="archive-project"]:checked')].map(control => Number(control.value)));
-        const selected = new Set(available.filter((_item, index) => indexes.has(index)));
-        await waitForResumeDrafts();
-        if (!modal.open) return;
-        const records = projects.filter(record => selected.has(record.workspace)).map(captureProject);
-        const included = modal.querySelector('[name="archive-base-profile"]:checked') ? profile : undefined;
-        const text = createWorkspaceArchive(records, included);
-        download("CareerProof-작업-공간.json", text, "application/json;charset=utf-8");
-        error.textContent = "";
-      } catch (failure) { error.textContent = failure.message; }
-    };
+    modal.querySelector("[data-archive-download]").onclick = () => saveBackupInDialog(modal, async () => {
+      const selected = new Set([...modal.querySelectorAll('[name="archive-project"]:checked')].map(control => available[Number(control.value)]));
+      const records = projects.filter(record => selected.has(record.workspace));
+      if (records.length !== selected.size) throw new Error("프로젝트 목록이 바뀌었습니다. 백업 화면을 다시 열어 주세요.");
+      await waitForResumeDrafts(records);
+      const included = modal.querySelector('[name="archive-base-profile"]:checked') ? profile : undefined;
+      const text = createWorkspaceArchive(records.map(captureProject), included);
+      return { name: "CareerProof-작업-공간.json", text, message: `프로젝트 ${records.length}개${included ? "와 기본 프로필" : ""}를 백업했습니다.` };
+    });
     modal.querySelector("[data-archive-open]").onclick = () => {
       modal.close();
       restoreArchiveFile.click();
     };
   });
-}
-
-async function archiveDigest(bytes) {
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function prepareCloseProject(record, archive) {
@@ -1206,7 +1267,7 @@ async function reviewRoleChange(posting) {
   const formatDeadline = ({ deadline, deadlineTime }) => deadline ?
     [deadline, deadlineTime?.time, deadlineTime?.offset ? `UTC${deadlineTime.offset}` : deadlineTime ? "시간대 미확인" : ""].filter(Boolean).join(" ") : "미정";
   const requirementSummary = (label, rows) => roleQuestionSummary(label, rows.map(row => ({
-    title: `${row.scope === "common" ? "공통 · " : ""}${row.priority === "required" ? "필수" : "우대"} · ${row.text}`,
+    title: `${row.scope === "common" ? "공통 · " : ""}${requirementLabel(row)} · ${row.text}`,
   })));
   return new Promise(resolve => {
     let applied = false;
@@ -1388,23 +1449,23 @@ function evidenceRecommendations(requirementRows) {
   const rows = requirementRows.filter(row => row.recommended.length);
   if (!rows.length) return "";
   return `<details class="action-details"><summary>공고 요건에서 근거 찾기</summary>
-    <ul class="list-reset form-flow">${rows.map(row => `<li>
+    <ul class="list-reset form-flow">${rows.map((row, rowIndex) => `<li>
       <details class="action-details"><summary>${esc(row.text)}</summary>
-      <ul class="list-reset form-flow">${row.recommended.map(match => `<li>
-        <blockquote>${esc(match.span.quote)}</blockquote><p class="metadata">${esc(match.source)}</p>
+      <ul class="list-reset form-flow">${row.recommended.map((match, index) => `<li>
+        <blockquote>${esc(match.span.quote)}</blockquote><p class="metadata" id="evidence-source-${rowIndex}-${index}">${esc(match.source)}</p>
         <button class="btn ghost" type="button" data-recommended-fact="${esc(match.factId)}"
-          aria-label="${esc(`${match.source} 근거를 문항에 연결`)}" aria-pressed="false">근거 연결</button>
+          aria-describedby="evidence-source-${rowIndex}-${index}" aria-pressed="false">근거 연결</button>
       </li>`).join("")}</ul></details></li>`).join("")}</ul></details>`;
 }
 
 function recommendedFacts(rows) {
   if (!rows.length) return "";
   return `<section class="writer-recommendations" aria-labelledby="recommendations-title"><h3 id="recommendations-title">추천 근거</h3>
-    <ul class="list-reset">${rows.map(row => `<li><div class="recommended-copy">
-      <p title="${esc(row.span.quote)}">${esc(row.span.quote)}</p>
-      <small title="${esc(row.source)}">${row.priority === "required" ? "필수" : "우대"} · ${esc(row.requirement)} · ${esc(row.source)}</small>
+    <ul class="list-reset">${rows.map((row, index) => `<li><div class="recommended-copy">
+      <p id="recommended-quote-${index}" title="${esc(row.span.quote)}">${esc(row.span.quote)}</p>
+      <small title="${esc(row.source)}">${requirementLabel(row)} · ${esc(row.requirement)} · ${esc(row.source)}</small>
     </div><button class="btn ghost" type="button" data-recommended-fact="${esc(row.factId)}"
-      aria-label="근거 연결 · ${esc(row.span.quote)}" aria-pressed="false">근거 연결</button></li>`).join("")}</ul></section>`;
+      aria-describedby="recommended-quote-${index}" aria-pressed="false">근거 연결</button></li>`).join("")}</ul></section>`;
 }
 
 function writingGuide(question) {
@@ -1724,7 +1785,7 @@ function exportPage() {
         "경력·학력·프로젝트·기술 스택을 A4 제출 문서로 구성합니다."}</p>
       ${button("이력서 · 경력기술서 열기", "to-resume", "secondary")}</section>
       <section class="panel"><h2>현재 프로젝트 JSON</h2>
-      <p class="description">${desktopMode ? "프로젝트는 이 기기에 자동 저장됩니다. " : "이 탭을 닫으면 작업 내용이 사라집니다. "}사실 원장, 문항, 저장한 편집 이력과 확정본이 파일에 포함됩니다.</p>
+      <p class="description">${desktopMode ? "" : "이 탭을 닫으면 작업 내용이 사라집니다. "}사실 원장, 문항, 저장한 편집 이력과 확정본이 파일에 포함됩니다.</p>
       ${dirty ? `<p class="note">저장 전인 문항 ${dirty}개가 있습니다. 편집본을 저장하면 작업 파일을 받을 수 있습니다.</p>` : ""}
       <div class="cta-row">${button("작업 JSON 다운로드","backup","secondary",Boolean(dirty))}${button("작업 JSON 복원","restore")}</div>
     </section></aside></div>`;
@@ -2230,6 +2291,7 @@ async function handleAction(action) {
     case "print": window.print(); break;
     case "restore": restoreFile.click(); break;
     case "workspace-backup": openWorkspaceBackup(); break;
+    case "import-tracker": importTracker(); break;
     case "paste-draft": openPasteDraft(q); break;
     case "base-profile": openBaseProfile(); break;
     case "new-project":
@@ -2337,11 +2399,15 @@ async function handleAction(action) {
       refreshModelPanel();
       stage.querySelector("#answer")?.focus();
       break;
-    case "backup":
-      download(`${workspace.company}-CareerProof.json`, backupWorkspace(workspace), "application/json;charset=utf-8");
-      trackChanges(false, false);
-      tell("작업 JSON 다운로드를 요청했습니다.");
+    case "backup": {
+      const target = workspace;
+      const text = backupWorkspace(target);
+      const outcome = await saveJsonBackup(`${target.company}-CareerProof.json`, text);
+      if (workspace !== target) break;
+      if (outcome === "saved" && text === backupWorkspace(target)) trackChanges(false, false);
+      tell(backupStatus(outcome, "요청 시점의 작업 JSON을 저장했습니다."));
       break;
+    }
   }
 }
 
@@ -2388,32 +2454,47 @@ function mountCommands() {
   const trigger = document.querySelector("#command-open");
   const query = commandPalette.querySelector("#command-query");
   const results = commandPalette.querySelector("#command-results");
+  const count = commandPalette.querySelector("#command-count");
+  const more = commandPalette.querySelector("#command-more");
   const mac = /Mac/u.test(navigator.platform);
   document.querySelector("#command-shortcut").textContent = mac ? "⌘ K" : "Ctrl K";
+  const batchSize = 20;
+  let search;
   let matches = [];
 
+  function showBatch() {
+    const start = results.childElementCount;
+    const batch = matches.slice(start, start + batchSize);
+    results.insertAdjacentHTML("beforeend", batch.map((item, i) =>
+      `<li><button type="button" data-command="${start + i}"><span>${esc(item.title)}</span>${item.detail ? `<small>${esc(item.detail)}</small>` : ""}</button></li>`
+    ).join(""));
+    const remaining = matches.length - results.childElementCount;
+    more.hidden = remaining === 0;
+    if (remaining) more.textContent = `${Math.min(batchSize, remaining)}개 더 보기`;
+    count.textContent = remaining ? `총 ${matches.length}개 중 ${results.childElementCount}개 표시` :
+      matches.length ? `검색 결과 ${matches.length}개` : "일치하는 결과가 없습니다.";
+    if (start) results.children[start].querySelector("button").focus();
+  }
+
   function fill() {
-    const commands = [
+    if (!search) return;
+    matches = search(query.value);
+    results.replaceChildren();
+    results.scrollTop = 0;
+    showBatch();
+  }
+
+  function open() {
+    if (document.querySelector("dialog[open]")) return;
+    search = createCommandSearch([
       { title: "새 프로젝트", execute: () => handleAction("new-project") },
       { title: "샘플 데이터로 바로 보기", execute: () => handleAction("demo") },
       { title: "내 기본 프로필", execute: openBaseProfile },
       { title: "작업 JSON 열기", execute: () => handleAction("restore") },
       { title: "작업 공간 백업·복원", execute: openWorkspaceBackup },
+      { title: "Career-Ops 지원 기록 가져오기", execute: importTracker },
       ...Object.entries(titles).filter(() => workspace).map(([key, title]) => ({ title, execute: () => goto(key) })),
-      ...projects.flatMap((project, index) => activeQuestions(project.workspace).map(question => ({
-        title: question.title, detail: project.workspace.company,
-        execute: () => openProjectDocument(index, question.id),
-      }))),
-    ];
-    const needle = query.value.trim().toLocaleLowerCase("ko-KR");
-    matches = commands.filter(item => (item.title + " " + (item.detail ?? "")).toLocaleLowerCase("ko-KR").includes(needle)).slice(0, 20);
-    results.innerHTML = matches.length ? matches.map((item, i) =>
-      `<li><button type="button" data-command="${i}">${esc(item.title)}${item.detail ? `<small>${esc(item.detail)}</small>` : ""}</button></li>`
-    ).join("") : '<li class="command-empty">일치하는 결과가 없습니다.</li>';
-  }
-
-  function open() {
-    if (document.querySelector("dialog[open]")) return;
+    ], projects, openProjectDocument);
     query.value = "";
     fill();
     commandPalette.showModal();
@@ -2429,27 +2510,37 @@ function mountCommands() {
 
   trigger.onclick = open;
   commandPalette.querySelector("#command-close").onclick = () => commandPalette.close();
+  commandPalette.addEventListener("close", () => {
+    if (commandPalette.open) return;
+    search = null;
+    matches = [];
+    results.replaceChildren();
+    query.value = "";
+  });
   query.addEventListener("input", fill);
+  more.onclick = showBatch;
   results.addEventListener("click", event => {
     const selection = event.target.closest("[data-command]");
     if (selection) run(Number(selection.dataset.command));
   });
   commandPalette.addEventListener("keydown", event => {
-    if (event.isComposing) return;
+    // A Korean IME can send 229 for the Enter that commits a syllable.
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && event.target === query) {
       event.preventDefault();
       run(0);
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const buttons = [...results.querySelectorAll("button")];
-    const index = buttons.indexOf(document.activeElement);
-    const next = event.key === "ArrowDown" ? (index + 1) % buttons.length : index - 1;
-    if (!buttons.length) return;
+    const controls = [query, ...results.querySelectorAll("button")];
+    if (!more.hidden) controls.push(more);
+    const index = controls.indexOf(document.activeElement);
+    if (index < 0 || controls.length === 1) return;
     event.preventDefault();
-    (buttons[next] ?? query).focus();
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    controls[(index + step + controls.length) % controls.length].focus();
   });
   document.addEventListener("keydown", event => {
-    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" || event.isComposing) return;
+    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     open();
   });

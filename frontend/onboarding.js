@@ -1,7 +1,7 @@
 import { countText } from "./analysis.js";
 import { extractResume, postEvidence } from "./evidence-api.js";
 import { newEvidenceCandidates, pdfFactCandidates } from "./fact-evidence-import.js";
-import { emptyResearch, jobPostingRoleOptions, matchRequirements, parseJobDescription, selectJobPostingRole, termsIn } from "./research.js";
+import { emptyResearch, jobPostingRoleOptions, matchRequirements, parseJobDescription, requirementLevel, selectJobPostingRole, termsIn } from "./research.js";
 import { mergeResumeCandidates, parseResumePdf } from "./resume-import.js";
 import { renderPdfPageRecovery, renderResumeCandidateRows } from "./resume-ui.js";
 import { questionGuide } from "./writer-guide.js";
@@ -57,7 +57,7 @@ export function buildOnboardingProject(filename, extraction, posting, roleIndex 
   });
   const matches = matchRequirements(workspace, requirements);
   const draft = saveRevision(workspace, question.id, { text: draftStarter(question, workspace.facts, matches), factIds: [], baseRevisionId: null });
-  const required = matches.filter(row => row.priority === "required");
+  const required = matches.filter(row => requirementLevel(row) === "required");
   const confirmed = required.filter(row => row.status === "covered").length;
   const related = required.filter(row => row.matches.some(match => match.matchedTerms.length)).length;
   return {

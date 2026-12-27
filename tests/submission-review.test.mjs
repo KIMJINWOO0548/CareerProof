@@ -6,7 +6,7 @@ import { prepareInterview } from "../frontend/interview.js";
 import { emptyResearch, parseJobDescription, selectJobPostingRole } from "../frontend/research.js";
 import { resumeEditFields } from "../frontend/resume.js";
 import {
-  activeQuestions, addFact, applyRoleChange, approveRevision, backupWorkspace, confirmFact,
+  activeQuestions, addFact, addQuestion, applyRoleChange, approveRevision, backupWorkspace, confirmFact,
   createWorkspace, planRoleChange, restoreWorkspace, saveRevision, setApplicationState, setResearch,
   setResumeProfile,
 } from "../frontend/workspace.js";
@@ -18,6 +18,23 @@ const posting = {
     "모집분야: 영업지원", "자격요건", "- 보험 영업 경험", "지원 문항", "- 영업 경험을 기술하세요. (500자 이내)",
   ].join("\n"),
 };
+
+test("preflight links to unsatisfied current requirements without blocking a submission or changing the snapshot", () => {
+  const workspace = createWorkspace({ company: "가상보험", role: "지원" });
+  setResumeProfile(workspace, { name: "가상 지원자" });
+  assert.doesNotMatch(buildSubmissionReview(workspace, {}).html, /data-submission-requirement|필수 요건/u);
+  setResearch(workspace, { ...emptyResearch(), jdText: "React 개발 경험\n자격요건\n- Redis 운영 경험\n우대사항\n- Git 개발 경험" });
+  const { html } = buildSubmissionReview(workspace, {});
+  assert.match(html, /필수 요건 1개 중 0개 충족/u);
+  assert.match(html, /구분 확인 1개/u);
+  assert.match(html, /data-submission-requirement="jd-2"/u);
+  assert.doesNotMatch(html, /data-submission-requirement="jd-[13]"|type="submit"[^>]*disabled/u);
+  assert.equal(submissions.recordSubmission(workspace).snapshots[0].requirementGaps, undefined);
+  applyRoleChange(workspace, planRoleChange(workspace, selectJobPostingRole(posting, 1)));
+  const switched = buildSubmissionReview(workspace, {}).html;
+  assert.match(switched, /보험 영업 경험/u);
+  assert.doesNotMatch(switched, /SQL 활용 경험|Redis 운영 경험/u);
+});
 
 test("submission preview offers separate saved-resume confirmation when a draft differs", () => {
   const { workspace } = applicationFixture();
@@ -117,6 +134,65 @@ test("preflight shows scoped approvals, character counts, evidence, resume and a
   assert.equal(review.comparisons[0].approved.text, ai.revision.text);
   assert.deepEqual(review.excluded.map(question => question.id), [sales.question.id]);
   assert.equal(submissions.reviewSubmission({ ...workspace, role: "영업지원" }).scopeMismatch, true);
+});
+
+test("현재 직무의 미작성과 미확정 문항만 누락으로 알리고 기록 범위를 확인받는다", () => {
+  const { workspace, sales, evidence } = applicationFixture();
+  const blank = addQuestion(workspace, { title: "협업 경험", limit: 200 });
+  const pending = addQuestion(workspace, { title: "입사 후 계획", limit: 200 });
+  saveRevision(workspace, pending.id, { text: "작성 중인 계획", factIds: [], baseRevisionId: null });
+  const readDraft = question => {
+    assert.notEqual(question.id, sales.question.id);
+    if (question.id === blank.id) return { text: "  \n", factIds: [evidence.id] };
+  };
+  const review = submissions.reviewSubmission(workspace, readDraft);
+  assert.equal(review.questionCount, 3);
+  assert.deepEqual(review.unanswered.map(question => question.id), [blank.id]);
+  assert.deepEqual(review.comparisons.map(item => item.title), [pending.title]);
+  assert.equal(review.answers.length, 1);
+  const { html } = buildSubmissionReview(workspace, { readDraft });
+  assert.match(html, /현재 직무 문항 3개 중 확정 답변 1개/u);
+  assert.match(html, /미작성 · 협업 경험/u);
+  assert.match(html, /미확정 · 입사 후 계획/u);
+  assert.match(html, /name="confirmAnswerScope" required/u);
+  assert.match(html, /type="submit"[^>]*disabled/u);
+  const [snapshot] = submissions.recordSubmission(workspace).snapshots;
+  assert.deepEqual(snapshot.answers.map(answer => answer.title), [review.answers[0].title]);
+});
+
+test("본문과 근거 수가 같아도 추가·제외된 근거의 출처와 문장을 비교하고 확정 근거만 기록한다", () => {
+  const { workspace, ai, evidence } = applicationFixture();
+  const added = confirmFact(workspace, addFact(workspace, {
+    text: "SQL <재확인> 결과 17건을 검증했습니다.", source: "새 기록 & 검토",
+  }).id);
+  const readDraft = () => ({ text: ai.revision.text, factIds: [added.id] });
+  const { html } = buildSubmissionReview(workspace, { readDraft });
+  assert.match(html, /확정 후 변경 · 분석 경험/u);
+  assert.match(html, /편집본에서 추가한 근거[\s\S]*새 기록 &amp; 검토[\s\S]*SQL &lt;재확인&gt;/u);
+  assert.match(html, /편집본에서 제외한 근거[\s\S]*집계 검증 기록[\s\S]*제가 직접 SQL/u);
+  assert.match(html, /name="confirmAnswerScope"/u);
+  assert.doesNotMatch(html, /<재확인>/u);
+  const [snapshot] = submissions.recordSubmission(workspace).snapshots;
+  assert.deepEqual(snapshot.facts.map(fact => fact.id), [evidence.id]);
+  assert.deepEqual(snapshot.answers[0].factIds, [evidence.id]);
+  assert.doesNotMatch(JSON.stringify(snapshot), /새 기록/u);
+});
+
+test("이력서 단독 기록과 다른 직무 문항은 불필요한 확인을 요구하지 않는다", () => {
+  const { workspace } = applicationFixture();
+  const scoped = buildSubmissionReview(workspace, {});
+  assert.match(scoped.html, /영업 경험.*다른 직무/u);
+  assert.doesNotMatch(scoped.html, /confirmAnswerScope/u);
+  const resumeOnly = createWorkspace({ company: "다람솔", role: "개발" });
+  setResumeProfile(resumeOnly, { name: "가상 지원자", summary: "이력서만 제출" });
+  const direct = buildSubmissionReview(resumeOnly, {});
+  assert.doesNotMatch(direct.html, /confirmAnswerScope|type="submit"[^>]*disabled/u);
+  addQuestion(resumeOnly, { title: "선택 문항", limit: 100 });
+  const partial = buildSubmissionReview(resumeOnly, {});
+  assert.match(partial.html, /미작성 · 선택 문항/u);
+  assert.match(partial.html, /저장한 이력서만 기록/u);
+  assert.match(partial.html, /name="confirmAnswerScope"/u);
+  assert.equal(submissions.recordSubmission(resumeOnly).snapshots[0].answers.length, 0);
 });
 
 test("a saved submission keeps role, posting, resume and evidence, and reuses an identical posting version", () => {
