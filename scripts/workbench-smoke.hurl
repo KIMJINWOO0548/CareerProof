@@ -75,6 +75,11 @@ HTTP 200
 [Asserts]
 header "Content-Type" contains "text/javascript"
 
+GET {{base_url}}/inline-evidence.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+
 GET {{base_url}}/facts-ui.js
 HTTP 200
 [Asserts]

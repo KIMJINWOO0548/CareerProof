@@ -243,6 +243,67 @@ body :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   width: 100%; max-width: none; margin: 0; padding: 0; background: var(--bg-surface);
 }
 #stage { width: 100%; flex: 1; min-height: 0; overflow: auto; }
+#application-steps {
+  flex: none;
+  padding: 3px clamp(10px, 4vw, 60px);
+  border-block-end: 1px solid var(--line);
+  background: var(--paper);
+}
+#application-steps ol {
+  display: flex;
+  align-items: center;
+  max-width: 740px;
+  margin: 0 auto;
+  padding: 0;
+  list-style: none;
+}
+#application-steps li { display: flex; align-items: center; }
+#application-steps li:not(:last-child) { flex: 1; }
+#application-steps li:not(:last-child)::after {
+  content: "";
+  flex: 1;
+  margin-inline: clamp(5px, 1.2vw, 20px);
+  border-top: 1px solid var(--line);
+}
+#application-steps button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 4px;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  font: 550 var(--ui-body)/1.3 var(--sans);
+  white-space: nowrap;
+}
+#application-steps span {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--input-line);
+  border-radius: 50%;
+  font: 600 var(--ui-note)/1 "Inter", var(--sans);
+}
+#application-steps button:enabled:hover { background: var(--tint); color: var(--blue-hover); }
+#application-steps button[aria-current] { color: var(--blue-hover); font-weight: 750; opacity: 1; }
+#application-steps button[aria-current] span { background: var(--accent); border-color: var(--accent); color: white; }
+@media screen and (max-width: 570px) {
+  #application-steps { padding: 2px 4px; }
+  #application-steps ol { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); }
+  #application-steps li { position: relative; justify-content: center; }
+  #application-steps li:not(:last-child)::after {
+    position: absolute;
+    inset: 16px calc(-50% + 18px) auto calc(50% + 18px);
+    margin: 0;
+  }
+  #application-steps button { flex-direction: column; width: 100%; gap: 4px; padding-inline: 0; }
+}
+@media (forced-colors: active) {
+  #application-steps button[aria-current] span { outline: 2px solid Highlight; }
+}
 #stage:has(> .writer-workspace, > .committee.has-report) { overflow: hidden; }
 .sample-tour { display: flex; flex: 0 0 auto; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px;
   padding: 8px 16px; border-block-end: 1px solid var(--border-default); background: var(--bg-app); }

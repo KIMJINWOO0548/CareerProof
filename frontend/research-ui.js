@@ -163,6 +163,7 @@ function jobImportPanel(onApply, hasCurrentPosting) {
     }, true);
     apply.disabled = !picked;
     showSections(picked);
+    load.className = "btn secondary";
     preview.hidden = false;
 
     function showSections(candidate) {
@@ -193,6 +194,7 @@ function jobImportPanel(onApply, hasCurrentPosting) {
 
   function reset() {
     request?.abort(); request = null; load.disabled = false;
+    load.className = "btn primary";
     preview.hidden = true; preview.replaceChildren(); showStatus("");
   }
 
@@ -314,10 +316,13 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
     const progress = node("progress"); progress.setAttribute("aria-label", "필수 자격요건 충족률"); progress.max = 100;
     const summaryStats = node("div", null, "coverage-stats");
     const unknownCount = node("small", "", "coverage-unknown");
-    const focusGap = node("button", "", "btn ghost coverage-gap");
+    const focusGap = node("button", "", "btn secondary coverage-gap");
     focusGap.type = "button";
     focusGap.setAttribute("aria-controls", "research-requirements");
-    summaryLine.append(summaryLabel, progress, summaryStats, unknownCount, focusGap);
+    const write = node("button", "문항 작성으로", "btn secondary");
+    write.type = "button";
+    write.dataset.action = "to-writer";
+    summaryLine.append(summaryLabel, progress, summaryStats, unknownCount, focusGap, write);
     summary.append(summaryTitle, summaryLine);
     view.append(summary);
 
@@ -414,8 +419,15 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
       { key: "import", label: "공고 URL·HTML 가져오기", content: importHost },
     ];
     let openTool = null;
+    function prioritizeAction() {
+      const editing = openTool?.key === "source" || openTool?.key === "import";
+      focusGap.className = editing ? "btn secondary coverage-gap" : "btn primary coverage-gap";
+      write.hidden = editing || !focusGap.hidden || !workspace.research?.jdText.trim();
+      write.className = "btn primary";
+    }
     function selectTool(selected) {
       openTool = selected;
+      prioritizeAction();
       toolBody.hidden = !selected;
       toolBody.scrollTop = 0;
       for (const entry of toolEntries) {
@@ -444,6 +456,7 @@ export function mountResearch(stage, { workspace, onChanged = () => {}, onFact, 
       unknownCount.hidden = initial.unclassified === 0;
       unknownCount.textContent = `구분 확인 ${initial.unclassified}개 · 충족률 제외`;
       focusGap.hidden = !initial.requiredGaps.length;
+      prioritizeAction();
       focusGap.textContent = `필수 보완 ${initial.requiredGaps.length}개 보기`;
       focusGap.onclick = () => {
         const gaps = initial.requiredGaps;

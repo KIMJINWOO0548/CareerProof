@@ -22,7 +22,7 @@ export function proposalChanges(text, proposed) {
   };
 }
 
-export function mountWriterProposal(stage, { draft, onAccept, onReject }) {
+export function mountWriterProposal(stage, { draft, onAccept, onReject, onCompare }) {
   const host = stage.querySelector("#writer-proposal");
   const documentView = stage.querySelector(".writer-document");
   const editor = stage.querySelector("#answer");
@@ -67,6 +67,7 @@ export function mountWriterProposal(stage, { draft, onAccept, onReject }) {
     documentView.hidden = comparing;
     host.hidden = !proposal;
     host.classList.toggle("is-comparing", comparing);
+    onCompare?.(comparing);
     host.replaceChildren();
     if (!documentView.hidden && restoreScroll) editor.scrollTop = savedScroll;
     if (!proposal) return;

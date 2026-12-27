@@ -66,7 +66,35 @@ async function checkSnapshot(file, reopened = false) {
   assert.ok(!raw.includes(contentBase64) && !raw.includes("Evidence: 12 test cases."));
 }
 
+async function checkStep(page, name, action) {
+  const steps = page.locator("#application-steps");
+  assert.equal(await steps.locator("button").count(), 4);
+  assert.equal(await steps.locator('[aria-current="step"]').getAttribute("data-step"), name);
+  const primary = page.locator(".app-shell .btn.primary:visible");
+  assert.equal(await primary.count(), 1);
+  assert.equal((await primary.innerText()).trim(), action);
+}
+
 async function checkComparison(page) {
+  await checkStep(page, "export", "제출 전 확인");
+  await page.locator('[data-step="facts"]').click();
+  await checkStep(page, "facts", "자료 가져오기");
+  await page.locator('[data-step="research"]').click();
+  await checkStep(page, "research", "공고 저장 · 요구사항 갱신");
+  await page.locator('[data-step="committee"]').click();
+  await checkStep(page, "committee", "문항 작성으로");
+  await page.locator('[data-nav="resume"]').click();
+  await checkStep(page, "facts", "이력서 정보 저장");
+  const field = page.locator('[data-resume-person] [data-resume-field="summary"]');
+  const mark = page.locator(".resume-live-pages mark");
+  await field.fill(summary + " 추가 문장");
+  await mark.first().waitFor();
+  assert.equal((await mark.allTextContents()).join("").trim(), "추가 문장");
+  const paper = await page.locator(".resume-live-paper").first().boundingBox();
+  assert.ok(paper.width > 0 && Math.abs(paper.width - paper.height * 210 / 297) < 1);
+  await field.fill(summary);
+  await mark.first().waitFor({ state: "detached" });
+  await page.locator('[data-step="export"]').click();
   console.log("Checking PDF against the saved application");
   await page.getByRole("button", { name: "제출 전 확인", exact: true }).click();
   const review = page.locator("[data-submission-review]");
@@ -188,6 +216,18 @@ function callTool(port, code, name, args = {}) {
 
 async function checkWriter(page) {
   const answer = page.locator("#answer");
+  await checkStep(page, "committee", "확정 검토");
+  const unsupported = "주문 83건을 처리했습니다.";
+  await answer.fill(unsupported);
+  await checkStep(page, "committee", "편집본 저장");
+  await page.locator("[data-evidence-next]").press("Enter");
+  const reason = page.locator("#writer-evidence-note [data-evidence-reason]");
+  await reason.waitFor();
+  assert.match(await reason.textContent(), /83건/u);
+  await page.keyboard.press("Escape");
+  assert.equal(await reason.isVisible(), false);
+  assert.equal(await answer.inputValue(), unsupported);
+  await answer.fill(originalDraft);
   const focusMode = page.locator("[data-focus-writing]");
   await focusMode.click();
   assert.equal(await page.locator(".writer-inspector").isVisible(), false);

@@ -340,7 +340,7 @@ function detailMarkup(workspace, state, draft, editingAction, canOpen) {
       ${hint ? `<p class="muted">${hint}</p>` : ""}
       ${scheduleFields(draft)}
       <div class="button-row">
-        <button class="btn primary" type="submit">지원 현황 저장</button>
+        <button class="btn ${editingAction ? "secondary" : "primary"}" type="submit">지원 현황 저장</button>
         <span class="metadata">다른 화면으로 이동하거나 자료를 가져오기 전에 저장하세요.</span>
         ${importedLabel && differentDeadline ? `<button class="btn secondary" type="button" data-application-deadline>공고 마감일 ${importedLabel} 사용</button>` : ""}
       </div>

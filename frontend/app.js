@@ -36,6 +36,7 @@ import {
 
 const stage = document.querySelector("#stage");
 const sampleTour = document.querySelector("#sample-tour");
+const applicationSteps = document.querySelector("#application-steps");
 const dialog = document.querySelector("#review");
 const status = document.querySelector("#status");
 const notice = document.querySelector("#shell-notice");
@@ -509,6 +510,13 @@ function updateProgress() {
 }
 
 function renderChrome() {
+  const step = currentPage === "resume" ? "facts" : currentPage === "writer" ? "committee" : currentPage;
+  applicationSteps.hidden = !workspace || currentPage === "applications";
+  for (const control of applicationSteps.querySelectorAll("[data-step]")) {
+    if (!applicationSteps.hidden && control.dataset.step === step) control.setAttribute("aria-current", "step");
+    else control.removeAttribute("aria-current");
+    control.disabled = control.dataset.step === currentPage;
+  }
   const title = document.querySelector("#page-title");
   const writing = workspace && currentPage === "writer";
   const question = writing && activeQuestion();
@@ -551,7 +559,7 @@ function renderSampleTour() {
       ${sampleSteps.map(step => `<button type="button" class="btn ghost" data-sample-page="${step.page}"
         ${step.page === currentPage ? 'aria-current="step"' : ""}>${step.label}</button>`).join("")}
     </div><div class="sample-tour-actions">
-      ${next ? `<button type="button" class="btn primary" data-sample-page="${next.page}">다음 · ${next.label}</button>` : ""}
+      ${next ? `<button type="button" class="btn secondary" data-sample-page="${next.page}">다음 · ${next.label}</button>` : ""}
       <button type="button" class="btn ghost" data-sample-stop>${next ? "안내 닫기" : "둘러보기 마치기"}</button>
     </div>
     ${current >= 0 ? `<p class="metadata">${sampleSteps[current].hint}</p>` : ""}`;
@@ -612,6 +620,7 @@ function render() {
       stage.querySelector("#answer").value = draft.text;
       writerReview = mountWriterReview(stage, workspace, question, draft, () => writerProposal?.showEditor());
       writerProposal = mountWriterProposal(stage, { draft, question,
+        onCompare: comparing => setWritingAction(question, comparing),
         onAccept: () => handleAction("apply-offer").catch(showError),
         onReject: () => handleAction("dismiss-offer").catch(showError),
       });
@@ -1511,8 +1520,19 @@ function writerPage() {
         <div class="writer-document">
           <div class="editor-mirror" aria-hidden="true"></div>
           <textarea id="answer" aria-label="내 답변" aria-describedby="counter" maxlength="50000" rows="12" placeholder="확인한 사실을 바탕으로 답변을 작성하세요."></textarea>
+          <div class="writer-evidence-note" id="writer-evidence-note" hidden>
+            <span role="status" data-evidence-reason></span>
+            <button type="button" data-evidence-close aria-label="근거 안내 닫기">닫기</button>
+          </div>
         </div>
-        <div class="writer-status"><div id="counter" class="counter-box"></div><span class="metadata" id="version-state"></span></div>
+        <div class="writer-status"><div id="counter" class="counter-box"></div>
+          <button type="button" class="writer-evidence-next" data-evidence-next aria-controls="writer-evidence-note" aria-expanded="false" hidden>
+            <svg class="study-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 21h20L12 3Zm0 6v5m0 3v1"/></svg>
+            <span></span>
+          </button>
+          <span id="writer-evidence-hint" class="visually-hidden"></span>
+          <span class="metadata" id="version-state"></span>
+        </div>
       </section>
       <aside class="writer-inspector" aria-label="문항 검토 도구">
         <div class="writer-inspector-tabs" role="tablist" aria-label="문항 보기">
@@ -1657,7 +1677,7 @@ function loopPanel(q, draft) {
     ${paused && state.questions.length ? `<h4>보강할 근거</h4><ul>${state.questions.map(item => `<li>${esc(item)}</li>`).join("")}</ul>${button("사실 원장 열기","to-facts","ghost")}` : ""}
     <div class="cta-row">
       ${phase === "running" ? button("일시 정지","loop-pause","secondary",unavailable) : ""}
-      ${resumable ? button("수정본으로 재개","loop-resume","primary",generating() || unavailable) : ""}
+      ${resumable ? button("수정본으로 재개","loop-resume","secondary",generating() || unavailable) : ""}
       ${running || paused ? button("여기서 마치기","loop-stop","secondary",unavailable) + button("실행 취소","loop-cancel","ghost",unavailable) : ""}
     </div>
     ${running && isCloud(run.provider) ? '<p class="metadata">종료·취소해도 이미 전송한 호출은 과금될 수 있습니다.</p>' : ""}
@@ -1665,7 +1685,7 @@ function loopPanel(q, draft) {
       <div class="diff-grid"><div class="diff before"><strong>현재 편집본</strong><p>${esc(draft.text || "빈 답변")}</p></div>
       <div class="diff after"><strong>검증을 통과한 추천본</strong><p>${esc(best.text)}</p></div></div>
       <p class="metadata">연결한 근거 ${best.factIds.length}건 · 미보정 문체 진단이며 합격 예측이 아닙니다.</p>
-      ${button("추천본을 편집기에 반영","loop-apply","primary")}</details>` : ""}
+      ${button("추천본을 편집기에 반영","loop-apply","secondary")}</details>` : ""}
   </div>`;
 }
 
@@ -1686,7 +1706,7 @@ function modelPanel(q, draft) {
     ${offer && !live ? `<div class="diff-grid"><div class="diff before"><strong>현재 편집본</strong><p>${esc(draft.text || "빈 답변")}</p></div>
       <div class="diff after"><strong>도착한 제안</strong><p>${esc(offer.text)}</p></div></div>
       <p class="metadata">${esc(offer.context)} · 근거 ${offer.factIds.length}건</p>
-      <div class="cta-row">${button("편집기에 반영", "apply-offer", "primary")}${button("제안 닫기", "dismiss-offer", "ghost")}</div>`
+      <div class="cta-row">${button("편집기에 반영", "apply-offer", "secondary")}${button("제안 닫기", "dismiss-offer", "ghost")}</div>`
       : !loops.has(q.id) ? '<p class="description">이 문항에 연결한 사실로 초안을 받아 편집본과 비교하세요.</p>' : ""}
   </section>`;
 }
@@ -1742,6 +1762,17 @@ function setEditorLocks(q) {
   const save = topbarActions.querySelector('[data-action="save"]');
   save.disabled = lock || stale || !dirty;
   save.textContent = !dirty && q.headRevisionId ? "저장됨" : "편집본 저장";
+  setWritingAction(q, stage.querySelector("#writer-proposal").classList.contains("is-comparing"));
+}
+
+function setWritingAction(question, comparing) {
+  const save = topbarActions.querySelector('[data-action="save"]');
+  const approve = topbarActions.querySelector('[data-action="approve"]');
+  const paste = stage.querySelector('[data-action="paste-draft"]');
+  const next = comparing ? null : !save.disabled ? save : question.headRevisionId ? approve : paste;
+  save.className = save === next ? "btn primary" : "btn secondary";
+  approve.className = approve === next ? "btn primary" : "btn secondary";
+  paste.className = paste === next ? "writer-tool btn primary" : "writer-tool";
 }
 
 function exportPage() {
@@ -1752,6 +1783,7 @@ function exportPage() {
   const savedOtherQuestions = workspace.questions.length - current.length - unclassifiedQuestions(workspace).length;
   const scoped = workspace.roleHistory || workspace.research?.jobPosting?.roleScope;
   const resume = hasResumeContent(workspace.resume) ? workspace.resume : null;
+  const canReview = approved.length > 0 || Boolean(resume);
   const linked = new Set(approved.flatMap(q => revisionOf(q, q.approvedRevisionId).factIds));
   const factCount = workspace.facts.filter(fact => fact.verified && linked.has(fact.id)).length;
   return `<div class="grid-main">
@@ -1759,7 +1791,7 @@ function exportPage() {
       <div><h2>${esc(workspace.company)} · ${esc(workspace.role)}</h2>
         <p>${current.length ? `확정 답변 ${approved.length} / ${current.length}개` : "등록한 문항 없음"} · 연결 근거 ${factCount}개 · ${resume ? "저장한 이력서 있음" : "저장한 이력서 없음"}</p>
       </div>
-      ${button("제출 전 확인", "submission-review", "primary")}
+      ${button("제출 전 확인", "submission-review", canReview ? "primary" : "secondary")}
     </header>
     <section class="panel printable"><div class="print-context">${esc(workspace.company)} · ${esc(workspace.role)}</div>
     <div class="section-line"><h2>제출할 답변</h2>${approved.length ? button("확정본 인쇄 · PDF 저장", "print") : ""}</div>
@@ -1776,9 +1808,9 @@ function exportPage() {
         aria-label="답변 복사 · ${esc(q.title)}">답변 복사</button>
       <button type="button" class="btn secondary" data-txt="${esc(q.id)}">답변 TXT 다운로드</button></div></li>`;
     }).join("")}</ul>`
-       : selectedRole !== workspace.role ? `<p class="empty-message">공고의 지원 직무를 확인하면 확정한 답변을 내보낼 수 있습니다.</p>${button("공고 직무 확인", "to-role-source")}` :
+       : selectedRole !== workspace.role ? `<p class="empty-message">공고의 지원 직무를 확인하면 확정한 답변을 내보낼 수 있습니다.</p>${button("공고 직무 확인", "to-role-source", canReview ? "secondary" : "primary")}` :
        `<p class="empty-message">${resume ? "이력서만 제출할 수 있습니다. 답변도 함께 보관하려면 문항 작성에서 답변을 확정하세요." :
-         "문항 작성에서 답변을 저장하고 확정하면 여기서 근거를 확인하고 답변을 복사할 수 있습니다."}</p>${button("문항 작성으로", "to-writer")}`}
+         "문항 작성에서 답변을 저장하고 확정하면 여기서 근거를 확인하고 답변을 복사할 수 있습니다."}</p>${button("문항 작성으로", "to-writer", canReview ? "secondary" : "primary")}`}
       </section>
       <aside class="rail"><section class="panel"><h2>이력서 · 경력기술서</h2>
       <p class="description">${resume ? `${resumeTemplates[resume.template ?? "modern"]} · 경력 ${resume.experience.length}개 · 프로젝트 ${resume.projects.length}개` :
@@ -2410,6 +2442,11 @@ async function handleAction(action) {
     }
   }
 }
+
+applicationSteps.addEventListener("click", event => {
+  const control = event.target.closest("button[data-step]:enabled");
+  if (control && workspace) goto(control.dataset.step);
+});
 
 document.querySelector("#navigation").addEventListener("click", e => {
   const nav = e.target.closest("[data-nav]");

@@ -187,6 +187,7 @@ export function mountOnboarding(container, { onCreate }) {
 
   function clearPreview() {
     preview.hidden = true;
+    submit.className = "btn primary";
     role.parentElement.hidden = true;
     roleInput = undefined;
     project = undefined;
@@ -225,6 +226,7 @@ export function mountOnboarding(container, { onCreate }) {
     updateOpenButtons();
     showStatus([extracted.warning, result.truncated && "이력서 앞쪽의 사실 후보 500건까지 읽었습니다."].filter(Boolean).join(" "));
     preview.hidden = false;
+    submit.className = "btn secondary";
   }
 
   function updatePageRecovery(updated) {
@@ -242,6 +244,7 @@ export function mountOnboarding(container, { onCreate }) {
   role.addEventListener("change", () => {
     if (!roleInput || !role.value) return;
     preview.hidden = true;
+    submit.className = "btn primary";
     project = undefined;
     try { showPreview(roleInput, Number(role.value)); }
     catch (error) { showStatus(error.message, true); }

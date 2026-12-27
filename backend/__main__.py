@@ -52,6 +52,7 @@ ASSETS = {
     "/application.css": ("frontend/application.css", "text/css"),
     "/writer-guide.js": ("frontend/writer-guide.js", "text/javascript"),
     "/writer-review.js": ("frontend/writer-review.js", "text/javascript"),
+    "/inline-evidence.js": ("frontend/inline-evidence.js", "text/javascript"),
     "/project-tree.js": ("frontend/project-tree.js", "text/javascript"),
     "/project-tree.css": ("frontend/project-tree.css", "text/css"),
     "/writer-context.js": ("frontend/writer-context.js", "text/javascript"),

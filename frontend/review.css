@@ -167,3 +167,63 @@
   .committee-settings { padding: 16px; }
   .committee .check-row { align-items: flex-start; }
 }
+
+/* The textarea owns selection and IME. Only its existing text mirror receives these marks. */
+.editor-mirror [data-evidence-warning] { background: var(--status-warn-bg); }
+.editor-mirror [data-evidence-warning]:not(.writer-underline) {
+  text-decoration: underline dotted var(--status-warn) 2px;
+  text-underline-offset: 4px;
+}
+.editor-mirror [data-evidence-warning].is-active {
+  background: #f6daaa;
+  text-decoration-style: solid;
+}
+.writer-evidence-note:not([hidden]) {
+  position: absolute;
+  inset-inline: var(--document-inset);
+  bottom: 6px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 4px 8px 4px 12px;
+  max-height: calc(50% - 8px);
+  overflow: auto;
+  background: var(--status-warn-bg);
+  color: var(--status-warn);
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  font-size: max(13px, var(--ui-note));
+  line-height: 1.55;
+}
+.writer-evidence-note.is-above { bottom: auto; top: 6px; }
+.writer-evidence-note [data-evidence-reason] { flex: 1; overflow-wrap: anywhere; }
+.writer-evidence-next:not([hidden]), .writer-evidence-note button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  min-width: 44px;
+  color: var(--status-warn);
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: max(13px, var(--ui-note));
+  font-weight: 650;
+}
+.writer-evidence-next .study-icon { width: 16px; height: 16px; }
+.writer-evidence-next:hover, .writer-evidence-note button:hover { text-decoration: underline; }
+.writer-editor:has(.writer-document[hidden]) .writer-evidence-next { display: none; }
+.writer-editor:has(#answer.is-composing) .writer-evidence-next { visibility: hidden; }
+.writer-status:has(.writer-evidence-next:not([hidden])) .writer-length { width: 36px; }
+@media (max-width: 700px) {
+  .writer-evidence-note:not([hidden]), .writer-evidence-next:not([hidden]), .writer-evidence-note button { font-size: 15px; }
+}
+@media (forced-colors: active) {
+  .writer-evidence-note:not([hidden]) { color: CanvasText; background: Canvas; }
+  .writer-evidence-next:not([hidden]), .writer-evidence-note button { color: ButtonText; border: 1px solid ButtonText; }
+}
+@media print {
+  .writer-evidence-note:not([hidden]), .writer-evidence-next:not([hidden]) { display: none; }
+}

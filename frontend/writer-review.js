@@ -1,5 +1,6 @@
 import { scoreText } from "./analysis.js";
 import { unsupportedNumericClaim } from "./workspace.js";
+import { mirrorParts, mountInlineEvidence } from "./inline-evidence.js";
 
 const labels = {
   cliche_phrase: "상투 표현", abstract_phrase: "추상 표현", repeated_connector: "접속어 반복",
@@ -58,6 +59,7 @@ export function writingIssues(text, score, facts) {
 export function mountWriterReview(stage, workspace, question, draft, onShowEditor = () => {}) {
   const editor = stage.querySelector("#answer");
   const mirror = stage.querySelector(".editor-mirror");
+  const evidence = mountInlineEvidence(stage, editor, mirror);
   const metrics = stage.querySelector(".writer-metrics");
   const list = stage.querySelector(".writer-findings");
   draft.dismissedFindings ??= new Set();
@@ -65,7 +67,7 @@ export function mountWriterReview(stage, workspace, question, draft, onShowEdito
   let cursor = null;
   let issues = [];
   let composing = false;
-  const syncScroll = () => { mirror.scrollTop = editor.scrollTop; };
+  const syncScroll = () => { mirror.scrollTop = editor.scrollTop; mirror.scrollLeft = editor.scrollLeft; };
 
   function updateMetrics(score) {
     const external = editor.value === question.revisions.find(item => item.id === question.headRevisionId)?.text &&
@@ -81,18 +83,16 @@ export function mountWriterReview(stage, workspace, question, draft, onShowEdito
       : "");
   }
 
-  function underline() {
+  function underline(warnings) {
     const ranges = issues.flatMap(issue => issue.rule === "repeated_ending"
       ? [...editor.value.slice(issue.start, issue.end).matchAll(/(?:했습니다|하였습니다|됐습니다|되었습니다|하겠습니다|합니다|됩니다|입니다|있습니다|습니다)(?=[.!?。！？…"'”’」』)\]\r\n]|$)/gu)]
         .map(match => ({ ...issue, start: issue.start + match.index, end: issue.start + match.index + match[0].length }))
       : [issue]);
-    const boundaries = [...new Set([0, editor.value.length, ...ranges.flatMap(issue => [issue.start, issue.end])])].sort((a, b) => a - b);
-    mirror.innerHTML = boundaries.slice(0, -1).map((start, i) => {
-      const end = boundaries[i + 1];
-      const covered = ranges.filter(issue => issue.start <= start && issue.end >= end);
-      const issue = covered.find(item => item.level === "fail") ?? covered[0];
-      const text = escapeHTML(editor.value.slice(start, end));
-      return issue ? `<span class="writer-underline" data-level="${issue.level}">${text}</span>` : text;
+    mirror.innerHTML = mirrorParts(editor.value, ranges, warnings).map(part => {
+      const text = escapeHTML(part.text);
+      const mark = part.level ? ' class="writer-underline" data-level="' + part.level + '"' : "";
+      const warning = part.warning === undefined ? "" : ' data-evidence-warning="' + part.warning + '"';
+      return mark || warning ? "<span" + mark + warning + ">" + text + "</span>" : text;
     }).join("") + (editor.value.endsWith("\n") ? " " : "");
     syncScroll();
   }
@@ -121,7 +121,8 @@ export function mountWriterReview(stage, workspace, question, draft, onShowEdito
     updateMetrics(score);
     issues = writingIssues(editor.value, score, facts).filter(issue => !dismissed.has(issue.id));
     stage.querySelector("[data-issue-count]").textContent = issues.length ? `${issues.length}건` : "";
-    underline();
+    const warnings = evidence.update(facts);
+    underline(warnings);
     list.innerHTML = issues.length ? issues.map((issue, i) => `
       <li class="writer-finding${cursor === issue.id ? " is-selected" : ""}" data-finding-card="${i}">
         <span class="badge ${issue.level === "fail" ? "danger" : "warning"}">${escapeHTML(issue.label)}</span>
@@ -133,6 +134,7 @@ export function mountWriterReview(stage, workspace, question, draft, onShowEdito
           <button class="btn ghost" type="button" data-ignore="${i}">무시</button></div>
         ${issue.replacement === null ? "" : '<small>문장 첫 접속어를 삭제합니다.</small>'}
       </li>`).join("")
+      : warnings.length ? '<li class="writer-empty">본문에서 강조된 문장을 선택해 근거를 확인하세요.</li>'
       : `<li class="writer-empty">${editor.value.trim()
         ? '<svg viewBox="0 0 24 24" class="study-icon" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>지금 표시할 수정 제안이 없습니다.'
         : "답변을 입력하면 점검 결과가 표시됩니다."}</li>`;
@@ -169,14 +171,15 @@ export function mountWriterReview(stage, workspace, question, draft, onShowEdito
     }
   });
   editor.addEventListener("scroll", syncScroll);
-  editor.addEventListener("click", () => {
+  editor.addEventListener("click", event => {
+    if (composing || evidence.showAtCaret(event)) return;
     const position = editor.selectionStart;
     const matching = issues.map((issue, index) => ({ issue, index }))
       .filter(({ issue }) => issue.start <= position && issue.end >= position)
       .sort((a, b) => Number(b.issue.level === "fail") - Number(a.issue.level === "fail"));
     if (matching.length) choose(matching[0].index, false);
   });
-  editor.addEventListener("compositionstart", () => { composing = true; editor.classList.add("is-composing"); });
+  editor.addEventListener("compositionstart", () => { composing = true; evidence.close(); editor.classList.add("is-composing"); });
   editor.addEventListener("compositionend", () => { composing = false; editor.classList.remove("is-composing"); update(); });
   return { update };
 }

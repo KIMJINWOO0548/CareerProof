@@ -178,7 +178,12 @@ function observations(parts) {
   }));
 }
 
-function agreesWithFact(draft, fact) {
+// Preserve UTF-16 sentence ranges for the textarea, including after emoji and CRLFs.
+export function sentenceObservations(text) {
+  return splitSentences(text).map(part => ({ ...part, statements: observations([part]) }));
+}
+
+export function agreesWithFact(draft, fact) {
   if (draft.actor === 'mixed' || draft.actor !== fact.actor || draft.qualifier !== fact.qualifier ||
       (draft.direction && fact.direction && draft.direction !== fact.direction) ||
       draft.metrics.some(metric => !fact.metrics.includes(metric))) return false;

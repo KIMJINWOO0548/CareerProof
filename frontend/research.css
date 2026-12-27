@@ -125,7 +125,7 @@
 .coverage-stats[hidden] { display: none; }
 .coverage-unknown, .matrix-importance { font-size: var(--ui-note); color: var(--text-secondary); }
 .matrix-importance { grid-column: 1 / -1; }
-.coverage-line .coverage-gap { color: var(--blue-hover); }
+.coverage-line .coverage-gap.secondary { color: var(--blue-hover); }
 .requirement-status, .source-state {
   display: inline-flex;
   align-items: center;

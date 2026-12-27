@@ -170,7 +170,7 @@
               <div class="form-flow">
                 <label class="field"><span>서버 작업</span><select id="worker-choice" disabled></select></label>
                 <div class="cta-row">
-                  <button class="btn primary" type="button" id="worker-open" disabled>선택한 작업 열기</button>
+                  <button class="btn secondary" type="button" id="worker-open" disabled>선택한 작업 열기</button>
                   <button class="btn secondary" type="button" id="worker-refresh">목록 새로고침</button>
                   <button class="btn ghost" type="button" id="worker-delete" disabled>서버 작업 삭제</button>
                 </div>
@@ -196,6 +196,14 @@
     </aside>
     <div class="main-area">
       <main id="workspace-main" class="page" tabindex="-1">
+        <nav id="application-steps" aria-label="지원서 작성 단계" hidden>
+          <ol>
+            <li><button type="button" data-step="facts"><span>1</span>경험 입력</button></li>
+            <li><button type="button" data-step="research"><span>2</span>공고 대조</button></li>
+            <li><button type="button" data-step="committee"><span>3</span>심사</button></li>
+            <li><button type="button" data-step="export"><span>4</span>내보내기</button></li>
+          </ol>
+        </nav>
         <div id="shell-notice" class="shell-notice" hidden>
           <p id="status" class="status-message" role="status" aria-live="polite"></p>
           <button type="button" id="status-dismiss" class="icon-btn shell-notice-dismiss" aria-label="알림 닫기">

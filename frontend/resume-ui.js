@@ -105,7 +105,9 @@ export function mountResume(stage, rawProfile, { draft, onDraftChange, onSave })
         </select></label>
       </div>
     </header>
-    <div class="resume-live-window"><div class="resume-document resume-live-pages"></div></div>
+    <div class="resume-live-window" tabindex="0" role="region" aria-label="미리보기 용지">
+      <div class="resume-document resume-live-pages"></div>
+    </div>
   </aside>
   <dialog class="resume-import-dialog" aria-labelledby="resume-import-title"></dialog>
   </div>`;
@@ -145,7 +147,7 @@ export function mountResume(stage, rawProfile, { draft, onDraftChange, onSave })
       [...rows.children].map(row => fieldValues(row, section.fields)),
     ])),
   });
-  const livePreview = mountLivePreview(preview, readProfile);
+  const livePreview = mountLivePreview(preview, readProfile, rawProfile);
   template.addEventListener("change", dirty);
   form.querySelector("[data-resume-preview-jump]").addEventListener("click", () => {
     preview.querySelector("h2").focus();
@@ -208,7 +210,9 @@ export function mountResume(stage, rawProfile, { draft, onDraftChange, onSave })
     alert.textContent = "";
     submit.disabled = true;
     try {
-      const edited = await onSave(normalizeResumeProfile(readProfile()), { acceptChangedBase: confirmBase.checked });
+      const submitted = normalizeResumeProfile(readProfile());
+      const edited = await onSave(submitted, { acceptChangedBase: confirmBase.checked });
+      livePreview.saved(submitted);
       conflict.hidden = true;
       confirmBase.checked = false;
       showDraft(edited);
@@ -230,7 +234,7 @@ export function mountResume(stage, rawProfile, { draft, onDraftChange, onSave })
       finally { button.disabled = false; }
     });
   }
-  livePreview.schedule();
+  livePreview.render();
   return () => {
     livePreview.dispose();
     closeImport();
@@ -440,9 +444,12 @@ function makeHeader(doc, continued) {
   }
   if (doc.template === "table") {
     const fields = element("dl", "resume-identity-table");
-    const values = [["성명", doc.name], ["직무", doc.headline], ["연락처", doc.contact.join(" · ")]];
-    for (const [label, value] of values) {
-      if (value) fields.append(element("dt", "", label), element("dd", "", value));
+    const values = [["name", "성명", doc.name], ["headline", "직무", doc.headline], ["contact", "연락처", doc.contact.join(" · ")]];
+    for (const [key, label, value] of values) {
+      if (!value) continue;
+      const cell = element("dd", "", value);
+      cell.dataset.field = key;
+      fields.append(element("dt", "", label), cell);
     }
     header.append(element("h1", "", doc.title), fields);
     return header;
@@ -470,6 +477,7 @@ function record(entry) {
 
 function makeGroup(group, table) {
   const section = element("section", "resume-document-group");
+  section.dataset.group = group.key;
   section.append(element("h2", "", group.title));
   if (!table) return { section, records: section, makeRecord: record };
 
@@ -562,9 +570,138 @@ function fitDocument(root, doc, pageHeight) {
   return arrangeSheets(root, doc, pageHeight, false) || arrangeSheets(root, doc, pageHeight, true);
 }
 
-function mountLivePreview(panel, readProfile) {
+const graphemes = new Intl.Segmenter("ko", { granularity: "grapheme" });
+
+// Follow a longest common subsequence within one field (at most 750 UTF-16
+// units). Keep DOM offsets, but never cut through a combined character.
+function insertedRanges(before, after, offset) {
+  if (!after) return [];
+  if (!before) return [[offset, offset + after.length]];
+  const left = Array.from(graphemes.segment(before), part => part.segment);
+  const right = Array.from(graphemes.segment(after), part => part.segment);
+  let start = 0;
+  while (start < left.length && left[start] === right[start]) offset += left[start++].length;
+  while (left.length > start && right.length > start && left.at(-1) === right.at(-1)) {
+    left.pop();
+    right.pop();
+  }
+  left.splice(0, start);
+  right.splice(0, start);
+  if (!right.length) return [];
+  if (!left.length) return [[offset, offset + right.join("").length]];
+  const lengths = Array.from({ length: left.length + 1 }, () => new Uint16Array(right.length + 1));
+  for (let i = left.length - 1; i >= 0; i--) {
+    for (let j = right.length - 1; j >= 0; j--) {
+      lengths[i][j] = left[i] === right[j] ? 1 + lengths[i + 1][j + 1] :
+        Math.max(lengths[i + 1][j], lengths[i][j + 1]);
+    }
+  }
+  const ranges = [];
+  let i = 0;
+  for (let j = 0; j < right.length; j++) {
+    while (i < left.length && left[i] !== right[j] && lengths[i + 1][j] === lengths[i][j]) i++;
+    const end = offset + right[j].length;
+    if (left[i] === right[j]) i++;
+    else if (ranges.at(-1)?.[1] === offset) ranges.at(-1)[1] = end;
+    else ranges.push([offset, end]);
+    offset = end;
+  }
+  return ranges;
+}
+
+// Match unchanged rows first, then titles. Deleting an earlier row must not
+// mark every later company, school or project as new.
+function alignRows(before, after) {
+  const remaining = new Set(before);
+  const matches = [];
+  for (const same of [
+    (a, b) => Object.keys(a).every(key => a[key] === b[key]),
+    (a, b) => a.title && a.title === b.title,
+  ]) {
+    for (const [index, entry] of after.entries()) {
+      if (matches[index]) continue;
+      const prior = [...remaining].find(row => same(row, entry));
+      if (prior) {
+        matches[index] = prior;
+        remaining.delete(prior);
+      }
+    }
+  }
+  return after.map((_, i) => matches[i] ?? (remaining.has(before[i]) ? before[i] : undefined));
+}
+
+export function resumePreviewChanges(saved, current) {
+  const before = resumeEditFields(saved);
+  const after = resumeEditFields(current);
+  const changes = new Map();
+  function compare(key, a = "", b = "", offset = 0) {
+    if (a.trim() === b.trim()) return;
+    const ranges = insertedRanges(a.trim(), b.trim(), offset);
+    changes.set(key, [...(changes.get(key) ?? []), ...ranges]);
+  }
+  for (const key of ["name", "headline", "summary"]) compare(key, before[key], after[key]);
+  compare("contact", before.email, after.email);
+  compare("contact", before.phone, after.phone, after.email.trim() ? after.email.trim().length + " · ".length : 0);
+  function rows(items) {
+    return items.map(row => ({
+      title: (row.company ?? row.school ?? row.name).trim(),
+      subtitle: (row.role ?? row.program ?? "").trim(),
+      period: (row.period ?? "").trim(),
+      details: row.details.trim(),
+    })).filter(row => Object.values(row).some(Boolean));
+  }
+  for (const key of Object.keys(resumeSections)) {
+    const previous = rows(before[key]);
+    const entries = rows(after[key]);
+    if (previous.length > entries.length) changes.set(key, []);
+    const prior = alignRows(previous, entries);
+    for (const [index, entry] of entries.entries()) {
+      for (const field of Object.keys(entry)) {
+        compare(`${key}.${index}.${field}`, prior[index]?.[field], entry[field]);
+      }
+    }
+  }
+  return changes;
+}
+
+// Apply only after pagination, never to the separate print tree.
+function markPreview(root, changes) {
+  function mark(node, key) {
+    const ranges = changes.get(key);
+    if (!node || !ranges?.length) return;
+    const text = node.firstChild;
+    for (const [start, end] of ranges.toReversed()) {
+      const part = text.splitText(start);
+      part.splitText(end - start);
+      part.replaceWith(element("mark", "", part.data));
+    }
+  }
+  const identity = root.querySelector(".resume-identity-table");
+  if (identity) {
+    for (const field of identity.querySelectorAll("dd")) mark(field, field.dataset.field);
+  } else {
+    mark(root.querySelector(".resume-document-head h1"), "name");
+    mark(root.querySelector(".resume-document-headline"), "headline");
+    mark(root.querySelector(".resume-document-contact"), "contact");
+  }
+  for (const name of root.querySelectorAll(".resume-continuation span:first-child")) mark(name, "name");
+  const indices = new Map();
+  for (const group of root.querySelectorAll(".resume-document-group")) {
+    const key = group.dataset.group;
+    for (const row of group.querySelectorAll(".resume-record")) {
+      const index = indices.get(key) ?? 0;
+      indices.set(key, index + 1);
+      const path = `${key}.${index}`;
+      mark(row.querySelector("h3, th"), `${path}.title`);
+      mark(row.querySelector(".resume-record-subtitle"), `${path}.subtitle`);
+      mark(row.querySelector(".resume-record-period, .resume-table-period"), `${path}.period`);
+      mark(row.querySelector(".resume-record-details"), key === "summary" ? key : `${path}.details`);
+    }
+  }
+}
+
+function mountLivePreview(panel, readProfile, savedProfile) {
   const root = panel.querySelector(".resume-live-pages");
-  const viewport = panel.querySelector(".resume-live-window");
   const selector = panel.querySelector("[data-resume-kind]");
   const count = panel.querySelector(".resume-live-count");
   const measure = element("div", "resume-page-measure resume-live-measure");
@@ -574,15 +711,15 @@ function mountLivePreview(panel, readProfile) {
   let disposed = false;
 
   function resize() {
-    if (!measure.offsetWidth || !viewport.clientWidth) return;
-    root.style.zoom = Math.min(1, viewport.clientWidth / measure.offsetWidth);
+    const width = measure.getBoundingClientRect().width;
+    if (width) root.style.setProperty("--resume-scale", Math.min(1, root.getBoundingClientRect().width / width));
   }
 
   function render() {
     if (disposed || !panel.isConnected) return;
-    resize();
     try {
-      const doc = resumeDocument(readProfile(), selector.value, { preview: true });
+      const profile = readProfile();
+      const doc = resumeDocument(profile, selector.value, { preview: true });
       const fits = fitDocument(root, doc, Math.floor(measure.getBoundingClientRect().height));
       const sheets = [...root.children];
       for (const sheet of sheets) {
@@ -590,8 +727,12 @@ function mountLivePreview(panel, readProfile) {
         sheet.replaceWith(paper);
         paper.append(sheet);
       }
-      const description = fits ? `${sheets.length}쪽` : "2쪽을 넘습니다. PDF를 저장하려면 내용을 줄여 주세요.";
+      const changes = resumePreviewChanges(savedProfile, profile);
+      if (changes.size) markPreview(root, changes);
+      const edits = !changes.size ? "" : root.querySelector("mark") ? " · 변경 부분에 밑줄" : " · 삭제한 내용 있음";
+      const description = fits ? `${sheets.length}쪽${edits}` : "2쪽을 넘습니다. PDF를 저장하려면 내용을 줄여 주세요.";
       if (description !== count.textContent) count.textContent = description;
+      resize();
     } catch (problem) {
       root.replaceChildren();
       count.textContent = problem.message;
@@ -605,14 +746,19 @@ function mountLivePreview(panel, readProfile) {
   }
   selector.addEventListener("change", schedule);
   const observer = new ResizeObserver(resize);
-  observer.observe(viewport);
+  observer.observe(root);
   document.fonts.ready.then(schedule);
   function dispose() {
     disposed = true;
     clearTimeout(timer);
     observer.disconnect();
   }
-  return { schedule, dispose };
+  function saved(profile) {
+    savedProfile = profile;
+    clearTimeout(timer);
+    render();
+  }
+  return { render, schedule, saved, dispose };
 }
 
 export async function printResume(profile, kind = "resume") {

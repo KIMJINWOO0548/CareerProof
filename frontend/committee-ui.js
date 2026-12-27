@@ -183,7 +183,7 @@ function reviewPane(report, active, stale, editable) {
     <p class="review-summary" role="status" title="${esc(summary)}">${esc(summary)}</p>
     <div class="committee-report-controls">
       ${stale ? '<span class="badge warning" role="status">이전 자료</span>' : ""}
-      <button type="button" class="btn ghost" data-report-open aria-label="보고서 상세 · ${esc(score)}" title="${t.complete ? "평가 범위와 계산 근거" : "부분 평가 결과"}">${esc(score)}</button>
+      <button type="button" class="btn primary" data-report-open aria-label="보고서 상세 · ${esc(score)}" title="${t.complete ? "평가 범위와 계산 근거" : "부분 평가 결과"}">${esc(score)}</button>
       <button type="button" class="btn secondary" data-download>JSON 받기</button>
       <button type="button" class="btn secondary" data-settings-open>평가 설정</button>
     </div>
@@ -226,7 +226,12 @@ export function mountCommittee(stage, {workspace, writerModel = "", onChanged = 
     <form class="form-flow" data-committee-form><fieldset class="committee-fields" aria-labelledby="committee-settings-title">
     <label class="check-row"><input type="checkbox" name="drafts">확정본이 없는 문항은 저장된 최신 초안 사용 (저장 전 편집은 제외)</label>
     <div class="field-grid"><label class="field"><span>범위</span><select name="scope"><option value="question">선택 문항</option><option value="application">사용 가능한 지원서 문항</option></select></label><label class="field"><span>평가 문항</span><select name="answer"></select></label></div>
-    <p data-coverage class="metadata"></p><div class="field-grid"><label class="field"><span>제공자</span><select name="provider"><option value="ollama">Ollama · 설치된 로컬 모델</option><option value="anthropic">Anthropic · 내 API 키</option><option value="openai">OpenAI · 내 API 키</option><option value="gemini">Gemini · 내 API 키</option></select></label><label class="field"><span>모델</span><input name="model" required maxlength="120" placeholder="예: qwen3:8b" autocomplete="off"></label></div>
+    <p data-coverage class="metadata"></p>
+    <div data-review-empty hidden>
+      <p>심사할 답변이 없습니다. 문항을 작성해 확정하거나 저장한 초안을 선택하세요.</p>
+      <button class="btn primary" type="button" data-action="to-writer">문항 작성으로</button>
+    </div>
+    <div class="field-grid"><label class="field"><span>제공자</span><select name="provider"><option value="ollama">Ollama · 설치된 로컬 모델</option><option value="anthropic">Anthropic · 내 API 키</option><option value="openai">OpenAI · 내 API 키</option><option value="gemini">Gemini · 내 API 키</option></select></label><label class="field"><span>모델</span><input name="model" required maxlength="120" placeholder="예: qwen3:8b" autocomplete="off"></label></div>
     <p data-writer-warning class="committee-warning" role="status" hidden></p>
     <label class="field" data-key hidden><span>BYOK API 키 (이번 요청의 헤더에만 사용)</span><input type="password" name="key" autocomplete="off" maxlength="512"></label>
     <div class="field-grid"><label class="field"><span>평가 모드</span><select name="mode"><option value="fast">빠른 · 생성 최대 1회</option><option value="deep">심층 · 5관점 × 3회, 생성 최대 15회</option></select></label><label class="field"><span>총 예산 상한 (USD · 최대 1)</span><input type="number" name="budget" min="0" max="1" step="0.001" value="0"></label></div>
@@ -261,6 +266,8 @@ export function mountCommittee(stage, {workspace, writerModel = "", onChanged = 
     el('answer').innerHTML=all.map(a=>`<option value="${esc(a.id)}">${esc(a.title)} · ${a.approved?'확정본':'저장 초안'}</option>`).join('');
     if(all.some(a=>a.id===old)) el('answer').value=old;
     el('answer').disabled=el('scope').value==='application';
+    form.querySelector("[data-review-empty]").hidden = all.length > 0;
+    form.querySelector('button[type="submit"]').className = all.length ? "btn primary" : "btn secondary";
     stage.querySelector('[data-coverage]').textContent=`평가 ${selected().length} / ${activeQuestions(workspace).length}문항 · 확정 ${all.filter(a=>a.approved).length}문항 · 비어 있거나 미선택인 문항 제외 · 최대 10문항`;
     stage.querySelector('[data-materials]').textContent=JSON.stringify(materials(),null,2);
   }

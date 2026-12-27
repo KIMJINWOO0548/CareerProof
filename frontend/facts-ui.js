@@ -55,8 +55,8 @@ function editor(fact, canLink, linkLabel) {
       <p class="facts-save-message" role="status"></p>
     </div>
     <div class="facts-editor-footer">
-      ${canLink ? `<button class="btn secondary" type="button" data-link-fact ${fact?.verified ? "" : "disabled"}>${escapeHTML(linkLabel)}</button>` : ""}
-      <button class="btn ${fact && !fact.verified ? "secondary" : "primary"}" value="save">저장</button>
+      ${canLink ? `<button class="btn ${fact?.verified ? "primary" : "secondary"}" type="button" data-link-fact ${fact?.verified ? "" : "disabled"}>${escapeHTML(linkLabel)}</button>` : ""}
+      <button class="btn ${fact && (!fact.verified || canLink) ? "secondary" : "primary"}" value="save">저장</button>
       ${fact && !fact.verified ? '<button class="btn primary" value="confirm">사실 확인</button>' : ""}
     </div>
   </form>`;
@@ -128,6 +128,8 @@ export function mountFacts(stage, { workspace, onChanged = () => {}, focusFactId
   }
 
   function refresh() {
+    panel.querySelector("[data-open-import]").className = workspace.facts.length ? "btn secondary" : "btn primary";
+    panel.querySelector("[data-add-fact]").className = workspace.facts.length ? "btn primary" : "btn secondary";
     options(category, "모든 분류", workspace.facts.map(fact => fact.category));
     options(technology, "모든 기술", workspace.facts.flatMap(fact => fact.technologies ?? []));
     renderTable();
@@ -167,7 +169,11 @@ export function mountFacts(stage, { workspace, onChanged = () => {}, focusFactId
 
   drawer.addEventListener("input", () => {
     const link = drawer.querySelector("[data-link-fact]");
-    if (link) link.disabled = true;
+    if (link && !link.disabled) {
+      link.disabled = true;
+      link.className = "btn secondary";
+      drawer.querySelector('[value="save"]').className = "btn primary";
+    }
   });
 
   drawer.addEventListener("submit", event => {

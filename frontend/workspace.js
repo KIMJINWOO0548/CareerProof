@@ -348,7 +348,16 @@ const claimPattern = /(?:C\+\+|C#|\.NET|Python|React|Java|CUDA|Windows)\s*v?\d+(
 const normalizeClaim = token => token.replace(/[\s,]/gu, "").replace("−", "-");
 
 export function unsupportedNumericClaim(text, facts) {
+  return numericClaimChecker(facts)(text);
+}
+
+// The editor checks many sentences against the same linked facts.
+export function numericClaimChecker(facts) {
   const supported = new Set(facts.flatMap(fact => [...fact.text.normalize("NFKC").matchAll(claimPattern)].map(match => normalizeClaim(match[0]))));
+  return text => firstUnsupportedClaim(text, supported);
+}
+
+function firstUnsupportedClaim(text, supported) {
   const normalized = text.normalize("NFKC");
   const match = [...normalized.matchAll(claimPattern)].find(value => !supported.has(normalizeClaim(value[0])));
   if (!match) return null;
