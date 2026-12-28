@@ -120,6 +120,40 @@ class DesktopHttpTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), original)
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
+    def test_studio_progress_round_trip_and_invalid_updates(self):
+        session = copy.deepcopy(SESSION)
+        project = session["projects"][0]
+        project.update(
+            page="studio",
+            studioStep=6,
+            studioReviewed=True,
+            lastEditedAt="2026-12-02T12:34:56.789Z",
+        )
+        for version in (1, 2):
+            session["version"] = version
+            self.assertEqual(self.request("POST", DESKTOP_WORKSPACES, session)[0], 200)
+            self.assertEqual(
+                json.loads(self.request("GET", DESKTOP_WORKSPACES)[1]), session
+            )
+        original = self.path.read_bytes()
+        for invalid in (
+            {"studioStep": 0},
+            {"studioStep": 7},
+            {"studioStep": 1.5},
+            {"studioStep": True},
+            {"studioReviewed": 1},
+            {"studioReviewed": False},
+            {"lastEditedAt": None},
+            {"lastEditedAt": "2026-02-30T00:00:00.000Z"},
+            {"lastEditedAt": "2026-12-02T12:34:56+09:00"},
+        ):
+            with self.subTest(invalid=invalid):
+                update = {**session, "projects": [{**project, **invalid}]}
+                self.assertEqual(
+                    self.request("POST", DESKTOP_WORKSPACES, update)[0], 422
+                )
+                self.assertEqual(self.path.read_bytes(), original)
+
     def test_resume_draft_v2_round_trip_preserves_original_on_invalid_write(self):
         version_two = copy.deepcopy(SESSION)
         version_two["version"] = 2

@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
@@ -29,6 +30,17 @@ class DesktopStateError(Exception):
     def __init__(self, status, message):
         super().__init__(message)
         self.status = status
+
+
+def _valid_edit_time(value):
+    """Accept only the millisecond UTC format produced by Date.toISOString()."""
+    if not isinstance(value, str) or len(value) != 24 or not value.endswith("Z"):
+        return False
+    try:
+        parsed = datetime.fromisoformat(value[:-1])
+    except ValueError:
+        return False
+    return parsed.isoformat(timespec="milliseconds") + "Z" == value
 
 
 def validate_session(session):
@@ -71,7 +83,9 @@ def validate_session(session):
         ):
             raise error
     project_keys = {"workspace", "drafts", "activeId", "page"}
-    extras = {"resumeDraft"} if session["version"] == 2 else set()
+    extras = {"studioStep", "studioReviewed", "lastEditedAt"}
+    if session["version"] == 2:
+        extras.add("resumeDraft")
     for item in projects:
         if (
             not isinstance(item, dict)
@@ -82,6 +96,15 @@ def validate_session(session):
             or not isinstance(item["page"], str)
             or item["page"] not in SESSION_PAGES
             or (item["activeId"] is not None and not isinstance(item["activeId"], str))
+            or (
+                "studioStep" in item
+                and (
+                    type(item["studioStep"]) is not int
+                    or not 1 <= item["studioStep"] <= 6
+                )
+            )
+            or ("studioReviewed" in item and item["studioReviewed"] is not True)
+            or ("lastEditedAt" in item and not _valid_edit_time(item["lastEditedAt"]))
         ):
             raise error
         if "resumeDraft" in item:

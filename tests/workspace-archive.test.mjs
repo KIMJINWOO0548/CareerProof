@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { recordSubmission } from "../frontend/application.js";
 import { baseProfileFromWorkspace } from "../frontend/base-profile.js";
 import { resumeDigest, resumeEditFields } from "../frontend/resume.js";
-import { recordSubmission } from "../frontend/application.js";
 import { addFact, addQuestion, approveRevision, confirmFact, createWorkspace, saveRevision, setApplicationState, setResumeProfile } from "../frontend/workspace.js";
-import { createWorkspaceArchive, prepareArchivedProjectClose, prepareWorkspaceArchiveRestore, readWorkspaceArchive } from "../frontend/workspace-archive.js";
+import { createWorkspaceArchive, prepareArchivedProjectClose, prepareWorkspaceArchiveRestore, readWorkspaceArchive, restoreSessionProject } from "../frontend/workspace-archive.js";
 
 function project(company, role, draft) {
   const workspace = createWorkspace({ company, role });
@@ -17,6 +17,34 @@ function project(company, role, draft) {
   return { workspace, activeId: question.id, page: "writer",
     drafts: draft ? [{ questionId: question.id, text: draft, factIds: [fact.id], baseRevisionId: revision.id }] : [] };
 }
+
+test("studio progress survives local sessions without altering backups or project identity", () => {
+  const original = project("가상보험", "데이터", "초안");
+  const local = { ...original, page: "studio", studioStep: 6, studioReviewed: true, lastEditedAt: "2026-12-02T12:34:56.789Z" };
+  for (const version of [1, 2]) {
+    assert.deepEqual(restoreSessionProject(original, version), original);
+    assert.deepEqual(restoreSessionProject(local, version), local);
+  }
+  const text = createWorkspaceArchive([local]);
+  assert.equal(text, createWorkspaceArchive([{ ...original, page: "studio" }]));
+  const archive = readWorkspaceArchive(createWorkspaceArchive([original]));
+  const current = { projects: [local], selected: 0 };
+  const merged = prepareWorkspaceArchiveRestore(current, archive, false);
+  assert.equal(merged.duplicates.length, 1);
+  assert.deepEqual(merged.session.projects, [local]);
+  assert.equal(prepareArchivedProjectClose(current, 0, archive).projects.length, 0);
+});
+
+test("local studio progress rejects invalid steps, review flags and noncanonical UTC timestamps", () => {
+  const original = project("가상보험", "데이터");
+  for (const invalid of [
+    { studioStep: 0 }, { studioStep: 7 }, { studioStep: 1.5 }, { studioStep: true },
+    { studioReviewed: 1 }, { studioReviewed: false }, { lastEditedAt: null },
+    { lastEditedAt: "2026-02-30T00:00:00.000Z" }, { lastEditedAt: "2026-12-02T12:34:56+09:00" },
+  ]) {
+    assert.throws(() => restoreSessionProject({ ...original, ...invalid }), /형식/u);
+  }
+});
 
 test("workspace archive round trips three projects, two drafts, submission and opted-in profile", () => {
   const projects = [project("가상보험", "데이터", "새 분석 편집"), project("가상보험", "데이터", "다른 분석 편집"), project("가상은행", "기획")];

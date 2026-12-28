@@ -8,6 +8,7 @@ export const workspaceProjectLimit = 128;
 export const workspaceArchiveLimit = 32 * 1024 * 1024;
 
 const pages = new Set(["writer", "facts", "research", "committee", "resume", "applications", "export", "studio"]);
+const localFields = ["studioStep", "studioReviewed", "lastEditedAt"];
 const encoder = new TextEncoder();
 
 function record(value, fields) {
@@ -31,8 +32,17 @@ export function workspaceSessionVersion(projects) {
   return projects.some(project => project?.resumeDraft !== undefined || project?.workspace?.version === 2) ? 2 : 1;
 }
 
-export function restoreSessionProject(input, version = 2) {
-  if (!record(input, ["workspace", "drafts", "activeId", "page", "resumeDraft"]) || !input.workspace ||
+function validEditTime(value) {
+  if (typeof value !== "string" || value.length !== 24 || value.startsWith("0000")) return false;
+  const timestamp = new Date(value);
+  return Number.isFinite(timestamp.getTime()) && timestamp.toISOString() === value;
+}
+
+function normalizeProject(input, version) {
+  if (!record(input, ["workspace", "drafts", "activeId", "page", "resumeDraft", ...localFields]) || !input.workspace ||
+      (Object.hasOwn(input, "studioStep") && (!Number.isInteger(input.studioStep) || input.studioStep < 1 || input.studioStep > 6)) ||
+      (Object.hasOwn(input, "studioReviewed") && input.studioReviewed !== true) ||
+      (Object.hasOwn(input, "lastEditedAt") && !validEditTime(input.lastEditedAt)) ||
       !Array.isArray(input.drafts) || !pages.has(input.page) || workspaceSessionVersion([input]) > version) {
     throw new Error("작업 공간의 프로젝트 형식을 확인하세요.");
   }
@@ -58,6 +68,14 @@ export function restoreSessionProject(input, version = 2) {
   return { workspace, drafts, activeId: input.activeId, page: input.page, ...(resumeDraft ? { resumeDraft } : {}) };
 }
 
+export function restoreSessionProject(input, version = 2) {
+  const project = normalizeProject(input, version);
+  for (const key of localFields) {
+    if (Object.hasOwn(input, key)) project[key] = input[key];
+  }
+  return project;
+}
+
 function normalizeArchive(input) {
   if (!record(input, ["format", "version", "projects", "baseProfile"]) ||
       input.format !== workspaceArchiveFormat || ![1, 2].includes(input.version)) {
@@ -66,7 +84,7 @@ function normalizeArchive(input) {
   checkProjects(input.projects);
   const profile = normalizeBaseProfile(input.baseProfile);
   if (!input.projects.length && !profile) throw new Error("프로젝트나 기본 프로필을 한 가지 이상 선택하세요.");
-  const projects = input.projects.map(project => restoreSessionProject(project, input.version));
+  const projects = input.projects.map(project => normalizeProject(project, input.version));
   return { format: workspaceArchiveFormat, version: workspaceSessionVersion(projects), projects,
     ...(profile ? { baseProfile: profile } : {}) };
 }
