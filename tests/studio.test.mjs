@@ -2,7 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { restoreSessionProject } from "../frontend/workspace-archive.js";
 import { addFact, addQuestion, confirmFact, createWorkspace } from "../frontend/workspace.js";
-import { studioSession } from "../frontend/studio.js";
+import { studioNavigation, studioSession } from "../frontend/studio.js";
+
+test("지원 준비의 다섯 단계와 별도 기업 분석을 한 번씩만 제공한다", () => {
+  const html = studioNavigation(4);
+  assert.equal(html.match(/data-phase=/g).length, 5);
+  assert.equal(html.match(/data-tab-step=/g).length, 1);
+  assert.equal(html.match(/class="phase-short"/g).length, 5);
+  assert.match(html, /data-phase="4" aria-current="step"/);
+  assert.match(studioNavigation(6), /data-tab-step="6" aria-current="page"/);
+});
 
 test("지원서 화면에서 명시적으로 고른 근거는 프로젝트와 직무 범위를 벗어나지 않는다", () => {
   const workspace = createWorkspace({ company: "가상", role: "개발" });

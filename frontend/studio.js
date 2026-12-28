@@ -8,7 +8,17 @@ import { companyView } from "./studio-company.js";
 
 const sessions = new WeakMap();
 const phases = ["공고 분석", "경험 매칭", "초안 작성", "심사", "면접 준비"];
-const tabs = [["자소서", 3], ["심사", 4], ["면접 준비", 5], ["기업 분석", 6]];
+const shortNames = ["공고", "경험", "초안", "심사", "면접"];
+
+export function studioNavigation(step) {
+  return `<nav class="proof-navigation" aria-label="지원 준비 단계">
+    <div class="proof-phases">${phases.map((name, i) =>
+      `<button type="button" data-phase="${i + 1}" ${step === i + 1 ? 'aria-current="step"' : ""}>
+        <span></span><span class="phase-name">${name}</span><span class="phase-short">${shortNames[i]}</span>
+      </button>`).join("")}</div>
+    <button type="button" data-tab-step="6" ${step === 6 ? 'aria-current="page"' : ""}>기업 분석</button>
+  </nav>`;
+}
 
 // The ledger and revisions are persistent. Permission to use a fact for a new
 // generation belongs to this project and role in this session only.
@@ -92,10 +102,7 @@ export function mountStudio(stage, options) {
     cleanup?.();
     const { step } = session;
     stage.innerHTML = `<div class="proof-studio">
-      <nav class="proof-tabs" aria-label="지원 준비">${tabs.map(([label, n]) =>
-        `<button type="button" data-tab-step="${n}" ${(step <= 3 ? 3 : step) === n ? 'aria-current="page"' : ""}>${label}</button>`).join("")}</nav>
-      <nav class="proof-phases" aria-label="지원 준비 단계">${phases.map((name, i) =>
-        `<button type="button" data-phase="${i + 1}" ${step === i + 1 ? 'aria-current="step"' : ""}><span></span>${name}</button>`).join("")}</nav>
+      ${studioNavigation(step)}
       <div class="proof-body" tabindex="-1"></div></div>`;
     const root = stage.querySelector(".proof-body");
     for (const btn of stage.querySelectorAll("[data-tab-step],[data-phase]")) {

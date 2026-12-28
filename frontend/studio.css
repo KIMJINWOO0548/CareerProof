@@ -19,19 +19,21 @@
 .proof-studio :is(h2,h3) + p { margin-top: 6px; }
 .proof-studio :is(ul,ol) { padding-left: 22px; margin-block: 8px; }
 .proof-studio li + li { margin-top: 6px; }
-.proof-tabs, .proof-phases { display: flex; align-items: center; justify-content: center; border-bottom: 1px solid var(--line); }
-.proof-tabs { gap: clamp(4px, 3vw, 40px); }
-.proof-studio :is(.proof-tabs,.proof-phases) button {
+.proof-navigation { display: flex; align-items: center; justify-content: center; background: var(--canvas); border-bottom: 1px solid var(--line); padding: 6px; }
+.proof-studio .proof-navigation button {
   background: transparent; color: var(--muted); border: 0; border-radius: 0; padding: 8px 12px; font-weight: 550;
 }
-.proof-studio :is(.proof-tabs,.proof-phases) button:hover { background: var(--tint); color: var(--blue-hover); }
-.proof-studio .proof-tabs button[aria-current] { box-shadow: inset 0 -3px var(--accent); font-weight: 750; color: var(--accent); }
-.proof-phases { background: var(--canvas); padding: 5px 0; gap: clamp(0px,1.5vw,22px); }
+.proof-studio .proof-navigation button:hover { background: var(--tint); color: var(--blue-hover); }
+.proof-studio .proof-navigation > button { border-inline-start: 1px solid var(--line); color: var(--blue-hover); }
+.proof-studio .proof-navigation button[aria-current] { box-shadow: inset 0 -3px var(--accent); font-weight: 750; color: var(--accent); }
+.proof-studio :focus-visible { outline: 3px solid var(--blue-hover); outline-offset: 2px; }
+.proof-phases { display: flex; max-width: 820px; flex: 1; justify-content: space-evenly; }
 .proof-studio .proof-phases button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; font-size: 14px; }
-.proof-phases span { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid currentColor; border-radius: 50%; font-variant-numeric: tabular-nums; }
+.proof-phases span:first-child { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid currentColor; border-radius: 50%; font-variant-numeric: tabular-nums; }
+.proof-phases .phase-short { display: none; }
 .proof-studio .proof-phases .done { color: var(--accent); }
 .proof-studio .proof-phases [aria-current] { color: var(--blue-hover); font-weight: 750; }
-.proof-phases [aria-current] span { color: white; background: var(--accent); border-color: var(--accent); }
+.proof-phases [aria-current] span:first-child { color: white; background: var(--accent); border-color: var(--accent); }
 .proof-body { margin: auto; max-width: 1024px; padding: clamp(18px, 3vw, 40px) clamp(14px, 3vw, 40px) 84px; }
 .proof-body:focus { outline: none; }
 .proof-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; justify-content: space-between; }
@@ -48,16 +50,19 @@
 .proof-fail { color: var(--danger); }
 .proof-studio textarea { display: block; width: 100%; padding: 14px; line-height: 1.8; background: white; border-radius: 8px; border: 1px solid var(--input-line); }
 .proof-studio :is(input,select) { max-width: 100%; }
-@media (max-width: 980px) {
+@media (max-width: 1100px) {
   .proof-phases { gap: 0; }
   .proof-studio .proof-phases button { flex-direction: column; padding: 4px 6px; flex: 1; gap: 3px; }
 }
 @media (max-width: 680px) {
-  .proof-studio :is(.proof-tabs,.proof-phases) button { padding-inline: 2px; font-size: 15px; }
-  .proof-tabs { justify-content: space-evenly; }
-  .proof-studio .proof-phases button { align-self: stretch; justify-content: start; }
+  .proof-navigation { flex-wrap: wrap; justify-content: end; }
+  .proof-phases { flex-basis: 100%; display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); }
+  .proof-phases .phase-name { display: none; }
+  .proof-phases .phase-short { display: block; }
+  .proof-studio .proof-phases button { padding-inline: 0; min-width: 44px; font-size: 15px; }
+  .proof-studio .proof-navigation > button { border: 0; }
 }
-@media print { .proof-tabs, .proof-phases { display: none; } }
+@media print { .proof-navigation { display: none; } }
 .proof-editor > .proof-row { margin-block: 12px; gap: 6px; }
 .proof-editor details { flex: 1 1 auto; }
 .proof-editor :is(details[open],details[open]+button) { margin-inline-end: auto; }

@@ -371,7 +371,7 @@ async function checkStudio(page) {
   await page.locator('[data-phase="3"]').click();
   assert.equal(await answer.inputValue(), revised, "approval must replace only the unsupported sentence");
   await editor.locator("[data-sign]").click();
-  await page.locator('[data-tab-step="5"]').click();
+  await page.locator('[data-phase="5"]').click();
   await page.locator("[data-interview-mode]").selectOption("followup");
   await page.locator("[data-practice-answer]").fill("회귀 테스트 91건을 단독으로 진행했습니다.");
   await page.locator("[data-evaluate]").click();
