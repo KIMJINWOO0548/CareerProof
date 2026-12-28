@@ -215,6 +215,26 @@ function callTool(port, code, name, args = {}) {
 }
 
 async function checkWriter(page) {
+  await page.locator('[data-nav="studio"]').click();
+  await page.locator('[data-phase="4"]').click();
+  const score = page.locator(".review-score");
+  await score.getByText(/요건 미확인 — 점수 산정 제외/u).waitFor();
+  assert.equal(await score.locator('progress[aria-label="직무 적합성"]').count(), 0);
+  if (process.env.CAREERPROOF_TEST_SHOTS)
+    await page.screenshot({ path: join(process.env.CAREERPROOF_TEST_SHOTS, "unknown-fit.png") });
+  const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  for (const width of [320, 390, 680]) {
+    await page.setViewportSize({ width, height: 844 });
+    assert.ok(await page.locator("#stage").evaluate(stage => {
+      const boxes = [...stage.querySelectorAll("[data-phase]")].map(el => el.getBoundingClientRect());
+      return stage.scrollWidth <= stage.clientWidth && boxes.length === 5 &&
+        boxes.every(b => b.width >= 44 && b.height >= 44 && b.left >= 0 && b.right <= innerWidth && b.top === boxes[0].top);
+    }), `Five steps should fit at ${width}px`);
+  }
+  await page.setViewportSize(viewport);
+  await page.locator('[data-phase="3"]').click();
+  await page.locator("[data-advanced]").click();
+  console.log("PASS WebView2 excluded fit and five accessible steps at 320, 390 and 680px");
   const answer = page.locator("#answer");
   await checkStep(page, "committee", "확정 검토");
   const unsupported = "주문 83건을 처리했습니다.";
@@ -450,14 +470,17 @@ async function checkStudioProposals(page, editor, answer, original) {
   await offer.getByText(/OpenAI 초안 제안/u).waitFor();
   assert.ok(await offer.locator("[data-apply-offer]").isEnabled());
   assert.equal(await answer.inputValue(), original);
-  await offer.locator("[data-discard]").click();
+  await offer.locator("[data-apply-offer]").click();
+  const applied = "회귀 테스트 12건을 수행했습니다.";
+  assert.equal(await answer.inputValue(), applied);
+  assert.ok(await editor.locator("[data-sign]").isEnabled(), "accepting a proposal must not sign it");
   await editor.locator("[data-create]").click();
   await editor.locator("[data-generation-cancel]").evaluate(button => button.click());
   await editor.locator("[data-edit-note]").filter({ hasText: /취소/u }).waitFor();
-  assert.equal(await answer.inputValue(), original);
+  assert.equal(await answer.inputValue(), applied);
   await settings.locator("summary").click();
   await settings.locator("[data-forget]").click();
-  console.log("PASS WebView2 BYOK warning, fallback, retry and cancellation without changing the draft");
+  console.log("PASS WebView2 BYOK warning, fallback, retry, explicit approval and cancellation");
 }
 
 async function attach(port, child) {
@@ -525,7 +548,10 @@ async function run(data, scenario) {
     await page.locator("summary.project-tree-folder").filter({ hasText: company }).waitFor({ state: "attached" });
     const recent = page.locator("[data-recent-project]").first();
     await recent.waitFor();
-    assert.ok((await recent.innerText()).trim().length > 0);
+    assert.ok(await page.locator("#workspace-progress").isHidden());
+    assert.ok((await recent.textContent()).trim().length > 0);
+    if (process.env.CAREERPROOF_TEST_SHOTS && scenario === checkReopened)
+      await page.screenshot({ path: join(process.env.CAREERPROOF_TEST_SHOTS, "recent.png") });
     await recent.click();
     await scenario(page);
     assert.deepEqual(errors, []);
@@ -564,6 +590,7 @@ try {
   const editing = project.drafts.find(d => d.questionId === current.id) ?? current.revisions.at(-1);
   assert.match(editing.text, /종료 직전 편집$/u);
   const approved = current.revisions.find(r => r.id === current.approvedRevisionId);
+  assert.match(approved.text, /SQL/u);
   assert.doesNotMatch(approved.text, /종료 직전|91건|83건/u);
   console.log("PASS Windows MCP masking, draft checks, explicit submission and original draft preservation");
   console.log("PASS Windows WebView2 posting, verified selection, linked draft, sentence edits, comparison and review");
