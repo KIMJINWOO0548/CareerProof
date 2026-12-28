@@ -70,7 +70,11 @@
 .proof-body[aria-busy] .proof-editor button, .proof-editor[aria-busy] button { pointer-events: none; }
 @keyframes proof-pulse { to { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { .proof-editor[aria-busy] textarea { animation: none; } }
-.proof-studio .proof-sentences button { display: inline; border: 0; border-radius: 4px; padding: 6px 4px; text-align: left; line-height: 2; text-decoration: underline; text-underline-offset: .3em; white-space: pre-wrap; max-width: 100%; overflow-wrap: anywhere; }
+.proof-editor h4 { margin: 16px 0 2px; font-size: 16px; }
+.proof-sentences { display: grid; gap: 8px; }
+.proof-studio .proof-sentences button { display: block; width: 100%; border: 0; border-radius: 6px; padding: 10px 12px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+.proof-sentences button span { display: block; font-weight: 650; margin-top: 4px; }
+.proof-sentences button:hover { text-decoration: underline; }
 .proof-sentences .linked { background: transparent; color: var(--accent); }
 .proof-sentences .missing { background: var(--status-warn-bg); color: var(--danger); }
 .proof-sentences button[aria-expanded=true] { outline: 2px solid currentColor; }

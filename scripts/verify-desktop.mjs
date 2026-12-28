@@ -322,6 +322,9 @@ async function checkStudio(page) {
   assert.equal(await answer.inputValue(), "");
   await editor.locator("[data-create]").click();
   const claims = editor.locator("[data-claim].linked");
+  await editor.locator("[data-toggle-claims]:not([hidden])").waitFor();
+  assert.equal(await claims.count(), 0);
+  await editor.locator("[data-toggle-claims]").click();
   await claims.nth(1).waitFor();
   assert.equal(await answer.inputValue(), fact);
   await claims.first().click();
@@ -346,6 +349,8 @@ async function checkStudio(page) {
   await snapshot("review");
   await page.locator('[data-phase="3"]').click();
   await answer.fill(revised.replace("12건", "91건"));
+  await editor.locator(".missing").filter({ hasText: /수치/u }).waitFor({ timeout: 300 });
+  assert.equal(await claims.count(), 0);
   await answer.press("Tab");
   await editor.locator(".missing").click();
   await editor.locator(".proof-pop").getByText(/수치/u).waitFor();
@@ -358,6 +363,7 @@ async function checkStudio(page) {
   await page.locator("[data-review-cancel]").click();
   await page.locator(".review-risk [data-review-jump]").first().click();
   assert.match(await answer.inputValue(), /91건/u);
+  await editor.locator(".missing[aria-expanded=true]").waitFor();
   await page.locator('[data-phase="4"]').click();
   await fix.click();
   await page.locator("[data-review-approve]").click();

@@ -8,6 +8,15 @@ export function linkedFacts(workspace, draft) {
   return workspace.facts.filter(f => f.verified && draft.factIds.includes(f.id));
 }
 
+export function sentenceList(claims, expanded, esc) {
+  return claims.map((part, i) => {
+    if (!expanded && !part.reason) return "";
+    const label = part.reason ? "⚠ " + part.reason : "✓ 근거 확인";
+    return `<button type="button" data-claim="${i}" class="${part.reason ? "missing" : "linked"}"
+      aria-expanded="false">${esc(part.text)}<span>${esc(label)}</span></button>`;
+  }).join("");
+}
+
 function history(panel, q, esc) {
   const versions = q.revisions;
   panel.innerHTML = `<summary>버전 비교 · ${versions.length}개</summary>`;
@@ -36,6 +45,8 @@ function mountCard(ctx, q, card) {
   const draft = draftOf(q);
   const input = card.querySelector("textarea");
   const preview = card.querySelector(".proof-sentences");
+  const toggle = card.querySelector("[data-toggle-claims]");
+  const summary = card.querySelector("[data-claim-summary]");
   const counter = card.querySelector("output");
   const note = card.querySelector("[data-edit-note]");
   const panel = card.querySelector("details");
@@ -43,6 +54,7 @@ function mountCard(ctx, q, card) {
   const create = card.querySelector("[data-create]");
   const pop = card.querySelector(".proof-pop");
   let claims = [];
+  let expanded = false;
   let composing = false;
   let editing = false;
   input.value = maskPrivate(draft.text);
@@ -54,6 +66,21 @@ function mountCard(ctx, q, card) {
     try { check(); work(); }
     catch (error) { note.textContent = error.message; }
   }
+  function renderClaims() {
+    const warnings = claims.filter(part => part.reason).length;
+    const confirmed = claims.length - warnings;
+    preview.innerHTML = sentenceList(claims, expanded, esc);
+    summary.textContent = claims.length ? `✓ 근거 확인 ${confirmed}개` + (warnings ? ` · ⚠ 확인 필요 ${warnings}개` : "") :
+      "초안을 입력하면 문장마다 근거를 대조합니다.";
+    toggle.hidden = !confirmed;
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.textContent = expanded ? "확인된 문장 접기" : "전체 문장 보기";
+    pop.hidden = true;
+  }
+  toggle.onclick = () => {
+    expanded = !expanded;
+    renderClaims();
+  };
   function paint(refreshClaims = true) {
     pop.hidden = true;
     const counts = countText(input.value, q.rule);
@@ -61,10 +88,10 @@ function mountCard(ctx, q, card) {
     counter.textContent = counts.chars + (q.inferredCharLimit ? "자 · 제한 미확인" : " / " + q.limit + "자")
       + (q.rule.maxBytes ? ` · ${counts.bytes} / ${q.rule.maxBytes}바이트` : "")
       + (counts.violations.length ? " · 제한 초과 " + counts.violations.join(" ") : "");
-    if (refreshClaims) claims = annotate(input.value, linkedFacts(workspace, draft));
-    if (refreshClaims) preview.innerHTML = claims.map((part, i) =>
-      `<button type="button" data-claim="${i}" class="${part.reason ? "missing" : "linked"}"
-       aria-expanded="false" title="${part.reason ? "근거 없음" : "근거 보기"}">${esc(part.text)} <span>${part.reason ? "⚠ 근거 없음" : "✓"}</span></button>`).join(" ");
+    if (refreshClaims) {
+      claims = annotate(input.value, linkedFacts(workspace, draft));
+      renderClaims();
+    }
     const signed = q.approvedRevisionId && q.approvedRevisionId === q.headRevisionId && input.value === q.revisions.at(-1)?.text;
     approve.textContent = signed ? "✓ 확정됨" : "답변 확정";
     approve.disabled = !input.value.trim() || Boolean(signed) || !!counts.violations.length || claims.some(p => p.reason);
@@ -121,6 +148,10 @@ function mountCard(ctx, q, card) {
   });
   function show(i) {
     const claim = claims[i];
+    if (claim && !claim.reason && !expanded) {
+      expanded = true;
+      renderClaims();
+    }
     const button = preview.querySelector(`[data-claim="${i}"]`);
     if (!claim || !button) return;
     for (const other of preview.children) other.setAttribute("aria-expanded", String(other === button));
@@ -166,7 +197,11 @@ function mountCard(ctx, q, card) {
     input.focus();
     input.setSelectionRange(target.start ?? 0, target.end ?? 0);
     card.scrollIntoView({ block: "center" });
-    show(claims.findIndex(c => c.start === target.start));
+    const i = claims.findIndex(c => c.start === target.start && c.end === target.end);
+    if (i >= 0) {
+      show(i);
+      preview.querySelector('[aria-expanded="true"]')?.focus();
+    }
   });
 
   async function generate() {
@@ -209,12 +244,17 @@ export function editorView(ctx) {
   root.innerHTML = `<div class="proof-row"><h2>문항별 초안</h2>
     <button class="btn secondary" data-reselect>경험 선택 · ${selected.size}개</button>
     <button class="btn primary" data-next></button></div>
-    <p class="proof-muted">선택한 근거의 원문으로 시작합니다. 밑줄 친 문장을 누르면 근거와 수정 도구가 열립니다.</p>
+    <p class="proof-muted">선택한 경험만 사용합니다. 확인이 필요한 문장은 아래에 표시됩니다.</p>
     ${questions.map((q, i) => `<article class="proof-section proof-editor">
       <h3 id="proof-q-${i}">${i + 1}. ${esc(maskPrivate(q.title))}</h3>
       <div class="proof-row"><output aria-live="polite"></output><button class="btn secondary" data-create></button></div>
       <textarea rows="5" aria-labelledby="proof-q-${i}" maxlength="50000" placeholder="경험을 선택한 뒤 초안을 생성하거나 직접 작성하세요."></textarea>
-      <p role="status" data-edit-note></p><div class="proof-sentences"></div>
+      <p role="status" data-edit-note></p>
+      <h4>문장별 근거 확인</h4>
+      <p class="proof-muted">문장을 누르면 연결된 근거와 수정 도구가 열립니다</p>
+      <div class="proof-row"><span data-claim-summary aria-live="polite"></span>
+        <button class="btn ghost" type="button" data-toggle-claims aria-controls="proof-claims-${i}" hidden></button></div>
+      <div id="proof-claims-${i}" class="proof-sentences"></div>
       <aside class="proof-pop" hidden></aside>
       <div class="proof-row"><details></details><button class="btn ghost" data-advanced>문항 상세 편집</button>
       <button class="btn secondary" data-sign>답변 확정</button></div>
