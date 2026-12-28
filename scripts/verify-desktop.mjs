@@ -398,9 +398,58 @@ async function checkStudio(page) {
   await snapshot("submission");
   await page.locator('[data-nav="studio"]').click();
   await page.locator('[data-phase="3"]').click();
+  await checkStudioProposals(page, editor, answer, revised);
   await answer.fill(`${revised} 종료 직전 편집`);
   assert.ok(await answer.evaluate(el => el === document.activeElement));
   console.log("PASS Windows WebView2 approval, interview, company brief and submission checklist");
+}
+
+async function checkStudioProposals(page, editor, answer, original) {
+  const settings = page.locator("[data-provider]");
+  const endpoint = "https://api.openai.com/v1/chat/completions";
+  let attempts = 0;
+  await page.route(endpoint, async route => {
+    const request = route.request();
+    const headers = { "Access-Control-Allow-Origin": new URL(page.url()).origin,
+      "Access-Control-Allow-Headers": "authorization,content-type", "Access-Control-Allow-Methods": "POST" };
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    const payload = JSON.parse(request.postDataJSON().messages[1].content);
+    assert.equal(payload.facts.length, 1);
+    assert.doesNotMatch(request.postData(), /83건|memory-only/);
+    assert.ok(!request.headers()["x-careerproof-desktop"]);
+    attempts++;
+    if (attempts === 4) {
+      await wait(900);
+      return route.abort().catch(() => {});
+    }
+    const text = attempts === 1 ? "회귀 테스트 929건을 수행했습니다." : "회귀 테스트 12건을 수행했습니다.";
+    const content = attempts === 2 ? "일반 텍스트" :
+      JSON.stringify({ sentences: [{ text, factIds: [payload.facts[0].id] }], warnings: [] });
+    await route.fulfill({ headers, json: { choices: [{ finish_reason: "stop", message: { content } }] } });
+  });
+  await settings.locator("summary").click();
+  await settings.locator("input").fill("memory-only");
+  await settings.locator("[data-activate]").click();
+  await editor.locator("[data-create]").click();
+  const offer = editor.locator("[data-draft-offer]");
+  await offer.locator(".offer-error").filter({ hasText: /수치/u }).waitFor();
+  assert.ok(await offer.locator("[data-apply-offer]").isDisabled());
+  assert.equal(await answer.inputValue(), original);
+  await offer.locator("[data-retry]").click();
+  await offer.getByText(/로컬 방식으로 전환/u).waitFor();
+  assert.equal(await answer.inputValue(), original);
+  await offer.locator("[data-retry]").click();
+  await offer.getByText(/OpenAI 초안 제안/u).waitFor();
+  assert.ok(await offer.locator("[data-apply-offer]").isEnabled());
+  assert.equal(await answer.inputValue(), original);
+  await offer.locator("[data-discard]").click();
+  await editor.locator("[data-create]").click();
+  await editor.locator("[data-generation-cancel]").evaluate(button => button.click());
+  await editor.locator("[data-edit-note]").filter({ hasText: /취소/u }).waitFor();
+  assert.equal(await answer.inputValue(), original);
+  await settings.locator("summary").click();
+  await settings.locator("[data-forget]").click();
+  console.log("PASS WebView2 BYOK warning, fallback, retry and cancellation without changing the draft");
 }
 
 async function attach(port, child) {
@@ -499,6 +548,7 @@ try {
   assert.equal(original.workspace.questions[0].revisions[0].text, originalDraft);
   const project = projects.find(record => record.workspace.company === "가상검수개발");
   const current = project.workspace.questions[0];
+  assert.doesNotMatch(JSON.stringify(project), /memory-only|929건/u);
   const editing = project.drafts.find(d => d.questionId === current.id) ?? current.revisions.at(-1);
   assert.match(editing.text, /종료 직전 편집$/u);
   const approved = current.revisions.find(r => r.id === current.approvedRevisionId);

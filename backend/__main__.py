@@ -78,6 +78,7 @@ ASSETS = {
     "/studio.js": ("frontend/studio.js", "text/javascript"),
     "/studio-experience.js": ("frontend/studio-experience.js", "text/javascript"),
     "/studio-editor.js": ("frontend/studio-editor.js", "text/javascript"),
+    "/studio-llm.js": ("frontend/studio-llm.js", "text/javascript"),
     "/studio-review.js": ("frontend/studio-review.js", "text/javascript"),
     "/studio-review.css": ("frontend/studio-review.css", "text/css"),
     "/studio-experience.css": ("frontend/studio-experience.css", "text/css"),
@@ -184,7 +185,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-                         "img-src 'self' data:; connect-src 'self'; base-uri 'none'; "
+                         "img-src 'self' data:; connect-src 'self' https://api.openai.com/v1/chat/completions; base-uri 'none'; "
                          "object-src 'none'; frame-ancestors 'none'; form-action 'self'")
         self.end_headers()
         if self.command != "HEAD":

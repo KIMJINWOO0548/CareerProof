@@ -53,6 +53,15 @@ export function generateDraft(input, rule = {}) {
   return { text, sentences, warnings: [...new Set(warnings)] };
 }
 
+// Accept a small set of grammatical variants, never a bag of overlapping words.
+// Keep order, scope, numbers, negation and the subject intact.
+function evidenceKey(text) {
+  if (!/(?:했습니다|하였습니다)[.!]?$/u.test(text) || /(?:계획|예정|목표|고자|타인|동료|싶|예상|부정|못했|않았|검토 중)/u.test(text)) return text;
+  return text.replace(/하였습니다(?=[.!?]?$)/u, "했습니다")
+    .replace(/(수행|설계|개발|검증|구현|분석|테스트|기록|수정|확인)했으며(?= )/gu, "$1하고")
+    .replace(/(수행|설계|개발|검증|구현|분석|테스트|기록|수정|확인)하여(?= )/gu, "$1해");
+}
+
 // Finite, reversible changes only. No inferred ownership, tools, time, or results.
 function alternatives(text) {
   const short = text.replace(/하였습니다([.!?]?)$/u, "했습니다$1")
@@ -72,7 +81,7 @@ export function rewrite(sentence, fact, mode) {
   if (!fact?.verified || !sentence.factIds.includes(fact.id)) throw new Error("먼저 확인한 근거로 교체하세요.");
   for (const part of sentenceObservations(maskPrivate(fact.text))) {
     const variants = alternatives(part.text);
-    if (!Object.values(variants).includes(sentence.text)) continue;
+    if (!Object.values(variants).some(value => evidenceKey(value) === evidenceKey(sentence.text))) continue;
     let next = variants[mode];
     if (next === sentence.text && mode === "rewrite") next = variants.original;
     if (!next || next === sentence.text || (mode === "long" && next.length <= sentence.text.length) ||
@@ -98,7 +107,7 @@ export function annotate(text, facts) {
   const index = new Map();
   for (const fact of verified) {
     for (const part of sentenceObservations(fact.text)) {
-      for (const variant of new Set(Object.values(alternatives(part.text)))) {
+      for (const variant of new Set(Object.values(alternatives(part.text)).map(evidenceKey))) {
         if (!index.has(variant)) index.set(variant, []);
         if (!index.get(variant).includes(fact.id)) index.get(variant).push(fact.id);
       }
@@ -107,11 +116,11 @@ export function annotate(text, facts) {
   const masked = maskPrivate(text);
   const parts = sentenceObservations(masked);
   const hints = new Map();
-  if (parts.some(part => !index.has(part.text))) {
+  if (parts.some(part => !index.has(evidenceKey(part.text)))) {
     for (const warning of inlineEvidence(masked, verified)) hints.set(warning.start, warning.reason);
   }
   return parts.map(({ text: body, start, end }) => {
-    const factIds = hasPrivate(body) ? [] : index.get(body) ?? [];
+    const factIds = hasPrivate(body) ? [] : index.get(evidenceKey(body)) ?? [];
     return { start, end, text: body, factIds, reason: factIds.length ? "" : issue(body, hints.get(start)) };
   });
 }
