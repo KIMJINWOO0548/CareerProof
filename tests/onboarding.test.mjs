@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildOnboardingProject, recentProjects, withOnboardingResume } from "../frontend/onboarding.js";
+import { backupWorkspace, checkApproval, restoreWorkspace, setResumeProfile } from "../frontend/workspace.js";
 
 test("이어서 작성은 마지막 프로젝트와 최근 편집을 먼저 보여 주며 원본 순서와 개인정보를 보호한다", () => {
   const project = (company, createdAt) => ({ workspace: { company, role: "개발", questions: [
@@ -13,8 +14,6 @@ test("이어서 작성은 마지막 프로젝트와 최근 편집을 먼저 보�
   assert.doesNotMatch(JSON.stringify(result), /example.org|원문 비공개/);
   assert.deepEqual(recentProjects([], null), []);
 });
-import { backupWorkspace, checkApproval, restoreWorkspace, setResumeProfile } from "../frontend/workspace.js";
-
 const posting = {
   text: "자격요건\n- React 개발 경험\n- SQL 사용 경험\n\n지원 문항\n1. 프론트엔드 프로젝트 경험을 작성해 주세요. (800자 이내)\n2. 지원 동기를 작성해 주세요.",
   title: "프론트엔드 개발자",

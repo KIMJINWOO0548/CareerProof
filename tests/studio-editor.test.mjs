@@ -4,7 +4,7 @@ import { annotate } from "../frontend/proof-draft.js";
 import { sentenceList } from "../frontend/studio-editor.js";
 
 const facts = [{ id: "a", verified: true, text: "모듈을 설계했습니다. 회귀 테스트 12건을 수행했습니다." }];
-const render = (text, all = false) => sentenceList(annotate(text, facts), all, value => value);
+const render = (text, all = false) => sentenceList(annotate(text, facts), all, (value) => value);
 
 test("처음에는 근거 경고와 이유만 표시하고 펼쳐도 원문 순서를 보존한다", () => {
   const changed = facts[0].text.replace("12건", "13건");
