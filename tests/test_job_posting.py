@@ -10,6 +10,55 @@ from backend.job_posting import (
 
 
 class JobPostingTests(unittest.TestCase):
+    def test_url_extracts_explicit_business_outside_requirement_text(self):
+        source = "https://www.wanted.co.kr/wd/12345"
+        cases = (
+            """<script type="application/ld+json">
+            {"@type":"JobPosting","hiringOrganization":{"name":"가상정밀"},
+             "industry":"센서 제조","qualifications":"장비 제어 경험"}
+            </script>""",
+            """<dl><dt>기업명</dt><dd>가상정밀</dd></dl>
+            <p>자격요건: 장비 제어 경험</p><p>주요 사업 분야：센서 제조</p>""",
+            """<script type="application/ld+json">
+            {"@type":"JobPosting","description":"<p>회사명: 가상정밀</p><h2>사업 영역</h2><p>센서 제조</p><p>자격요건: 장비 제어 경험</p>"}
+            </script>""",
+        )
+        for html in cases:
+            with self.subTest(html=html):
+                result = import_job_posting(
+                    {"url": source + "?ref=app"},
+                    fetch=lambda job, body=html: (body, job.url),
+                )
+                self.assertEqual(result["source"], source)
+                self.assertEqual(result["organization"], "가상정밀")
+                self.assertEqual(result["business"], "센서 제조")
+                self.assertEqual(result["text"], "자격요건\n- 장비 제어 경험")
+
+    def test_no_company_inference_from_ambiguous_or_missing_fields(self):
+        result = import_job_posting(
+            {
+                "html": """<h1>센서 제조 엔지니어</h1><p>기업명: 갑</p><p>기업명: 을</p>
+                <aside>사업 영역: 거래처</aside><p>사업 영역</p><h2>자격요건</h2><p>SQL 사용 경험</p>"""
+            },
+            fetch=self.fail,
+        )
+        self.assertEqual(result["organization"], "")
+        self.assertNotIn("business", result)
+        self.assertEqual(result["text"], "자격요건\n- SQL 사용 경험")
+
+    def test_contact_data_in_company_metadata_never_survives_in_role_text(self):
+        result = import_job_posting(
+            {
+                "html": """<p>기업명: 가상정밀 team@example.org</p>
+                <p>업종: 제조 010-1234-5678</p><p>자격요건: C++ 장비 제어 경험</p>"""
+            },
+            fetch=self.fail,
+        )
+        self.assertIn("가상정밀", result["organization"])
+        self.assertIn("제조", result["business"])
+        self.assertNotIn("team@example.org", str(result))
+        self.assertNotIn("010-1234-5678", str(result))
+
     def test_role_heading_scope_keeps_visible_document_order_without_active_content(
         self,
     ):

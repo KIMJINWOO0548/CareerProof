@@ -1,3 +1,4 @@
+import { maskPrivate } from "./proof-privacy.js";
 import { activeQuestions } from "./role-scope.js";
 import { normalizeDeadlineTime } from "./schedule.js";
 
@@ -102,6 +103,7 @@ const POSTING_SECTIONS = [
   ["guidance", "지원 안내", /^(?:지원(?:방법|안내|기간)|접수(?:방법|기간)|제출서류|howtoapply|application(?:instructions|deadline)|requireddocuments|pleasereadbeforeapplying)$/iu],
   ["process", "전형절차", /^(?:전형(?:절차|단계)|(?:application|selection|hiring|recruiting)process)$/iu],
   ["ignored", "", /^(?:복리후생|근무(?:조건|지역)|기타사항|(?:employee)?benefits|location|workconditions|aboutus)$/iu],
+  ["company", "", /^(?:회사명|기업명|채용(?:기업|회사)|companyname|주요사업|(?:주요)?사업(?:영역|분야|내용)|업종|industry)$/iu],
 ];
 const ROLE_SCOPE_LIMIT = 50000;
 const ROLE_COUNT_LIMIT = 30;
@@ -171,7 +173,7 @@ function splitJobRoles(text) {
   let section = "";
   for (const [index, row] of rows.entries()) {
     if (row.section) {
-      if (row.section.kind === "process" || row.section.kind === "ignored") {
+      if (["process", "ignored", "company"].includes(row.section.kind)) {
         active = null;
         section = "";
         continue;
@@ -222,7 +224,8 @@ export function postingDate() {
 
 export function selectJobPostingRole(posting, roleIndex) {
   const { text, source, title, organization, deadline, deadlineTime } = posting;
-  const details = { source, title, organization, deadline, ...(deadlineTime === undefined ? {} : { deadlineTime }) };
+  const details = { source, title, organization: maskPrivate(organization), deadline, ...(deadlineTime === undefined ? {} : { deadlineTime }) };
+  if (posting.business) details.business = maskPrivate(posting.business);
   if (source && posting.checkedOn) details.checkedOn = posting.checkedOn;
   const scope = roleScopeFor(posting);
   if (!scope) return { text, ...details };
@@ -240,6 +243,13 @@ function jobRows(text, source) {
   for (let index = 0; index < lines.length; index++) {
     let row = lines[index];
     const heading = postingSection(postingLabel(row.text));
+    if (heading?.kind === "company") {
+      // A labelled company field covers only its value, not subsequent requirements.
+      if (!heading.hint && lines[index + 1] && !postingSection(postingLabel(lines[index + 1].text))) index++;
+      section = "";
+      sectionLabel = "";
+      continue;
+    }
     if (heading) {
       section = heading.kind;
       sectionLabel = postingLabel(row.text).split(/[:：]/u, 1)[0].trim();
@@ -1300,7 +1310,11 @@ export function validateResearch(value) {
   obj(value, ["jdText", "officialSources", "portfolio", "github", "dart", "requirementLinks", "inactiveRequirementLinks", "jobPosting"]); str(value.jdText); list(value.officialSources, 30);
   if (value.jobPosting !== undefined) {
     const { source, title, organization, deadline, deadlineTime, roleScope } = value.jobPosting ?? {};
-    obj(value.jobPosting, ["source", "title", "organization", "deadline", "deadlineTime", "roleScope", "checkedOn"]);
+    obj(value.jobPosting, ["source", "title", "organization", "business", "deadline", "deadlineTime", "roleScope", "checkedOn"]);
+    if (value.jobPosting.business !== undefined) {
+      str(value.jobPosting.business, 300);
+      if (value.jobPosting.business !== maskPrivate(value.jobPosting.business)) error();
+    }
     const checked = value.jobPosting.checkedOn;
     if (checked !== undefined) {
       str(checked, 10);

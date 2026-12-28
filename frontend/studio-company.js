@@ -9,7 +9,7 @@ const labels = {
 };
 const headings = [
   ["overview", /^(?:회사|기업)(?:소개|개요|개황)$/u],
-  ["business", /^(?:주요)?사업(?:내용|분야|영역|부문)?$/u],
+  ["business", /^(?:(?:주요)?사업(?:내용|분야|영역|부문)?|업종|industry)$/iu],
   ["revenue", /^(?:연간)?매출(?:액)?$/u],
   ["competitors", /^(?:주요)?경쟁(?:사|기업)$/u],
 ];
@@ -42,13 +42,18 @@ function publicItems(input, research, origin) {
     }
   }
   const posting = research.jobPosting;
-  const company = maskPrivate(input.company).trim();
+  const employer = maskPrivate(posting?.organization).trim();
+  const projectName = maskPrivate(input.company).trim();
+  const company = !projectName || projectName === "회사 미확인" ? employer : projectName;
   const role = maskPrivate(input.role).trim();
   const unknown = sourceInfo("", "");
-  add("company", company || "회사 미확인", posting && posting.organization !== company ? unknown : origin);
+  add("company", company || "회사 미확인", !company || (posting && employer !== company) ? unknown : origin);
   add("role", role || "직무 미확인", posting && posting.title !== role &&
     posting.roleScope?.roles[posting.roleScope.selected]?.title !== role ? unknown : origin);
-  extract(input.posting, origin);
+  if (!employer || employer === company) {
+    if (posting?.business?.trim()) add("business", posting.business.trim(), origin);
+    extract(input.posting, origin);
+  }
   for (const row of research.officialSources ?? []) {
     const info = sourceInfo(row.url, row.checkedOn ?? "");
     const text = maskPrivate(row.text).trim();
@@ -82,7 +87,9 @@ function completedWork(fact) {
 
 export function companyBrief(input, research = {}) {
   const posting = maskPrivate(input.posting);
-  const origin = sourceInfo(input.source, input.checkedOn);
+  const origin = research.jobPosting
+    ? sourceInfo(research.jobPosting.source, research.jobPosting.checkedOn)
+    : sourceInfo(input.source, input.checkedOn);
   const items = publicItems({ ...input, posting }, research, origin);
   const { duties, requirements } = parseJobDescription(posting);
   for (const duty of duties) items.push({ kind: "duty", text: duty.text, ...origin, factIds: [] });
@@ -112,12 +119,12 @@ export function companyBrief(input, research = {}) {
 }
 
 export function companyView(ctx) {
-  const { root, workspace, session, selected, escape: esc, go, navigate } = ctx;
+  const { root, workspace, selected, escape: esc, go, navigate } = ctx;
   const research = workspace.research ?? {};
   const posting = research.jdText ?? "";
   const { items } = companyBrief({
     company: workspace.company, role: workspace.role, posting,
-    source: research.jobPosting?.source ?? "", checkedOn: session.checkedOn ?? "",
+    source: "", checkedOn: "",
     facts: workspace.facts, selectedIds: [...selected],
   }, research);
   const facts = new Map(workspace.facts.map(fact => [fact.id, fact]));

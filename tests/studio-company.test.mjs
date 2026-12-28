@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildOnboardingProject } from "../frontend/onboarding.js";
+import { selectJobPostingRole, validateResearch } from "../frontend/research.js";
 import { companyBrief, companyView } from "../frontend/studio-company.js";
+import { backupWorkspace, restoreWorkspace } from "../frontend/workspace.js";
 
 const fact = { id: "sql", verified: true, text: "SQL 조회 기능을 구현했습니다. 회귀 테스트 12건을 수행했습니다." };
 const unused = { id: "cache", verified: true, text: "Redis 캐시 오류 83건을 분석했습니다." };
@@ -9,6 +12,49 @@ const input = {
   posting: "사업 영역: 주문 관리\n주요업무\n- 주문 조회 서비스 유지보수\n자격요건\n- SQL 개발 경험\n우대사항\n- Redis 사용 경험",
   facts: [fact, unused], selectedIds: [fact.id],
 };
+
+test("URL metadata survives role changes and backups without becoming a requirement or an experience", () => {
+  const job = {
+    title: "신입 공채", organization: "가상정밀", business: "센서 제조", deadline: "",
+    source: "https://www.wanted.co.kr/wd/123", checkedOn: "2026-11-12",
+    text: "## 영업지원\n### 자격요건\n- 고객 관리 경험\n## AI/데이터\n### 자격요건\n- SQL 개발 경험",
+  };
+  const { workspace } = buildOnboardingProject("", { pages: [] }, job, 1);
+  const { research } = restoreWorkspace(backupWorkspace(workspace));
+  assert.equal(selectJobPostingRole(research.jobPosting, 0).business, job.business);
+  assert.doesNotMatch(research.jdText, /센서 제조|고객 관리/u);
+  const { items } = companyBrief({ ...input, company: job.organization, posting: research.jdText }, research);
+  for (const [kind, text] of [["company", job.organization], ["business", job.business]]) {
+    assert.deepEqual(items.find(item => item.kind === kind), {
+      kind, text, source: job.source, checkedOn: job.checkedOn, factIds: [],
+    });
+  }
+  assert.equal(items.find(item => item.kind === "covered").checkedOn, job.checkedOn);
+  assert.throws(() => validateResearch({ ...research, jobPosting: { ...research.jobPosting, business: {} } }));
+});
+
+test("private contact information is masked and a different employer never inherits the business field", () => {
+  const job = {
+    title: input.role, organization: input.company, business: "센서 제조 team@example.org",
+    source: "https://www.wanted.co.kr/wd/123", checkedOn: "2026-11-12",
+    text: "자격요건\n- SQL 개발 경험", deadline: "",
+  };
+  const { workspace } = buildOnboardingProject("", { pages: [] }, job);
+  const research = workspace.research;
+  assert.equal(research.jobPosting.business, "센서 제조 [이메일]");
+  const { items } = companyBrief({ ...input, company: "다른 회사", posting: job.text }, research);
+  assert.equal(items.find(row => row.kind === "business").text, "미확인");
+  assert.equal(items.find(row => row.kind === "company").source, "");
+  assert.doesNotMatch(JSON.stringify(items), /team@example/u);
+});
+
+test("business labels do not suppress the following unheaded requirements or count as experience", () => {
+  const posting = "사업 영역: Redis 개발\nSQL 개발 경험 필수";
+  const { items } = companyBrief({ ...input, posting });
+  assert.equal(items.find(row => row.kind === "business").text, "Redis 개발");
+  assert.match(items.find(row => row.kind === "covered").text, /SQL/u);
+  assert.ok(!items.some(row => row.kind === "gap"));
+});
 
 test("company brief links only selected work, keeps unmet requirements separate and invents no industry figures", () => {
   const { items } = companyBrief(input);

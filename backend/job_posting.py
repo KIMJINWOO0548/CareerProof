@@ -13,6 +13,8 @@ from itertools import pairwise
 from typing import NamedTuple
 from urllib.parse import parse_qs, urljoin, urlsplit
 
+from .drafts import PRIVATE_TEXT
+
 FETCH_LIMIT = 2 * 1024 * 1024
 HTML_LIMIT = 1024 * 1024
 TEXT_LIMIT = 50_000
@@ -492,6 +494,18 @@ def clean_text(text):
 
 
 HEADINGS = {
+    "organization": ["회사명", "기업명", "채용 기업", "채용 회사", "company name"],
+    "business": [
+        "사업 영역",
+        "사업 분야",
+        "사업 내용",
+        "주요 사업",
+        "주요 사업 영역",
+        "주요 사업 분야",
+        "주요 사업 내용",
+        "업종",
+        "industry",
+    ],
     "주요업무": [
         "주요 업무",
         "담당 업무",
@@ -723,6 +737,9 @@ def sections_from(lines, *, title=""):
             section = None
         if section in sections and line and (item := PREFIX.sub("", line).strip()):
             sections[section].append(item)
+            if section in {"organization", "business"}:
+                # A label identifies only its own value, never the rest of the page.
+                section = None
     return sections, deadline
 
 
@@ -783,7 +800,14 @@ def extract_posting(document, source):
         fields, description_date = sections_from(description_page.lines())
         deadline = compatible_deadline(deadline, description_date)
         merge_sections(sections, fields)
-        if any(fields.values()) or not role_lines:
+        if (
+            any(
+                items
+                for key, items in fields.items()
+                if key not in {"organization", "business"}
+            )
+            or not role_lines
+        ):
             role_lines = description_page.role_lines()
     for section, name in (
         ("주요업무", "responsibilities"),
@@ -795,12 +819,16 @@ def extract_posting(document, source):
             sections[section].extend(
                 PREFIX.sub("", line).strip() for line in PostingMarkup(field).lines()
             )
+    # Do not score company metadata as job requirements. Unlabelled text,
+    # titles and duties cannot establish the employer or its line of business.
+    names = set(sections.pop("organization"))
+    sectors = set(sections.pop("business"))
     blocks = [
         "\n".join([section, *(f"- {item}" for item in dict.fromkeys(items) if item)])
         for section, items in sections.items()
         if any(items)
     ]
-    text = "\n\n".join(blocks)
+    text = PRIVATE_TEXT.sub("[개인정보]", "\n\n".join(blocks))
     if len(text.encode("utf-16-le")) > 2 * TEXT_LIMIT:
         raise JobPostingError(
             413,
@@ -824,19 +852,28 @@ def extract_posting(document, source):
         sk_org, sk_deadline = sk_posting_metadata(lines, title)
         organization = organization or sk_org
         deadline = compatible_deadline(deadline, sk_deadline)
+    if not organization and len(names) == 1:
+        organization = next(iter(names))
+    business = clean_text(record.get("industry"))
+    if not business and isinstance(org, dict):
+        business = clean_text(org.get("industry"))
+    if not business and len(sectors) == 1 and (not names or names == {organization}):
+        business = next(iter(sectors))
     deadline, deadline_time = compatible_deadline(
         parse_deadline(record.get("validThrough")), deadline
     )
     result = {
         "text": text,
         "source": source,
-        "title": title[:200],
-        "organization": organization[:200],
+        "title": PRIVATE_TEXT.sub("[개인정보]", title)[:200],
+        "organization": PRIVATE_TEXT.sub("[개인정보]", organization)[:200],
         "deadline": deadline,
     }
+    if business and len(business.encode("utf-16-le")) <= 600:
+        result["business"] = PRIVATE_TEXT.sub("[개인정보]", business)
     if deadline_time:
         result["deadlineTime"] = deadline_time
-    role_text = "\n".join(role_lines)
+    role_text = PRIVATE_TEXT.sub("[개인정보]", "\n".join(role_lines))
     if (
         role_text
         and role_text != text
