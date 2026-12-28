@@ -2,10 +2,53 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { runProofTool } from "../frontend/proof-tools.js";
 import { annotate } from "../frontend/proof-draft.js";
+import { exampleWorkspace } from "../frontend/demo.js";
+import { dashboard } from "../frontend/studio-review.js";
 
 const fact = { id: "a", verified: true, text: "React로 결제 화면을 개발했습니다. 회귀 테스트 12건을 수행했습니다." };
 const inputs = { posting: "자격요건\nReact 개발 경험", facts: [fact], selectedIds: ["a"], question: "개발 경험", limit: 700 };
 const review = (text, options) => runProofTool("review_draft", { ...inputs, text, ...options });
+
+test("장비 제어 오류 재현은 부분 충족, 잘못 쓴 13건은 매칭에서 제외한다", () => {
+  const { questions: [q], research, facts } = exampleWorkspace();
+  const options = { question: q.title, posting: research.jdText, facts, selectedIds: facts.map(f => f.id) };
+  const original = q.revisions[0].text;
+  const result = review(original.replace("12건", "13건"), options);
+  assert.equal(result.fit, 25);
+  assert.equal(result.pass, false);
+  assert.deepEqual(result.requirements.map(r => [r.status, r.factIds, r.scored]), [
+    ["partial", [facts[0].id], true], ["missing", [], true], ["missing", [], false],
+  ]);
+  const corrected = review(original, options);
+  assert.equal(corrected.fit, 75);
+  assert.equal(corrected.requirements[1].status, "covered");
+  assert.equal(corrected.pass, true);
+  const html = dashboard({ text: original, result: corrected }, s => s);
+  assert.ok(html.includes(facts[0].id) && html.includes("부분 충족") && html.includes("미충족"));
+  assert.ok(html.indexOf("review-risk") < html.indexOf("review-score"));
+  assert.equal(html.match(/data-review-jump/g).length, 4);
+});
+
+test("요건이 없으면 적합성을 표시와 평균에서 빼고 PASS를 보류한다", () => {
+  for (const posting of ["", "지원 문항\n자기소개를 작성해 주세요. (500자)"]) {
+    const result = review(fact.text, { posting });
+    assert.equal(result.fit, null);
+    assert.equal(result.score, Math.round((result.specificity + result.writing + 100 - result.risk) / 3));
+    assert.equal(result.pass, false);
+    const html = dashboard({ text: fact.text, result }, s => s);
+    assert.match(html, /요건 미확인 — 점수 산정 제외/);
+    assert.doesNotMatch(html, /progress aria-label="직무 적합성"/);
+  }
+});
+
+test("무관한 원고와 계획만 있는 원고는 0점, 부분 수행만으로 PASS할 수 없다", () => {
+  assert.equal(review(fact.text, { posting: "자격요건\nPython 개발 경험" }).fit, 0);
+  const plan = { ...fact, text: "React 전환을 계획했습니다." };
+  assert.equal(review(plan.text, { facts: [plan] }).fit, 0);
+  const partial = review(fact.text, { posting: "자격요건\nReact 및 Kafka 개발 경험" });
+  assert.equal(partial.fit, 50);
+  assert.equal(partial.pass, false);
+});
 
 test("다른 문장은 보존하고 근거를 벗어난 수치가 있는 문장만 제안한다", () => {
   const text = fact.text.replace("12건", "91건");

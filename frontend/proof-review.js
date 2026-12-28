@@ -20,17 +20,31 @@ export function reviewDraft(input, rule = {}) {
       text: linked.filter(c => c.factIds.includes(f.id)).map(c => c.text).join("\n"),
     })),
   }).filter(r => requirementLevel(r) !== "unclassified");
-  const required = matches.filter(r => requirementLevel(r) === "required");
-  const rows = required.length ? required : matches;
-  const fit = ratio(rows.filter(r => r.status === "covered").length, rows.length);
+  const hasRequired = matches.some(r => requirementLevel(r) === "required");
+  const requirements = matches.map(row => {
+    const level = requirementLevel(row);
+    // A weak match may just mention a skill, a plan or another person's work.
+    // Give partial credit only for performed work in a linked sentence.
+    const evidence = row.matches.filter(m => m.verified && m.factId &&
+      (m.strongTerms.length || m.supportingSpans.length));
+    const factIds = [...new Set(evidence.map(m => m.factId))];
+    const status = !factIds.length ? "missing" : row.status === "covered" ? "covered" : "partial";
+    return { text: row.text, level, scored: !hasRequired || level === "required", status, factIds, reason: row.reason };
+  });
+  const rows = requirements.filter(r => r.scored);
+  const covered = rows.filter(r => r.status === "covered").length;
+  const partial = rows.filter(r => r.status === "partial").length;
+  const fit = rows.length ? ratio(covered + partial / 2, rows.length) : null;
   const specific = linked.filter(c => /\d|검증|담당|테스트|측정|개발|분석|설계|구현|개선|운영/u.test(c.text) || termsIn(c.text).length);
   const specificity = ratio(specific.length, claims.length);
   const { violations } = countText(text, { ...rule, maxChars: input.limit });
   const style = scoreText(text, { facts: used });
   const writing = !claims.length || violations.length ? 0 :
     Math.max(0, (/[.!?。]$/u.test(text.trim()) ? 100 : 70) - (style.axes.pattern ?? 0) - (style.axes.cliche ?? 0));
-  const score = claims.length ? Math.round((fit + specificity + writing + 100 - risk) / 4) : 0;
-  const pass = score >= 70 && fit > 0 && !issues.length && !violations.length;
+  const axes = [specificity, Math.round(writing), 100 - risk];
+  if (fit !== null) axes.push(fit);
+  const score = claims.length ? Math.round(axes.reduce((sum, value) => sum + value, 0) / axes.length) : 0;
+  const pass = score >= 70 && covered > 0 && !issues.length && !violations.length;
   const main = claims[0] ?? { start: 0, end: 0, text: "", factIds: [] };
   const focus = claims.find(c => c.reason) ?? main;
   const missing = rows.find(r => r.status !== "covered");
@@ -57,7 +71,7 @@ export function reviewDraft(input, rule = {}) {
     return { persona, comment, start, end, suggestion };
   }
   return {
-    score, pass, fit, specificity, writing: Math.round(writing), risk, issues,
+    score, pass, fit, requirements, specificity, writing: Math.round(writing), risk, issues,
     feedback: [
       feedback("채용담당자", violations.length ? violations.join(" ") :
         main.text.length > 80 ? "첫 문장이 깁니다. 10초 안에 역할이 보이도록 줄이세요." :

@@ -112,7 +112,21 @@ TOOLS = [
         record(
             score=SCORE,
             **{"pass": {"type": "boolean"}},
-            fit=SCORE,
+            fit={**SCORE, "type": ["integer", "null"]},
+            requirements=array(
+                record(
+                    text=string(),
+                    level={"type": "string", "enum": ["required", "preferred"]},
+                    scored={"type": "boolean"},
+                    status={
+                        "type": "string",
+                        "enum": ["covered", "partial", "missing"],
+                    },
+                    factIds={**SELECTED, "minItems": 0},
+                    reason=string(),
+                ),
+                10000,
+            ),
             specificity=SCORE,
             writing=SCORE,
             risk=SCORE,

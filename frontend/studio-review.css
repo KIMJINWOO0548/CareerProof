@@ -19,6 +19,10 @@
 .review-meter strong { text-align: right; white-space: nowrap; }
 .review-score { display: grid; grid-template-columns: minmax(150px, 25%) 1fr; align-items: center; gap: 24px; margin-top: 20px; }
 .review-score > div:first-child strong { font: 700 38px/1.25 var(--mono); }
+.review-requirements h4 { margin: 20px 0 4px; }
+.review-requirements ul { list-style: none; padding: 0; margin: 0; }
+.review-requirements li { display: grid; grid-template-columns: 6em minmax(0,1fr); gap: 10px; padding-block: 12px; border-top: 1px solid var(--line); }
+.review-requirements li p { margin-top: 4px; }
 .review-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 18px; margin-top: 14px; }
 .review-persona { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); border-radius: 12px; padding: 18px; min-width: 0; }
 .review-persona h4 { margin: 0; color: var(--blue-hover); font-size: 17px; }

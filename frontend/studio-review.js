@@ -35,10 +35,24 @@ async function showCommittee(ctx, container) {
 }
 
 function meter(label, value) {
+  if (value === null) return `<p class="proof-warn">${label} · 요건 미확인 — 점수 산정 제외</p>`;
   return `<div class="review-meter"><span>${label}</span><progress aria-label="${label}" value="${value}" max="100"></progress><strong>${value}</strong></div>`;
 }
 
-function dashboard({ text, result }, esc) {
+function requirementList(rows, esc) {
+  if (!rows.length) return '<p class="proof-muted">공고 분석에서 자격요건이나 우대사항을 확인해 주세요. 그때까지 PASS 판정을 보류합니다.</p>';
+  const status = { covered: ["ok", "✓ 충족"], partial: ["warn", "△ 부분 충족"], missing: ["fail", "! 미충족"] };
+  return `<section class="review-requirements"><h4>요건별 근거</h4>
+    <ul>${rows.map(row => {
+      const [tone, label] = status[row.status];
+      return `<li><b class="proof-${tone}">${label}</b>
+        <div><strong>${esc(row.text)}</strong> · ${row.level === "required" ? "필수" : "우대"}${row.scored ? "" : " (참고)"}
+          <p>${esc(row.reason)}</p><p class="proof-muted">근거 ID · ${row.factIds.length ? row.factIds.map(esc).join(", ") : "없음"}</p>
+        </div></li>`;
+    }).join("")}</ul></section>`;
+}
+
+export function dashboard({ text, result }, esc) {
   const { issues, score, pass, fit, specificity, writing, risk, feedback } = result;
   const jump = ({ start, end }) => `<button type="button" class="review-quote" data-review-jump
     data-start="${start}" data-end="${end}"><span>문장 보기</span> ${esc(text.slice(start, end))}</button>`;
@@ -55,9 +69,12 @@ function dashboard({ text, result }, esc) {
     <b class="${pass ? "proof-ok" : "proof-warn"}">${pass ? "PASS" : "보완 필요"}</b></div>
     <div>${meter("직무 적합성", fit)}${meter("근거 구체성", specificity)}${meter("문장 완성도", writing)}</div>
   </div>
+  <p class="proof-muted">참고 점수 · 실제 채용 결과로 보정되지 않음</p>
   <details><summary>PASS 기준과 점수 계산</summary>
-    <p>직무 적합성, 근거 구체성, 문장 완성도, 100에서 과장 위험도를 뺀 값의 평균입니다. 총점이 70점 이상이고 공고 요건을 하나 이상 충족하며 근거 경고와 분량 위반이 없어야 통과합니다.</p>
+    <p>필수 요건이 있으면 필수만, 없으면 우대를 평가합니다. 충족 1점, 확인된 수행이 있는 부분 충족 0.5점, 미충족 0점을 평균해 100점으로 환산합니다.</p>
+    <p>직무 적합성, 근거 구체성, 문장 완성도, 100에서 과장 위험도를 뺀 값의 평균을 반올림합니다. 요건 미확인 시 나머지 세 항목만 평균합니다. 총점이 70점 이상이고 평가 대상 요건을 하나 이상 완전히 충족하며 근거 경고와 분량 위반이 없어야 PASS입니다.</p>
   </details>
+  ${requirementList(result.requirements, esc)}
   <section class="proof-section"><h3>관점별 피드백</h3>
     <div class="review-grid">${feedback.map((item, i) => `<article class="review-persona">
       <h4>${esc(item.persona)}</h4><p>${esc(item.comment)}</p>${jump(item)}

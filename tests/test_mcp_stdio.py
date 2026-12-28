@@ -201,12 +201,31 @@ class McpStdioTest(BridgeTest):
         self.assertGreater(report["risk"], 0)
         self.assertTrue(report["issues"])
         self.assertEqual(len({card["persona"] for card in report["feedback"]}), 4)
+        self.assertEqual(report["requirements"][0]["status"], "missing")
+        self.assertEqual(report["requirements"][0]["factIds"], [])
         for key in ("score", "fit", "specificity", "writing", "risk"):
             self.assertIn(report[key], range(101))
         for finding in report["issues"] + report["feedback"]:
             self.assertLessEqual(finding["start"], finding["end"])
             self.assertNotIn("93%", finding.get("suggestion", ""))
         self.assertEqual(self.server.received, [])
+
+    def test_review_without_requirements_returns_null_fit(self):
+        inputs = {
+            "question": "지원 동기",
+            "limit": 500,
+            "text": "지원합니다.",
+            "posting": "",
+            "facts": [],
+            "selectedIds": [],
+        }
+        _, reply = self.run_bridge(
+            handshake() + request("tools/call", 2, name="review_draft", arguments=inputs)
+        )
+        report = reply["result"]["structuredContent"]
+        self.assertIsNone(report["fit"])
+        self.assertEqual(report["requirements"], [])
+        self.assertFalse(report["pass"])
 
     def test_interview_and_practice_share_only_selected_evidence(self):
         statement = "React로 주문 화면을 개발했습니다."
