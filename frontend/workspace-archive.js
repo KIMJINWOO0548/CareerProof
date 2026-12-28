@@ -7,7 +7,7 @@ export const workspaceArchiveFormat = "careerproof-workspace-archive";
 export const workspaceProjectLimit = 128;
 export const workspaceArchiveLimit = 32 * 1024 * 1024;
 
-const pages = new Set(["writer", "facts", "research", "committee", "resume", "applications", "export"]);
+const pages = new Set(["writer", "facts", "research", "committee", "resume", "applications", "export", "studio"]);
 const encoder = new TextEncoder();
 
 function record(value, fields) {

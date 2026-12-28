@@ -19,6 +19,7 @@ SESSION_PAGES = {
     "export",
     "resume",
     "applications",
+    "studio",
 }
 TEMP_PREFIX = ".workspaces-"
 TEMP_SUFFIX = ".tmp"

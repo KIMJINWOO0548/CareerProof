@@ -24,6 +24,9 @@ import { archiveDigest, download, saveJsonBackup, saveProjectArchive } from "./e
 import { RemoteRun, listRemoteRuns, openRemoteRun, startRemoteRun, deleteRemoteRun } from "./remote-runs.js";
 import { applyBaseProfile, baseProfileFromWorkspace, normalizeBaseProfile } from "./base-profile.js";
 import { mountOnboarding } from "./onboarding.js";
+import { mountStudio, studioSession } from "./studio.js";
+import { maskPrivate } from "./proof-privacy.js";
+import { answerOutput, mountChecklist } from "./studio-checklist.js";
 import { mountOllamaDiscovery, mountPasteDraft, pasteDraftMarkup } from "./paste-draft.js";
 import { currentRoleScope } from "./role-scope.js";
 import { createWorkspaceArchive, desktopSessionFormat, prepareArchivedProjectClose, prepareWorkspaceArchiveRestore, readWorkspaceArchive,
@@ -58,7 +61,7 @@ let sampleProject = null;
 let drafts = new Map();
 let loops = new Map();
 const recentWriter = new WeakMap();
-const titles = { writer: "문항 작성", facts: "사실 원장", research: "공고 매칭", committee: "심사 위원회", resume: "이력서 · 경력기술서", applications: "지원 현황", export: "확정본 내보내기" };
+const titles = { studio: "지원서 작성", writer: "문항 작성", facts: "사실 원장", research: "공고 매칭", committee: "심사 위원회", resume: "이력서 · 경력기술서", applications: "지원 현황", export: "확정본 내보내기" };
 let committeeView;
 let disposeResume;
 let writerReview;
@@ -511,7 +514,7 @@ function updateProgress() {
 
 function renderChrome() {
   const step = currentPage === "resume" ? "facts" : currentPage === "writer" ? "committee" : currentPage;
-  applicationSteps.hidden = !workspace || currentPage === "applications";
+  applicationSteps.hidden = !workspace || ["applications", "studio"].includes(currentPage);
   for (const control of applicationSteps.querySelectorAll("[data-step]")) {
     if (!applicationSteps.hidden && control.dataset.step === step) control.setAttribute("aria-current", "step");
     else control.removeAttribute("aria-current");
@@ -590,7 +593,10 @@ function openProjectDocument(index, questionId) {
   catch (error) { showError(error); }
 }
 
+let disposeStudio;
 function render() {
+  disposeStudio?.();
+  disposeStudio = undefined;
   committeeView?.dispose();
   disposeResume?.();
   disposeResume = undefined;
@@ -607,6 +613,12 @@ function render() {
   if (!workspace) {
     stage.innerHTML = welcome();
     mountProjectOnboarding(stage.querySelector("#one-click-onboarding"));
+  } else if (currentPage === "studio") {
+    disposeStudio = mountStudio(stage, {
+      workspace, questions: activeQuestions(workspace), draftOf, escape: esc, notify: tell,
+      changed: () => trackChanges(true), navigate: goto, busy: generating, openDialog,
+      edit: q => { activeId = q.id; goto("writer"); },
+    });
   } else if (currentPage === "writer") {
     stage.innerHTML = writerPage();
     mountQuestionSettings(stage.querySelector("#question-form"));
@@ -678,7 +690,26 @@ function render() {
     committeeView = mountCommittee(stage, { workspace, writerModel: recentWriter.get(workspace) ?? "",
       onChanged: () => { if (workspace === reviewedProject) trackChanges(true); }, onEdit: editFromCommittee });
   }
-  else stage.innerHTML = exportPage();
+  else {
+    stage.innerHTML = exportPage();
+    const checks = stage.querySelector("[data-preflight]");
+    mountChecklist(checks, {
+      workspace, draftOf, escape: esc, navigate: goto,
+      edit(q, start, end) {
+        const session = studioSession(workspace, activeQuestions(workspace));
+        session.step = 3;
+        session.target = { questionId: q.id, start, end };
+        goto("studio");
+      },
+    });
+    checks.querySelector("[data-proof-marks]").onchange = () => {
+      const answers = submissionQuestions().filter(q => q.approvedRevisionId);
+      stage.querySelectorAll(".plain-output").forEach((p, index) => {
+        const q = answers[index];
+        p.innerHTML = submissionOutput(revisionOf(q, q.approvedRevisionId)).html;
+      });
+    };
+  }
   publishDesktopTitle();
 }
 
@@ -750,7 +781,7 @@ function welcome() {
       <h2 id="start-title">새 지원서 만들기</h2>
       <div class="start-method" role="radiogroup" aria-label="시작 방법">
         <input type="radio" class="visually-hidden" id="start-pdf" name="start-method" checked>
-        <label for="start-pdf">이력서와 공고로 시작</label>
+        <label for="start-pdf">공고로 시작</label>
         <input type="radio" class="visually-hidden" id="start-manual" name="start-method">
         <label for="start-manual">직접 입력</label>
       </div>
@@ -772,10 +803,10 @@ function welcome() {
 
 function mountProjectOnboarding(container) {
   mountOnboarding(container, { onCreate: (next, page) => {
-    setWorkspace(next, true, page);
+    setWorkspace(next, true, page === "resume" ? page : "studio");
     if (dialog.open) dialog.close();
     tell(page === "resume" ? "지원 프로젝트를 만들고 선택한 이력서 항목을 채웠습니다." :
-      "지원 프로젝트를 만들었습니다. 첫 답변과 가져온 사실을 검토하세요.");
+      "공고를 가져왔습니다. 초안에 쓸 경험을 확인하고 선택하세요.");
   } });
 }
 
@@ -1775,6 +1806,11 @@ function setWritingAction(question, comparing) {
   paste.className = paste === next ? "writer-tool btn primary" : "writer-tool";
 }
 
+function submissionOutput(revision) {
+  const marks = Boolean(stage.querySelector("[data-proof-marks]")?.checked);
+  return answerOutput(revision.text, workspace.facts.filter(f => revision.factIds.includes(f.id)), marks);
+}
+
 function exportPage() {
   const current = activeQuestions(workspace);
   const approved = submissionQuestions().filter(q => q.approvedRevisionId);
@@ -1788,24 +1824,26 @@ function exportPage() {
   const factCount = workspace.facts.filter(fact => fact.verified && linked.has(fact.id)).length;
   return `<div class="grid-main">
     <header class="export-overview export-scope-controls">
-      <div><h2>${esc(workspace.company)} · ${esc(workspace.role)}</h2>
+      <div><h2>${esc(maskPrivate(workspace.company))} · ${esc(maskPrivate(workspace.role))}</h2>
         <p>${current.length ? `확정 답변 ${approved.length} / ${current.length}개` : "등록한 문항 없음"} · 연결 근거 ${factCount}개 · ${resume ? "저장한 이력서 있음" : "저장한 이력서 없음"}</p>
       </div>
       ${button("제출 전 확인", "submission-review", canReview ? "primary" : "secondary")}
     </header>
-    <section class="panel printable"><div class="print-context">${esc(workspace.company)} · ${esc(workspace.role)}</div>
+    <div data-preflight class="export-scope-controls"></div>
+    <section class="panel printable"><div class="print-context">${esc(maskPrivate(workspace.company))} · ${esc(maskPrivate(workspace.role))}</div>
     <div class="section-line"><h2>제출할 답변</h2>${approved.length ? button("확정본 인쇄 · PDF 저장", "print") : ""}</div>
     ${scoped ? `<div class="export-scope-controls">
       ${savedOtherQuestions ? `<p class="metadata">현재 제출 범위 밖에 보관된 문항 ${savedOtherQuestions}개</p>` : ""}
       ${roleClassificationNotice()}</div>` : ""}
     ${approved.length ? `<ul class="list-reset">${approved.map(q => {
       const revision = revisionOf(q, q.approvedRevisionId);
-      return `<li><div class="row-between"><h3>${esc(q.title)}</h3>
+      return `<li><div class="row-between"><h3>${esc(maskPrivate(q.title))}</h3>
       <span class="revision-tag">확정본 ${revisionLabel(q, q.approvedRevisionId)}</span></div>
-      <p class="plain-output">${esc(revision.text)}</p>
-      ${exportAnswerDetails(q, revision, workspace.facts)}
+      <p class="plain-output">${esc(maskPrivate(revision.text))}</p>
+      ${exportAnswerDetails(q, { ...revision, text: maskPrivate(revision.text) }, workspace.facts
+        .filter(f => revision.factIds.includes(f.id)).map(f => ({ ...f, text: maskPrivate(f.text), source: maskPrivate(f.source) })))}
       <div class="cta-row"><button type="button" class="btn secondary" data-copy-answer="${esc(q.id)}"
-        aria-label="답변 복사 · ${esc(q.title)}">답변 복사</button>
+        aria-label="답변 복사 · ${esc(maskPrivate(q.title))}">답변 복사</button>
       <button type="button" class="btn secondary" data-txt="${esc(q.id)}">답변 TXT 다운로드</button></div></li>`;
     }).join("")}</ul>`
        : selectedRole !== workspace.role ? `<p class="empty-message">공고의 지원 직무를 확인하면 확정한 답변을 내보낼 수 있습니다.</p>${button("공고 직무 확인", "to-role-source", canReview ? "secondary" : "primary")}` :
@@ -1843,12 +1881,12 @@ async function copyApprovedAnswer(questionId) {
   const revision = question?.approvedRevisionId && revisionOf(question, question.approvedRevisionId);
   if (!revision) throw new Error("확정본을 찾을 수 없습니다.");
   try {
-    await navigator.clipboard.writeText(revision.text);
+    await navigator.clipboard.writeText(submissionOutput(revision).text);
     tell("확정 답변을 클립보드에 복사했습니다.");
   } catch {
     openDialog("확정 답변 복사", `<p>선택된 본문을 복사하세요. Windows는 Ctrl+C, macOS는 ⌘C를 누르세요.</p>
       <textarea rows="10" class="manual-answer-copy" aria-label="확정 답변" readonly autofocus></textarea>`, modal => {
-      modal.querySelector("textarea").value = revision.text;
+      modal.querySelector("textarea").value = submissionOutput(revision).text;
     });
     dialog.querySelector("textarea").select();
   }
@@ -2328,7 +2366,7 @@ async function handleAction(action) {
     case "base-profile": openBaseProfile(); break;
     case "new-project":
       if (workspace) openDialog("새 지원 프로젝트", `<details class="action-details">
-        <summary>이력서 PDF와 공고로 시작</summary><div data-project-onboarding></div>
+        <summary>공고 URL로 시작 · 이력서 PDF 선택</summary><div data-project-onboarding></div>
       </details>${createProjectForm()}`, modal => mountProjectOnboarding(modal.querySelector("[data-project-onboarding]")));
       else {
         stage.querySelector("#start-manual").checked = true;
@@ -2607,7 +2645,7 @@ stage.addEventListener("click", event => {
       const q = submissionQuestions().find(item => item.id === target.dataset.txt);
       if (!q?.approvedRevisionId) throw new Error("확정본을 찾을 수 없습니다.");
       const name = `${workspace.company}-${q.title}`.replace(/[\\/:*?"<>|]/g, "-").slice(0, 160).replace(/[.\s]+$/, "");
-      download(`${name}.txt`, revisionOf(q,q.approvedRevisionId).text, "text/plain;charset=utf-8");
+      download(`${maskPrivate(name)}.txt`, submissionOutput(revisionOf(q,q.approvedRevisionId)).text, "text/plain;charset=utf-8");
       tell("확정본 TXT 다운로드를 요청했습니다.");
     }
   } catch (error) { showError(error); }

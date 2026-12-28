@@ -1,0 +1,41 @@
+/* Keep the URL first in both the welcome page and the new project dialog. */
+.quick-start {
+  --ui-note: var(--ui-body);
+  --ui-target: 44pt;
+  line-height: 1.55;
+}
+.quick-start .quick-start-fields { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.quick-start .posting-field input[type="url"] {
+  width: 100%;
+  font-size: 16px;
+  border-color: var(--input-line);
+}
+.quick-start .posting-field input::placeholder { color: var(--text-secondary); opacity: 1; }
+.posting-entry { min-width: 0; }
+.posting-help {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  color: var(--text-secondary);
+  font-size: var(--ui-body);
+}
+.quick-start .posting-help .btn { padding-inline: 4px; }
+.quick-start [data-quick-start-fallback] { display: grid; gap: 12px; margin-bottom: 8px; }
+.quick-start [data-remove-resume] { justify-self: end; }
+.quick-start .quick-start-result { overflow-wrap: anywhere; }
+.quick-start .quick-start-result h3 { font-size: 20px; line-height: 1.45; }
+.quick-start :is(.quick-start-result, .quick-start-fields) { scroll-margin-top: 12px; }
+.quick-start .quick-start-result :is(h4, .metadata, dt, li) { font-size: var(--ui-body); }
+.quick-start .quick-start-result h4 { color: var(--accent); }
+.quick-start .posting-summary { margin-block: 16px; }
+.posting-summary section { border-top: 1px solid var(--border-default); padding-block-end: 12px; }
+.posting-summary ul { padding-inline-start: 1.25em; margin: 0; white-space: pre-line; }
+.posting-summary li + li { margin-block-start: 6px; }
+.quick-start [data-quick-start-open] { width: 100%; margin-block-start: 12px; }
+.quick-start [data-quick-start-status] { white-space: pre-line; overflow-wrap: anywhere; }
+.quick-start [data-quick-start-status][data-level="error"] { color: var(--status-fail); }
+@media (max-width: 480px) {
+  .posting-help { justify-content: end; }
+  .posting-help span { width: 100%; padding-top: 8px; }
+}

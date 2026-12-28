@@ -273,6 +273,128 @@ async function checkWriter(page) {
   await proposal.waitFor();
   assert.equal(await proposal.textContent(), evidence);
   assert.equal(await page.locator("#answer").inputValue(), originalDraft);
+  await checkStudio(page);
+}
+
+async function checkStudio(page) {
+  console.log("Checking posting to review with a local fixture and a separate project");
+  const posting = {
+    source: "https://www.wanted.co.kr/wd/12345", organization: "가상검수개발", title: "백엔드 개발자", deadline: "",
+    text: "자격요건\n- SQL 개발 경험\n우대사항\n- Redis 사용 경험\n지원 문항\n1. SQL 경험을 기술해 주세요. (500자 이내)",
+  };
+  await page.route("**/api/job-posting", route => route.fulfill({ json: posting }), { times: 1 });
+  await page.locator(".project-tree-new").click();
+  const start = page.locator("#review [data-project-onboarding]");
+  await page.locator("#review details:has(> [data-project-onboarding]) > summary").click();
+  await start.locator("[name=posting]").fill("https://careers.example.invalid/test");
+  await start.getByText("SQL 경험을 기술해 주세요. · 500자", { exact: true }).waitFor();
+  await start.locator("[data-quick-start-open]").click();
+
+  const manual = page.locator(".xp-view [data-manual]");
+  const fact = "SQL 조회 기능을 구현했습니다. 회귀 테스트 12건을 수행했습니다.";
+  const source = "합성 검수 기록 1쪽";
+  const local = callTool(new URL(page.url()).port, undefined, "generate_draft", {
+    question: "SQL 경험을 기술해 주세요.", limit: 500, selectedIds: ["sql"],
+    facts: [{ id: "sql", text: fact, verified: true }, { id: "unused", text: "Redis 83건", verified: true }],
+  });
+  assert.equal(local.text, fact);
+  assert.deepEqual(local.sentences.map(part => part.factIds), [["sql"], ["sql"]]);
+  async function verifyExperience(text, record) {
+    if (!await manual.evaluate(el => el.open)) await manual.locator("summary").click();
+    await manual.locator("[name=text]").fill(text);
+    await manual.locator("[name=source]").fill(record);
+    await manual.locator("button[type=submit]").click();
+    const card = page.locator("[data-experience]").filter({ hasText: record });
+    const use = card.locator("[data-use-experience]");
+    assert.ok(await use.isDisabled());
+    await card.locator("[name=reviewed]").check();
+    await card.locator(".xp-actions button[type=submit]").click();
+    assert.ok(!await use.isChecked());
+    return use;
+  }
+  await verifyExperience("Redis 캐시 오류 83건을 분석했습니다.", "합성 검수 기록 2쪽");
+  const use = await verifyExperience(fact, source);
+  await use.check();
+  await page.locator("[data-compose]").click();
+
+  const editor = page.locator(".proof-editor");
+  const answer = editor.locator("textarea");
+  assert.equal(await answer.inputValue(), "");
+  await editor.locator("[data-create]").click();
+  const claims = editor.locator("[data-claim].linked");
+  await claims.nth(1).waitFor();
+  assert.equal(await answer.inputValue(), fact);
+  await claims.first().click();
+  await editor.locator(".proof-pop").getByText(source, { exact: true }).waitFor();
+  await editor.locator('[data-rewrite="short"]').click();
+  const revised = await answer.inputValue();
+  assert.ok(revised.length < fact.length && revised.endsWith("회귀 테스트 12건을 수행했습니다."));
+  assert.equal(await claims.count(), 2);
+  await editor.locator("details > summary").click();
+  const comparison = editor.locator(".proof-compare");
+  await comparison.waitFor();
+  assert.deepEqual(await comparison.locator("p").allTextContents(), [fact, revised]);
+  assert.equal(await comparison.locator("mark").count(), 2);
+  await page.locator('[data-phase="4"]').click();
+  await page.locator(".proof-report").waitFor();
+  assert.equal(await page.locator(".review-persona").count(), 4);
+  const snapshot = async name => {
+    if (process.env.CAREERPROOF_TEST_SHOTS) {
+      await page.screenshot({ path: join(process.env.CAREERPROOF_TEST_SHOTS, name + ".png") });
+    }
+  };
+  await snapshot("review");
+  await page.locator('[data-phase="3"]').click();
+  await answer.fill(revised.replace("12건", "91건"));
+  await answer.press("Tab");
+  await editor.locator(".missing").click();
+  await editor.locator(".proof-pop").getByText(/수치/u).waitFor();
+  assert.ok(await editor.locator("[data-sign]").isDisabled());
+  await snapshot("warning");
+  await page.locator('[data-phase="4"]').click();
+  await page.locator(".review-risk.has-risk").waitFor();
+  const fix = page.locator('[data-review-fix="3"]');
+  await fix.click();
+  await page.locator("[data-review-cancel]").click();
+  await page.locator(".review-risk [data-review-jump]").first().click();
+  assert.match(await answer.inputValue(), /91건/u);
+  await page.locator('[data-phase="4"]').click();
+  await fix.click();
+  await page.locator("[data-review-approve]").click();
+  await page.locator(".review-risk:not(.has-risk)").waitFor();
+  await page.locator('[data-phase="3"]').click();
+  assert.equal(await answer.inputValue(), revised, "approval must replace only the unsupported sentence");
+  await editor.locator("[data-sign]").click();
+  await page.locator('[data-tab-step="5"]').click();
+  await page.locator("[data-interview-mode]").selectOption("followup");
+  await page.locator("[data-practice-answer]").fill("회귀 테스트 91건을 단독으로 진행했습니다.");
+  await page.locator("[data-evaluate]").click();
+  assert.match(await page.locator("[data-assessment]").innerText(), /12건/u);
+  await page.locator("[data-interview-mode]").selectOption("english");
+  assert.equal(await page.locator("[data-speak]").count(), 3);
+  await snapshot("interview");
+  await page.locator('[data-tab-step="6"]').click();
+  const brief = page.locator(".proof-company");
+  assert.match(await brief.textContent(), /Redis/u);
+  assert.doesNotMatch(await brief.textContent(), /83건/u);
+  await page.locator('[data-action="to-export"]').click();
+  const marks = page.locator("[data-proof-marks]");
+  assert.ok(!await marks.isChecked());
+  await page.locator('[data-check="evidence"][data-status="pass"]').waitFor();
+  const plain = page.locator(".plain-output");
+  const submission = await plain.innerText();
+  assert.match(submission, /12건/u);
+  assert.doesNotMatch(submission, /근거|91건/u);
+  await marks.check();
+  await plain.locator(".proof-supported").first().waitFor();
+  await marks.uncheck();
+  assert.equal(await plain.innerText(), submission);
+  await snapshot("submission");
+  await page.locator('[data-nav="studio"]').click();
+  await page.locator('[data-phase="3"]').click();
+  await answer.fill(`${revised} 종료 직전 편집`);
+  assert.ok(await answer.evaluate(el => el === document.activeElement));
+  console.log("PASS Windows WebView2 approval, interview, company brief and submission checklist");
 }
 
 async function attach(port, child) {
@@ -365,7 +487,18 @@ try {
   const writer = await mkdtemp(join(data, "CareerProof-Smoke-Writer-"));
   await seedWriter(join(writer, "workspaces.json"));
   await run(writer, checkWriter);
+  const { projects } = JSON.parse(await readFile(join(writer, "workspaces.json"), "utf8"));
+  const original = projects.find(record => record.workspace.company === company);
+  assert.equal(original.workspace.questions[0].revisions.length, 1);
+  assert.equal(original.workspace.questions[0].revisions[0].text, originalDraft);
+  const project = projects.find(record => record.workspace.company === "가상검수개발");
+  const current = project.workspace.questions[0];
+  const editing = project.drafts.find(d => d.questionId === current.id) ?? current.revisions.at(-1);
+  assert.match(editing.text, /종료 직전 편집$/u);
+  const approved = current.revisions.find(r => r.id === current.approvedRevisionId);
+  assert.doesNotMatch(approved.text, /종료 직전|91건|83건/u);
   console.log("PASS Windows MCP masking, draft checks, explicit submission and original draft preservation");
+  console.log("PASS Windows WebView2 posting, verified selection, linked draft, sentence edits, comparison and review");
 } finally {
   // The WebView2 processes may hold profile files briefly after the WinForms host exits.
   await rm(data, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 });

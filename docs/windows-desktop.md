@@ -4,7 +4,7 @@
 
 1. [Windows x64 배포 ZIP](https://github.com/KIMJINWOO0548/CareerProof/releases/latest/download/CareerProof-win-x64.zip)을 풀고 그 안의 `CareerProof.exe`를 실행합니다.
 2. 처음이라면 **샘플 데이터로 바로 보기**를 누르세요. 가상 지원서로 **A4 템플릿 → 공고 매칭 → 초안 검토 → 면접 질문**을 둘러볼 수 있습니다. [데모 영상 보기](ui/workbench-tour.mp4?raw=true)
-3. 내 지원서를 만들려면 **이력서와 공고로 시작**에서 PDF와 공고 URL을 입력하거나 **직접 입력**에서 회사명과 직무를 적으세요. [첫 답변 작성 방법](../README.md#첫-답변-작성)
+3. **공고로 시작**에서 채용공고 URL을 붙여 넣으세요. 이력서 PDF는 선택 사항입니다. **직접 입력**에서는 회사명과 직무를 적어 시작할 수 있습니다. [첫 답변 작성 방법](../README.md#첫-답변-작성)
 
 .NET, Python, Node.js, Poppler가 배포 폴더에 포함됩니다. 실행 파일과 함께 배포 폴더 전체를 보관하세요. Windows에 Microsoft Edge WebView2 Evergreen Runtime이 필요한 경우 Microsoft 설치 페이지에서 받을 수 있습니다. [WebView2 Runtime 다운로드](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
 
@@ -51,7 +51,7 @@ pwsh -NoProfile -File .\tests\export-destination.ps1
 node .\scripts\verify-desktop.mjs "C:\build\CareerProof-win-x64"
 ~~~
 
-스크립트가 별도 Windows 데스크톱에서 배포본을 실행합니다. WinForms 창 제목에 검수용 회사가 표시되면 로컬 디버깅 포트를 통해 실제 앱의 WebView2를 조작합니다. 제출·재실행, Career-Ops 가져오기, MCP 초안의 세 결과에 각각 `PASS`가 출력돼야 합니다.
+스크립트가 별도 Windows 데스크톱에서 배포본을 실행합니다. WinForms 창 제목에 검수용 회사가 표시되면 로컬 디버깅 포트를 통해 실제 앱의 WebView2를 조작합니다. 각 검수가 끝나면 `PASS`가 출력됩니다. 지원서 작성 검수는 합성 공고 응답으로 경험 선택, 문장 수정·비교, 심사 제안 취소와 승인, 면접, 기업 분석, 제출용 근거 표시 전환을 확인합니다.
 
 1. **제출 기록** — 임시 프로필의 가상 이력서(54건)와 `scripts/pdf-diagnostics.hurl`의 PDF(12건)를 대조해 수치 차이와 텍스트가 없는 2쪽의 안내를 확인합니다. 제출 완료를 기록한 뒤 창을 정상 종료하고 같은 프로필로 앱을 다시 엽니다. 지원 현황의 PDF 지문이 원본 SHA-256과 일치하고 작업 저장 파일에 PDF 원문이나 추출 문구가 남지 않았는지 확인합니다.
 2. **Career-Ops** — 이미 열려 있는 프로젝트와 판독할 수 없는 행을 제외하고 한 건을 가져옵니다. 기록일과 지원일을 구분해 입력하고 후속 연락 일정을 저장합니다. `cv.md`의 두 후보 중 선택한 한 건만 검토 필요로 보존하는지, 회사 검색으로 기존 프로젝트에 돌아갈 수 있는지 확인합니다. 이어 **AI/데이터 → 영업지원 → AI/데이터** 순서로 바꿔 다른 직무의 확정 답변이 제출 대상에서 빠지는지 확인합니다. 복귀 후 저장 파일에서 문항, 수정 이력, 확정본과 연결 근거를 대조합니다.

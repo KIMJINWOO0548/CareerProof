@@ -25,12 +25,47 @@ test("onboarding carries posting, questions, and unverified PDF facts into a dra
   assert.equal(workspace.questions.length, 2);
   assert.equal(question.limit, 800);
   assert.equal(question.title, "프론트엔드 프로젝트 경험을 작성해 주세요.");
-  assert.match(draft.text, /React 화면을 구현하고 회귀 테스트 12건을 수행했습니다/u);
+  assert.doesNotMatch(draft.text, /React|회귀 테스트|12건/u);
+  assert.equal(question.headRevisionId, null);
+  assert.deepEqual(question.revisions, []);
   assert.deepEqual(draft.factIds, []);
   assert.equal(question.approvedRevisionId, null);
   assert.throws(() => checkApproval(workspace, question, draft), { code: "missing_evidence" });
   assert.deepEqual(match, { confirmed: 0, related: 1, total: 2, score: 50 });
   assert.deepEqual(restoreWorkspace(backupWorkspace(workspace)), workspace);
+});
+
+test("URL alone yields a reviewable posting with all limits, no invented character limit or experience", () => {
+  const project = buildOnboardingProject("", { pages: [] }, {
+    ...posting,
+    text: posting.text.replace("지원 문항", "우대사항\n- Docker 운영 경험\n지원 문항") +
+      "\n3. 협업 사례를 작성해 주세요. (1500바이트 이내)",
+  });
+  assert.deepEqual(project.summary, {
+    required: ["React 개발 경험", "SQL 사용 경험"],
+    preferred: ["Docker 운영 경험"],
+    unclassified: [],
+    questions: [
+      { title: "프론트엔드 프로젝트 경험을 작성해 주세요.", limit: "800자" },
+      { title: "지원 동기를 작성해 주세요.", limit: "제한 미확인" },
+      { title: "협업 사례를 작성해 주세요.", limit: "1500바이트" },
+    ],
+  });
+  assert.deepEqual(project.workspace.facts, []);
+  assert.ok(project.workspace.questions.every(q => !q.revisions.length));
+});
+
+test("onboarding masks contact and identification data across posting, résumé, provenance and candidates", () => {
+  const input = { pages: [{ page: 1, text: [
+    "성명: 김가상", "이메일: private@example.test", "연락처: 010-0000-1234", "경력",
+    "가상회사 | 개발자 | 2023–현재", "- SQL 고객 정보 990101-1234567를 마스킹했습니다.",
+  ].join("\n") }] };
+  const project = buildOnboardingProject("010-0000-1234.pdf", input, {
+    ...posting, text: posting.text + "\n4. hr@example.test로 연락한 경험을 작성해 주세요.",
+  });
+  assert.doesNotMatch(JSON.stringify(project), /김가상|example\.test|010-0000|990101/u);
+  assert.match(project.workspace.facts[1].text, /SQL 고객 정보 \[주민번호\]/u);
+  assert.equal(input.pages[0].text.includes("김가상"), true);
 });
 
 test("an unlabelled posting or a PDF without useful facts leads to an editing starter", () => {
