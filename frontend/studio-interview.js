@@ -1,5 +1,5 @@
-import { maskPrivate } from "./proof-privacy.js";
 import { evaluateAnswer, interviewQuestions, practiceInput } from "./proof-interview.js";
+import { maskPrivate } from "./proof-privacy.js";
 
 const modes = { job: "직무 심화", followup: "경험 꼬리질문", behavioral: "인성", english: "영어 면접" };
 
@@ -11,7 +11,7 @@ export function interviewView(ctx) {
     root.querySelector("button").onclick = () => go(3);
     return;
   }
-  const speech = window.speechSynthesis;
+  const speech = window.SpeechSynthesisUtterance && window.speechSynthesis;
   const mode = session.mode ?? "job";
   const q = filled.find(item => item.id === session.interviewId) ?? filled[0];
   const approved = q.revisions.find(rev => rev.id === q.approvedRevisionId);
@@ -33,16 +33,20 @@ export function interviewView(ctx) {
   root.querySelector("[data-interview-q]").onchange = e => { session.interviewId = e.target.value; ctx.refresh(); };
   root.querySelector("[data-interview-mode]").onchange = e => { session.mode = e.target.value; ctx.refresh(); };
   const host = root.querySelector("[data-practice]");
-  const localEnglish = () => speech?.getVoices().find(v => v.localService && /^en[-_]/iu.test(v.lang));
+  const localEnglish = () => speech?.getVoices().find(v => v.localService && /^en(?:[-_]|$)/iu.test(v.lang));
   function voices() {
     const available = Boolean(localEnglish());
     for (const button of host.querySelectorAll("[data-speak]")) button.disabled = !available;
-    for (const p of host.querySelectorAll("[data-voice-note]")) p.hidden = available;
+    const note = host.querySelector("[data-voice-note]");
+    if (note) {
+      note.hidden = available;
+      if (!available) note.textContent = "⚠ 이 기기의 영어 음성을 찾지 못했습니다. 기기에 영어 음성을 추가한 뒤 다시 시도하세요.";
+    }
   }
   function present(index) {
     const card = cards[index];
     const links = workspace.facts.filter(f => card.factIds.includes(f.id));
-    const key = [q.id, source.baseRevisionId ?? source.id, mode, index].join(":");
+    const key = JSON.stringify([q.id, source.baseRevisionId ?? source.id, mode, card.factIds, card.question]);
     host.innerHTML = `<article class="proof-section">
       ${cards.length > 1 ? `<label>질문 선택 <select data-probe>${cards.map((_, i) =>
         `<option value="${i}" ${i === index ? "selected" : ""}>질문 ${i + 1}</option>`).join("")}</select></label>` : ""}
@@ -50,16 +54,21 @@ export function interviewView(ctx) {
       ${links.map(f => `<details><summary class="proof-ok">✓ 근거 · ${esc(maskPrivate(f.source))}</summary>${esc(maskPrivate(f.text))}</details>`).join("") ||
         '<p class="proof-warn">⚠ 연결 근거가 없어 예시를 만들지 않았습니다.</p>'}
       <p>${card.outline.map(esc).join(" → ")}</p>
-      <label>내 답변<textarea data-practice-answer rows="5" maxlength="5000" placeholder="${mode === "english" ? "짧은 영어 3~4문장" : "결론부터 적고 근거와 결과를 설명해 보세요."}"></textarea></label>
+      <label>내 답변<textarea data-practice-answer rows="5" autocomplete="off" spellcheck="false" maxlength="5000" placeholder="${mode === "english" ? "영어 3~4문장 · 문장당 16단어 이내" : "결론부터 적고 근거와 결과를 설명해 보세요."}"></textarea></label>
       <div class="proof-row"><button class="btn primary" data-evaluate>답변 평가</button><button class="btn secondary" data-edit-answer>자소서 확인</button></div>
       <div role="status" data-assessment></div>
-      ${card.example.length ? `<details><summary>연결한 근거로 만든 예시</summary>
-        ${card.example.map((line, i) => `<p>${esc(line)} ${mode === "english" ? `<button class="btn secondary" type="button" data-speak="${i}">문장 재생</button>` : ""}</p>`).join("")}
-        ${mode === "english" ? '<p class="proof-muted" data-voice-note>이 기기에 영어 음성이 있어야 재생할 수 있습니다.</p>' : ""}
+      ${card.example.length ? `<details><summary>${mode === "english" ? "영어 답변 예시와 문장별 재생" : "연결한 근거로 만든 예시"}</summary>
+        ${card.example.map((line, i) => mode === "english" ?
+          `<p class="proof-spoken-line"><span lang="en">${esc(line)}</span><button class="btn secondary" type="button" data-speak="${i}" aria-label="${i + 1}번 문장 재생">문장 재생</button></p>` :
+          `<p>${esc(line)}</p>`).join("")}
+        ${mode === "english" ? '<p class="proof-warn" data-voice-note role="status"></p>' : ""}
         </details>` : ""}
       </article>`;
     const select = host.querySelector("[data-probe]");
-    if (select) select.onchange = () => present(Number(select.value));
+    if (select) select.onchange = () => {
+      if (mode === "english") speech?.cancel();
+      present(Number(select.value));
+    };
     const field = host.querySelector("textarea");
     const output = host.querySelector("[data-assessment]");
     field.value = saved.get(key) ?? "";
@@ -81,16 +90,27 @@ export function interviewView(ctx) {
       output.innerHTML = `<h3>연습 점수 ${result.score} / 100</h3><p>근거 일치 ${result.grounding} · 구체성 ${result.specificity} · 길이 ${result.length} · 질문 의도 ${result.intent}</p>
         <p class="proof-muted">원문과의 일치와 표현을 보는 로컬 참고 점수입니다.</p>
         <ul>${result.feedback.map(note => `<li>${esc(note)}</li>`).join("")}</ul>
-        <strong>꼬리질문</strong><ul>${result.followups.map(item => `<li>${esc(item)}</li>`).join("")}</ul>`;
+        <h3${result.grounding < 100 ? ' class="proof-warn"' : ""}>${result.grounding < 100 ? "⚠ 근거를 확인할 꼬리질문" : "꼬리질문"}</h3>
+        <ul>${result.followups.map(item => `<li>${esc(item)}</li>`).join("")}</ul>`;
     };
     for (const button of host.querySelectorAll("[data-speak]")) button.onclick = () => {
       const voice = localEnglish();
       if (!voice) return voices();
-      speech.cancel();
-      const utterance = new SpeechSynthesisUtterance(card.example[Number(button.dataset.speak)]);
-      utterance.voice = voice;
-      utterance.lang = voice.lang;
-      speech.speak(utterance);
+      const note = host.querySelector("[data-voice-note]");
+      note.hidden = true;
+      const failed = event => {
+        if (["canceled", "interrupted"].includes(event?.error)) return;
+        note.textContent = "⚠ 재생하지 못했습니다. 기기의 영어 음성 설정을 확인한 뒤 다시 재생하세요.";
+        note.hidden = false;
+      };
+      try {
+        speech.cancel();
+        const utterance = new window.SpeechSynthesisUtterance(card.example[Number(button.dataset.speak)]);
+        utterance.voice = voice;
+        utterance.lang = voice.lang;
+        utterance.onerror = failed;
+        speech.speak(utterance);
+      } catch { failed(); }
     };
     if (mode === "english") voices();
   }

@@ -2,8 +2,9 @@ import { termsIn, parseJobDescription } from "./research.js";
 import { maskPrivate } from "./proof-privacy.js";
 import { annotate, needsCorrection, selectedFacts } from "./proof-draft.js";
 
-const roles = /총괄|주도|팀장|담당|책임자|직접|제가|맡았|리드|\b(?:led|managed|owned)\b/iu;
-const amounts = /\d+(?:[.,]\d+)*\s*(?:%p?|건|개|명|회|초|시간|개월|년|배|원|ms)/giu;
+const roles = /총괄|주도|팀장|담당|책임자|단독|직접|제가|맡았|리드|\b(?:led|managed|owned)\b/iu;
+const amounts = /\d+(?:[.,]\d+)*\s*(?:%p?|건|개|명|회|초|시간|개월|년|배|원|ms|tests?\b)/giu;
+const normalizeAmount = value => value.replace(/\s+/gu, "").toLowerCase();
 const styles = {
   job: ["직무 요건을 구체적인 선택과 검증 방법으로 설명하는지 봅니다.", "어떤 문제였는지", "직접 선택한 방법", "검증 기록과 한계"],
   followup: ["수치와 역할의 범위를 확인합니다.", "내가 한 일", "기록과 측정 조건", "팀 성과와 내 기여 구분"],
@@ -13,13 +14,14 @@ const styles = {
 
 function englishExample(text) {
   const tech = termsIn(text).find(term => /^[a-z][\w.+# -]{0,30}$/iu.test(term));
-  const test = text.match(/(?:^|[.!?]\s+)(?:회귀\s*)?(?:테스트|시험)\s*(\d+)건을\s*(?:수행|진행|실시)했습니다[.]?(?:$|\s)/u);
-  const statements = [
-    tech ? `My example is about ${tech}.` : "Here is one example from my application.",
-    test ? `The record shows ${test[1]} tests.` : "I will stick to the recorded facts.",
-    "Let me explain the evidence step by step.",
+  // Translate only a completed test count, without inferring who ran it or whether it passed.
+  const test = text.match(/(?:^|[.!?]\s+)(?:수정 후\s+)?(동일한 조건에서\s+)?(회귀\s*)?(?:테스트|시험)\s*(\d+)건을\s*(?:수행|진행|실시)(?:했|해\s+[^.!?]{1,60}여부를 확인했)습니다[.]?(?:$|\s)/u);
+  const topic = tech ?? (test?.[2] ? "regression testing" : "");
+  return [
+    topic ? `My example is about ${topic}.` : "Here is one example from my application.",
+    test ? `The record shows ${test[3]} ${test[3] === "1" ? "test" : "tests"}.` : "I will stick to the recorded facts.",
+    test?.[1] ? "The conditions stayed the same." : "Let me explain the evidence step by step.",
   ];
-  return statements;
 }
 
 export function interviewQuestions(input) {
@@ -61,13 +63,25 @@ export function evaluateAnswer(input) {
   const question = maskPrivate(input.question);
   const english = input.mode === "english";
   const parts = annotate(answer, facts);
-  const supported = new Set(facts.flatMap(f => english ? englishExample(f.text) : []));
+  const supported = new Set();
+  if (english) {
+    const source = annotate(text, facts);
+    for (const fact of facts) {
+      const excerpt = source.filter(part => part.factIds.includes(fact.id)).map(p => p.text).join(" ");
+      if (excerpt) for (const line of englishExample(excerpt)) supported.add(line);
+    }
+  }
+  const matched = parts.filter(p => p.factIds.length || supported.has(p.text));
   const misses = parts.filter(p => !p.factIds.length && !supported.has(p.text));
   const feedback = [];
   const followups = [];
   const grounding = parts.length ? Math.round(100 * (1 - misses.length / parts.length)) : 0;
-  const missing = (text.match(amounts) ?? []).find(n => !answer.includes(n) &&
-    !(english && /건$/u.test(n) && answer.includes(n.replace(/건$/u, " tests"))));
+  const claimed = new Set((answer.match(amounts) ?? []).map(normalizeAmount));
+  for (const part of matched) {
+    const count = supported.has(part.text) && part.text.match(/(\d+) tests?\b/u);
+    if (count) claimed.add(count[1] + "건");
+  }
+  const missing = (text.match(amounts) ?? []).find(n => !claimed.has(normalizeAmount(n)));
   if (missing) {
     feedback.push(`자소서의 ‘${missing}’을 설명하지 않았습니다. 측정 방식과 범위를 확인하세요.`);
     followups.push(`‘${missing}’을 확인할 수 있는 기록은 무엇인가요?`);
@@ -78,14 +92,18 @@ export function evaluateAnswer(input) {
   }
   for (const part of misses.slice(0, 3)) {
     feedback.push(part.reason);
-    followups.push(`‘${part.text.slice(0, 100)}’의 근거를 어떤 문서에서 확인할 수 있나요?`);
+    const amount = part.text.match(amounts)?.[0];
+    const role = part.text.match(roles)?.[0];
+    if (amount) followups.push(`답변의 ‘${amount}’은 어떤 기준으로 측정하거나 집계했나요? 원본 기록은 어디에 있나요?`);
+    if (role) followups.push(`‘${part.text.slice(0, 100)}’에서 직접 맡은 일과 팀원의 역할을 어떻게 구분하나요?`);
+    if (!amount && !role) followups.push(`‘${part.text.slice(0, 100)}’의 근거를 어떤 문서에서 확인할 수 있나요?`);
   }
   const length = english ? (parts.length >= 3 && parts.length <= 4 && parts.every(p =>
     p.text.split(/\s+/u).length <= 16 && /[a-z]/iu.test(p.text) && !/[가-힣]/u.test(p.text)) ? 100 : 0) :
     answer.length >= 25 && answer.length <= 600 ? 100 : 0;
   if (!length) feedback.push(english ? "영어 3~4문장으로, 문장당 16단어 이내로 연습하세요." : "결론과 검증 근거를 25~600자로 정리하세요.");
-  const specifics = answer.match(amounts) || termsIn(answer).length || /측정|검증|시험|테스트|기록|구현|설계|조율|tests?/iu.test(answer);
-  const specificity = specifics && grounding > 0 ? 100 : 0;
+  const grounded = matched.map(part => part.text).join(" ");
+  const specificity = grounded.match(amounts) || termsIn(grounded).length || /측정|검증|시험|테스트|기록|구현|설계|조율|tests?/iu.test(grounded) ? 100 : 0;
   if (!specificity) feedback.push("기록에 남은 행동과 결과를 구체적으로 설명하세요.");
   const cues = termsIn(question);
   const aligned = {

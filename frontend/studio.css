@@ -45,6 +45,8 @@
 .proof-interview [data-assessment]:not(:empty) { padding: 16px 20px; background: var(--canvas); }
 .proof-interview label { display: block; margin-top: 12px; }
 .proof-interview select { display: block; margin-top: 4px; text-overflow: ellipsis; }
+.proof-interview .proof-spoken-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 16px; max-width: 60ch; margin-block: 8px; }
+.proof-interview .proof-spoken-line span { word-break: normal; }
 .proof-warn { color: var(--status-warn); }
 .proof-ok { color: var(--accent); }
 .proof-fail { color: var(--danger); }
