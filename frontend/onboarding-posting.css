@@ -11,8 +11,23 @@
   border-color: var(--input-line);
 }
 .quick-start .posting-field input::placeholder { color: var(--text-secondary); opacity: 1; }
-.quick-start .posting-field:has([data-url-progress]:not([hidden])) input { padding-inline-end: 92px; }
+.quick-start .posting-field:has([data-url-progress]:not([hidden])) input { padding-inline-end: 106px; }
 .posting-field [data-url-progress] { position: absolute; right: 12px; font-size: 15px; font-weight: 650; color: var(--blue-hover); pointer-events: none; }
+.quick-start .posting-field [data-url-progress]:not([hidden]) {
+  display: inline-flex; align-items: center; gap: 6px; margin: 0;
+}
+.posting-field [data-url-progress]::before {
+  content: ""; width: 14px; height: 14px; border: 2px solid var(--line);
+  border-top-color: var(--accent); border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .posting-field [data-url-progress]::before { animation: posting-spin .8s linear infinite; }
+}
+@keyframes posting-spin { to { transform: rotate(1turn); } }
+.quick-start [data-posting-reason] { color: var(--status-warn); margin: 0; font-size: var(--ui-body); }
+.posting-entry:has([aria-invalid="true"]) #posting-note, .quick-start [data-file-error] { color: var(--status-fail); }
+.resume-picker:is(.is-dragging, .has-file) { border-color: var(--accent); background: var(--tint); }
+.resume-picker.is-dragging { outline: 2px solid var(--accent); }
 .posting-entry { min-width: 0; }
 .posting-help {
   display: flex;
@@ -22,7 +37,8 @@
   color: var(--text-secondary);
   font-size: var(--ui-body);
 }
-.quick-start .posting-help .btn { padding-inline: 4px; }
+.quick-start .posting-help .btn { padding-inline: 4px; color: var(--blue-hover); }
+.study-start .posting-help { font-size: var(--ui-note); }
 .quick-start [data-quick-start-fallback] { display: grid; gap: 12px; margin-bottom: 8px; }
 .quick-start [data-remove-resume] { justify-self: end; }
 .quick-start .quick-start-result { overflow-wrap: anywhere; }
@@ -38,6 +54,7 @@
 .quick-start [data-quick-start-status] { white-space: pre-line; overflow-wrap: anywhere; }
 .quick-start [data-quick-start-status][data-level="error"] { color: var(--status-fail); }
 @media (max-width: 480px) {
-  .posting-help { justify-content: end; }
-  .posting-help span { width: 100%; padding-top: 8px; }
+  .study-start .posting-help { flex-wrap: nowrap; gap: 4px; }
+  .study-start .posting-help span { flex: 1; line-height: 1.3; }
+  .study-start .posting-help .btn { padding-inline: 0; }
 }

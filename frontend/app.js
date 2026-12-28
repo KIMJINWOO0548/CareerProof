@@ -23,7 +23,8 @@ import { openAgentDraft } from "./agent-ui.js";
 import { archiveDigest, download, saveJsonBackup, saveProjectArchive } from "./export-file.js";
 import { RemoteRun, listRemoteRuns, openRemoteRun, startRemoteRun, deleteRemoteRun } from "./remote-runs.js";
 import { applyBaseProfile, baseProfileFromWorkspace, normalizeBaseProfile } from "./base-profile.js";
-import { mountOnboarding, recentProjects } from "./onboarding.js";
+import { mountOnboarding } from "./onboarding.js";
+import { welcomeView } from "./welcome.js";
 import { mountStudio, studioSession } from "./studio.js";
 import { maskPrivate } from "./proof-privacy.js";
 import { answerOutput, mountChecklist } from "./studio-checklist.js";
@@ -125,7 +126,13 @@ function refreshUnloadGuard() {
 function trackChanges(workspaceChanged = needsBackup, sessionChanged = true) {
   needsBackup = workspaceChanged;
   const project = projects.find(item => item.workspace === workspace);
-  if (project) project.unsaved = needsBackup || Boolean(project.resumeDraft) || workspace.questions.some(modified);
+  if (project) {
+    project.unsaved = needsBackup || Boolean(project.resumeDraft) || workspace.questions.some(modified);
+    if (sessionChanged) {
+      project.lastEditedAt = new Date().toISOString();
+      if (currentPage !== "resume") project.studioReviewed = false;
+    }
+  }
   updateProgress();
   if (sessionChanged) scheduleDesktopSave();
   refreshUnloadGuard();
@@ -163,7 +170,12 @@ function captureProject(project) {
 
 function captureDesktopSession() {
   const profile = baseProfile ?? unreadableDesktopProfile;
-  const records = projects.map(captureProject);
+  const records = projects.map(project => ({
+    ...captureProject(project),
+    ...(project.studioStep && { studioStep: project.studioStep }),
+    ...(project.studioReviewed && { studioReviewed: true }),
+    ...(project.lastEditedAt && { lastEditedAt: project.lastEditedAt }),
+  }));
   return {
     format: desktopSessionFormat,
     version: workspaceSessionVersion(records),
@@ -188,9 +200,12 @@ function restoreDesktopSession(session) {
   if (selected !== null) activateProject(restored[selected]);
 }
 
-function restoredProject({ workspace: restoredWorkspace, drafts: savedDrafts, activeId: selected, page, resumeDraft }) {
+function restoredProject({ workspace: restoredWorkspace, drafts: savedDrafts, activeId: selected, page, resumeDraft,
+  studioStep, studioReviewed, lastEditedAt }) {
   const draftMap = new Map(savedDrafts.map(({ questionId, ...draft }) => [questionId, { ...draft, proposal: null }]));
+  if (studioStep) studioSession(restoredWorkspace, activeQuestions(restoredWorkspace)).step = studioStep;
   return { workspace: restoredWorkspace, drafts: draftMap, loops: new Map(), needsBackup: false, resumeDraft,
+    studioStep, studioReviewed, lastEditedAt,
     unsaved: Boolean(resumeDraft || savedDrafts.length),
     activeId: activeSelection(restoredWorkspace, selected), page, researchSelection: null };
 }
@@ -323,8 +338,10 @@ async function saveProjectResume(record, profile, { acceptChangedBase = false } 
         return { ...current, baseResumeSha256: newDigest };
       }
     }
+    const editedAt = new Date().toISOString();
     function publish() {
       target.resume = staged.resume;
+      record.lastEditedAt = editedAt;
       record.resumeDraft = remainingDraft();
       if (workspace === target) trackChanges(true, false);
       else {
@@ -338,6 +355,7 @@ async function saveProjectResume(record, profile, { acceptChangedBase = false } 
         if (target.resume !== original || !projects.includes(record)) throw new Error("저장할 이력서가 바뀌었습니다. 다시 확인해 주세요.");
         const session = captureDesktopSession();
         const candidate = session.projects[projects.indexOf(record)];
+        candidate.lastEditedAt = editedAt;
         setResumeProfile(candidate.workspace, profile);
         const draft = remainingDraft();
         if (draft) candidate.resumeDraft = draft;
@@ -464,6 +482,7 @@ window.addEventListener("pageshow", event => {
 
 function setWorkspace(next, needsFirstBackup = false, page = activeQuestions(next).length ? "writer" : "facts") {
   activateProject({ workspace: next, drafts: new Map(), loops: new Map(),
+    ...(needsFirstBackup && { lastEditedAt: new Date().toISOString() }),
     needsBackup: needsFirstBackup, activeId: activeSelection(next),
     page, researchSelection: null });
 }
@@ -613,11 +632,20 @@ function render() {
     else link.removeAttribute("aria-current");
   });
   if (showStart) {
-    stage.innerHTML = welcome();
+    stage.innerHTML = welcomeView({ projects, workspace, desktopMode, desktopError, manualForm: createProjectForm(), escape: esc });
     mountProjectOnboarding(stage.querySelector("#one-click-onboarding"));
   } else if (currentPage === "studio") {
+    const record = projects.find(item => item.workspace === workspace);
     disposeStudio = mountStudio(stage, {
       workspace, questions: activeQuestions(workspace), draftOf, escape: esc, notify: tell,
+      reviewed: record.studioReviewed,
+      onStage(step, reviewed) {
+        if (record.studioStep === step && Boolean(record.studioReviewed) === reviewed) return;
+        record.studioStep = step;
+        record.studioReviewed = reviewed;
+        scheduleDesktopSave();
+        refreshUnloadGuard();
+      },
       changed: () => trackChanges(true), navigate: goto, busy: generating, openDialog,
       edit: q => { activeId = q.id; goto("writer"); },
     });
@@ -720,7 +748,9 @@ async function saveApplication(target, application) {
   if (!record) throw new Error("지원 프로젝트를 찾을 수 없습니다.");
   const staged = { ...target };
   setApplicationState(staged, application);
+  const editedAt = new Date().toISOString();
   function publish() {
+    record.lastEditedAt = editedAt;
     target.application = staged.application;
     target.version = staged.version;
     if (target === workspace) trackChanges(true, false);
@@ -733,7 +763,9 @@ async function saveApplication(target, application) {
   if (desktopMode) {
     await applyDesktopSave(() => {
       const session = captureDesktopSession();
-      setApplicationState(session.projects[projects.indexOf(record)].workspace, staged.application);
+      const candidate = session.projects[projects.indexOf(record)];
+      candidate.lastEditedAt = editedAt;
+      setApplicationState(candidate.workspace, staged.application);
       return { session, publish };
     });
   } else publish();
@@ -766,47 +798,6 @@ function openSubmissionReview(target = workspace, application, onRecorded) {
     },
   });
   openDialog("제출 전 확인", html, bind);
-}
-
-function welcome() {
-  const recent = recentProjects(projects, workspace);
-  return `<div class="study-entry">
-    <section class="study-intro" aria-labelledby="study-title">
-      ${recent.length ? `<h2 id="study-title">이어서 작성</h2>
-      <p>마지막으로 연 지원서와 최근 수정한 답변입니다.</p>
-      <div class="study-recent">${recent.map(row =>
-        `<button type="button" data-recent-project="${row.index}"><strong>${esc(row.company)}</strong>
-        <span>${esc(row.role)}</span><span aria-hidden="true">→</span></button>`).join("")}</div>` :
-      `<h2 id="study-title">어떤 경험을<br>담아볼까요?</h2>
-      <p>이력서에서 경험을 찾고, 공고에 맞춰<br>첫 문항의 답변을 준비하세요.</p>
-      <img src="/study.webp" alt="" width="1536" height="1024">`}
-      <button type="button" class="study-sample" data-action="demo">
-        <svg viewBox="0 0 24 24" class="study-icon" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/></svg>
-        샘플 데이터로 바로 보기
-      </button>
-    </section>
-    <section class="study-start" aria-labelledby="start-title">
-      <h2 id="start-title">새 지원서 만들기</h2>
-      <div class="start-method" role="radiogroup" aria-label="시작 방법">
-        <input type="radio" class="visually-hidden" id="start-pdf" name="start-method" checked>
-        <label for="start-pdf">공고로 시작</label>
-        <input type="radio" class="visually-hidden" id="start-manual" name="start-method">
-        <label for="start-manual">직접 입력</label>
-      </div>
-      <div id="one-click-onboarding"></div>
-      <div id="manual-project">${createProjectForm()}</div>
-      <p class="study-privacy">
-        <svg viewBox="0 0 24 24" class="study-icon" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>
-        ${desktopMode ? (desktopError ? "자동 저장 상태를 확인하고 작업 공간을 백업해 주세요." : "작성 내용은 이 기기에 자동 저장됩니다.") :
-          "작업은 이 탭에만 보관됩니다. 닫기 전에 작업 JSON을 내보내세요."}
-      </p>
-      <div class="study-restore">
-        <h3>파일에서 불러오기</h3>
-        <div class="actions">${button("작업 JSON 열기", "restore", "ghost")}${button("작업 공간 백업·복원", "workspace-backup", "ghost")}
-          ${button("Career-Ops 가져오기", "import-tracker", "ghost")}</div>
-      </div>
-    </section>
-  </div>`;
 }
 
 function mountProjectOnboarding(container) {
@@ -1278,7 +1269,11 @@ async function reviewRoleChange(posting) {
   const project = workspace;
   const plan = planRoleChange(project, posting);
   const refresh = plan.kind === "same-posting-update";
-  function updateScreen() {
+  function updateScreen(editedAt = new Date().toISOString()) {
+    const record = projects.find(item => item.workspace === project);
+    record.lastEditedAt = editedAt;
+    delete record.studioStep;
+    delete record.studioReviewed;
     activeId = activeSelection(project, activeId);
     linkingRequirement = researchSelection = null;
     trackChanges(true, false);
@@ -1298,9 +1293,12 @@ async function reviewRoleChange(posting) {
         const session = captureDesktopSession();
         const record = session.projects[projects.findIndex(item => item.workspace === project)];
         record.workspace = JSON.parse(backupWorkspace(staged.workspace));
+        record.lastEditedAt = new Date().toISOString();
+        delete record.studioStep;
+        delete record.studioReviewed;
         record.activeId = activeSelection(staged.workspace, activeId);
         record.page = "research";
-        return { session, publish() { staged.publish(); updateScreen(); } };
+        return { session, publish() { staged.publish(); updateScreen(record.lastEditedAt); } };
       });
     } else {
       applyRoleChange(project, plan);
@@ -2873,6 +2871,15 @@ document.querySelector("#privacy-erase").onclick = () => {
 mountRecovery();
 mountCommands();
 if (desktopMode) {
+  // Prevent dropped files from replacing the page or another file input.
+  // Text drags within the editor still use the browser's built-in behavior.
+  for (const type of ["dragover", "drop"]) {
+    document.addEventListener(type, event => {
+      if (!event.dataTransfer?.types.includes("Files") || event.target.closest(".resume-picker")) return;
+      event.preventDefault();
+      if (type === "dragover") event.dataTransfer.dropEffect = "none";
+    });
+  }
   document.querySelector("#workspace-privacy .metadata").textContent =
     "이 기기의 프로젝트와 내 기본 프로필, 앱의 서버 작업·실행 기록을 삭제합니다. 내려받은 파일은 별도로 정리하세요.";
   document.body.inert = true;

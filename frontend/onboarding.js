@@ -6,18 +6,18 @@ import { emptyResearch, jobPostingRoleOptions, matchRequirements, parseJobDescri
 import { mergeResumeCandidates, parseResumePdf } from "./resume-import.js";
 import { renderPdfPageRecovery, renderResumeCandidateRows } from "./resume-ui.js";
 import { questionGuide } from "./writer-guide.js";
+import { latestEdit } from "./welcome-recent.js";
 import { activeQuestions, addFacts, addQuestion, applyRoleChange, createWorkspace, planRoleChange, setApplicationState, setResearch, setResumeProfile } from "./workspace.js";
 
 const MAX_PDF_BYTES = 5 * 1024 * 1024;
 const MAX_JOB_TEXT = 50000;
 
-// The desktop session stores the active project and revision timestamps,
-// but does not store a separate history of when each project was opened.
+// Keep the last open project first, then order by the most recent known edit.
 export function recentProjects(projects, current) {
-  return projects.map(({ workspace }, index) => ({
+  return projects.map(({ workspace, lastEditedAt }, index) => ({
     index, current: workspace === current,
     company: maskPrivate(workspace.company), role: maskPrivate(workspace.role),
-    edited: Math.max(0, ...workspace.questions.map(q => Date.parse(q.revisions.at(-1)?.createdAt) || 0)),
+    edited: latestEdit(workspace, lastEditedAt),
   })).sort((a, b) => Number(b.current) - Number(a.current) || b.edited - a.edited || b.index - a.index).slice(0, 3);
 }
 const PRIVATE_LINE = /^(?:성명|이름|전화|연락처|휴대전화|이메일|주소|생년월일|name|phone|e-?mail|address)(?:\s|[:：]|$)|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:^|\s)(?:\+82[-\s]?)?0?1[016789][-\s]?\d{3,4}[-\s]?\d{4}\b|^https?:\/\//iu;
@@ -124,6 +124,76 @@ function renderPostingSummary(container, summary, question) {
     `공고에서 문항을 찾지 못했습니다. 연습 문항으로 시작합니다.\n${question.title}`);
 }
 
+function pdfIssue(file) {
+  if (!/\.pdf$/iu.test(file.name) || (file.type && !["application/pdf", "application/x-pdf", "application/octet-stream"].includes(file.type)))
+    return "PDF 형식의 이력서를 선택하세요.";
+  if (!file.size) return "파일이 비어 있습니다. 다른 PDF를 선택하세요.";
+  return file.size > MAX_PDF_BYTES ? "5 MiB 이하의 PDF를 선택하세요." : "";
+}
+
+function pdfSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  const unit = bytes >= 1024 * 1024 ? "MiB" : "KiB";
+  return `${Number((bytes / (unit === "MiB" ? 1024 * 1024 : 1024)).toFixed(1))} ${unit}`;
+}
+
+export function mountResumePicker(form, changed) {
+  const { resume } = form.elements;
+  const picker = form.querySelector(".resume-picker");
+  const remove = form.querySelector("[data-remove-resume]");
+  const title = form.querySelector("[data-selected-file]");
+  const detail = form.querySelector("[data-file-detail]");
+  const error = form.querySelector("[data-file-error]");
+  const emptyTitle = title.textContent;
+  const emptyDetail = detail.textContent;
+  let selected;
+
+  function choose(files) {
+    const file = files?.[0];
+    const message = files && files.length !== 1 ? "이력서 PDF 하나만 선택하세요." : file && pdfIssue(file);
+    error.hidden = !message;
+    error.textContent = message || "";
+    if (message) {
+      // A browser selection replaces the old FileList before firing change.
+      // An invalid drop leaves it untouched.
+      if (files === resume.files) {
+        if (selected) {
+          const previous = new DataTransfer();
+          previous.items.add(selected);
+          resume.files = previous.files;
+        } else resume.value = "";
+      }
+      return;
+    }
+    if (!file) resume.value = "";
+    else if (files !== resume.files) resume.files = files;
+    selected = file;
+    picker.classList.toggle("has-file", Boolean(file));
+    remove.hidden = !file;
+    title.textContent = file ? maskPrivate(file.name) : emptyTitle;
+    resume.title = title.textContent;
+    detail.textContent = file ? `PDF · ${pdfSize(file.size)}` : emptyDetail;
+    changed();
+  }
+  resume.addEventListener("change", () => choose(resume.files.length ? resume.files : null));
+  remove.addEventListener("click", () => {
+    choose(null);
+    resume.focus();
+  });
+  for (const event of ["dragenter", "dragover"]) picker.addEventListener(event, e => {
+    e.preventDefault();
+    picker.classList.add("is-dragging");
+  });
+  picker.addEventListener("dragleave", e => {
+    if (!picker.contains(e.relatedTarget)) picker.classList.remove("is-dragging");
+  });
+  picker.addEventListener("drop", e => {
+    e.preventDefault();
+    picker.classList.remove("is-dragging");
+    if (e.dataTransfer) choose(e.dataTransfer.files);
+  });
+}
+
 export function mountOnboarding(container, { onCreate }) {
   container.innerHTML = `<section class="quick-start" aria-labelledby="quick-start-title">
     <header class="quick-start-header">
@@ -140,11 +210,12 @@ export function mountOnboarding(container, { onCreate }) {
               <span data-url-progress role="status" hidden>분석 중…</span>
             </span>
           </label>
-          <div class="posting-help"><span id="posting-note">입력하면 자동으로 분석합니다.</span>
+          <div class="posting-help"><span id="posting-note" aria-live="polite">입력하면 자동으로 분석합니다.</span>
             <button type="button" class="btn ghost" data-enter-posting aria-expanded="false">본문 직접 입력</button>
           </div>
           <div data-quick-start-fallback hidden>
-            <label class="field"><span>회사명</span><input name="manualCompany" maxlength="200"></label>
+            <p id="posting-reason" data-posting-reason hidden></p>
+            <label class="field"><span>회사명</span><input name="manualCompany" maxlength="200" aria-describedby="posting-reason"></label>
             <label class="field"><span>지원 직무</span><input name="manualRole" maxlength="200"></label>
             <label class="field"><span>공고 원문 붙여넣기</span>
               <textarea name="manualPosting" rows="5" maxlength="${MAX_JOB_TEXT}" placeholder="업무, 지원 자격, 자소서 문항을 붙여 넣으세요."></textarea>
@@ -154,12 +225,13 @@ export function mountOnboarding(container, { onCreate }) {
         <label class="field"><span id="resume-pdf-label">이력서 PDF · 선택</span>
           <span class="resume-picker">
             <svg viewBox="0 0 24 24" class="study-icon" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6m-8 10v-7m-3 3 3-3 3 3"/></svg>
-            <strong data-selected-file>이력서 파일 선택</strong>
-            <small>텍스트 PDF · 최대 5 MiB</small>
-            <input type="file" name="resume" accept=".pdf,application/pdf" aria-labelledby="resume-pdf-label" aria-describedby="quick-start-note">
+            <strong data-selected-file aria-live="polite">이력서 파일 선택 또는 여기로 끌어 놓기</strong>
+            <small data-file-detail>PDF · 최대 5 MiB</small>
+            <input type="file" name="resume" accept=".pdf,application/pdf" aria-labelledby="resume-pdf-label" aria-describedby="quick-start-note resume-pdf-error">
           </span>
+          <small id="resume-pdf-error" data-file-error role="alert" hidden></small>
         </label>
-        <button class="btn ghost" data-remove-resume type="button" hidden>이력서 제외</button>
+        <button class="btn ghost" data-remove-resume type="button" hidden>이력서 제거</button>
       </div>
       <label class="check-row" data-quick-start-temporary hidden>
         <input name="temporary" type="checkbox"><span>PDF 추출을 위한 임시 파일 생성을 허용합니다.</span>
@@ -205,8 +277,10 @@ export function mountOnboarding(container, { onCreate }) {
   const form = container.querySelector("[data-quick-start-form]");
   const { resume, posting, temporary, manualResume, manualPosting, manualCompany, manualRole } = form.elements;
   const enterPosting = form.querySelector("[data-enter-posting]");
+  const postingNote = form.querySelector("#posting-note");
+  const defaultNote = postingNote.textContent;
+  const reason = form.querySelector("[data-posting-reason]");
   const urlProgress = form.querySelector("[data-url-progress]");
-  const removeResume = form.querySelector("[data-remove-resume]");
   const submit = form.querySelector('button[type="submit"]');
   const cancel = form.querySelector("[data-quick-start-cancel]");
   const temporaryOption = form.querySelector("[data-quick-start-temporary]");
@@ -329,7 +403,11 @@ export function mountOnboarding(container, { onCreate }) {
     setBusy(false);
   }
 
-  function manualMode(enabled) {
+  function manualMode(enabled, message = "") {
+    postingNote.textContent = enabled ? "공고 원문을 붙여 넣으세요." : defaultNote;
+    posting.removeAttribute("aria-invalid");
+    reason.hidden = !message;
+    reason.textContent = message;
     fallback.hidden = !enabled;
     enterPosting.setAttribute("aria-expanded", String(enabled));
     enterPosting.textContent = enabled ? "URL로 다시 시도" : "본문 직접 입력";
@@ -345,10 +423,8 @@ export function mountOnboarding(container, { onCreate }) {
     }
   }
 
-  function changeResume() {
+  mountResumePicker(form, () => {
     cancelAnalysis();
-    removeResume.hidden = !resume.files.length;
-    form.querySelector("[data-selected-file]").textContent = maskPrivate(resume.files[0]?.name) || "이력서 파일 선택";
     temporaryOption.hidden = true;
     temporary.checked = false;
     resumeFallback.hidden = true;
@@ -357,12 +433,6 @@ export function mountOnboarding(container, { onCreate }) {
     renderPdfPageRecovery(recovery);
     clearPreview();
     scheduleAnalysis();
-  }
-  resume.addEventListener("change", changeResume);
-  removeResume.addEventListener("click", () => {
-    resume.value = "";
-    changeResume();
-    resume.focus();
   });
   for (const field of [manualResume, manualPosting, manualCompany, manualRole]) {
     field.addEventListener("input", clearPreview);
@@ -402,8 +472,9 @@ export function mountOnboarding(container, { onCreate }) {
     if (pending || opening) return;
     urlProgress.hidden = true;
     const file = resume.files[0];
-    if (file && (!/\.pdf$/iu.test(file.name) || !file.size || file.size > MAX_PDF_BYTES)) {
-      showStatus("5 MiB 이하의 PDF 파일을 선택하세요.", true);
+    const fileIssue = file && pdfIssue(file);
+    if (fileIssue) {
+      showStatus(fileIssue, true);
       resume.focus();
       return;
     }
@@ -420,10 +491,15 @@ export function mountOnboarding(container, { onCreate }) {
       manualPosting.focus();
       return;
     }
-    if (!manual && (!url || !posting.validity.valid || !/^https?:\/\//iu.test(url) || url !== maskPrivate(url))) {
-      showStatus("개인정보가 없는 채용공고 URL을 입력하거나 공고 원문을 붙여 넣으세요.", true);
-      manualMode(true);
-      if (!automatic) manualCompany.focus();
+    if (!manual && !url) {
+      postingNote.textContent = "채용공고 URL을 입력하세요.";
+      posting.setAttribute("aria-invalid", "true");
+      posting.focus();
+      return;
+    }
+    if (!manual && (!posting.validity.valid || !/^https?:\/\//iu.test(url) || url !== maskPrivate(url))) {
+      manualMode(true, url !== maskPrivate(url) ? "주소에 개인정보가 포함되어 있습니다." : "공고 주소 형식을 확인할 수 없습니다.");
+      manualCompany.focus();
       return;
     }
     const pastedPosting = manual && { text: manual, source: "", title: maskPrivate(manualRole.value.trim()),
@@ -456,13 +532,17 @@ export function mountOnboarding(container, { onCreate }) {
         importedPosting = maskedPosting({ ...job.value, checkedOn: postingDate() });
       }
       if (job.status === "rejected") {
-        messages.push(`공고 · ${job.reason.message} 회사명과 직무, 공고 본문을 직접 입력하세요.`);
-        manualMode(true);
+        const errors = {
+          unsupported_job_url: "자동 분석을 지원하지 않는 주소입니다.",
+          multiple_job_postings: "링크에 여러 공고가 있습니다.",
+          job_description_too_long: "공고가 너무 길어 자동 분석할 수 없습니다.",
+          job_fetch_unavailable: "공고 페이지에 연결할 수 없습니다.",
+        };
+        manualMode(true, errors[job.reason.code] ?? "링크에서 공고 본문을 읽지 못했습니다.");
+        showStatus();
       }
-      if (messages.length) {
-        showStatus(messages.join("\n"), true);
-        return;
-      }
+      if (messages.length) showStatus(messages.join("\n"), true);
+      if (messages.length || job.status === "rejected") return;
       const input = { filename: resumeText ? "붙여넣은 이력서" : maskPrivate(file?.name), extracted: pdf.value,
         job: pastedPosting || importedPosting, pastedResume: Boolean(resumeText) };
       const roles = jobPostingRoleOptions(input.job);
@@ -484,14 +564,14 @@ export function mountOnboarding(container, { onCreate }) {
       }
     } catch (error) {
       if (pending === controller && container.isConnected) {
-        manualMode(true);
-        showStatus(`${error.message} 공고 원문을 직접 입력하거나 내용을 확인해 주세요.`, true);
+        manualMode(true, maskPrivate(error.message));
+        showStatus();
       }
     } finally {
       if (pending === controller) {
         pending = undefined;
         setBusy(false);
-        if (!manual && !fallback.hidden && (document.activeElement === posting || !automatic)) manualCompany.focus();
+        if (!manual && !fallback.hidden && form.getClientRects().length) manualCompany.focus();
       }
     }
   }

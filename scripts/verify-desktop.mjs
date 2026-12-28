@@ -188,7 +188,8 @@ async function seedWriter(file) {
   domain.saveRevision(workspace, question.id, { text: originalDraft, factIds: [fact.id], baseRevisionId: null });
   await writeFile(file, JSON.stringify({
     format: "careerproof-desktop-session", version: 1, selected: 0,
-    projects: [{ workspace, drafts: [], activeId: question.id, page: "writer" }],
+    projects: [{ workspace, drafts: [], activeId: question.id, page: "studio",
+      studioStep: 4, studioReviewed: true, lastEditedAt: new Date().toISOString() }],
   }));
 }
 
@@ -214,9 +215,101 @@ function callTool(port, code, name, args = {}) {
   return reply.result.structuredContent ?? JSON.parse(reply.result.content[0].text);
 }
 
+async function checkWelcome(page) {
+  const recent = page.locator("[data-recent-project]");
+  assert.equal(await recent.count(), 1);
+  assert.equal(await recent.locator(".study-stage").textContent(), "심사 완료");
+  assert.ok(await recent.locator("time").getAttribute("datetime"));
+  const form = page.locator(".study-entry [data-quick-start-form]");
+  const submit = form.locator("button[type=submit]");
+  const url = form.locator("[name=posting]");
+  const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  try {
+    for (const [width, height] of [[900, 700], [360, 640], [320, 568]]) {
+      await page.setViewportSize({ width, height });
+      const layout = await submit.evaluate(async button => {
+        await document.fonts.ready;
+        const stage = button.closest("#stage");
+        const start = stage.querySelector(".study-start").getBoundingClientRect();
+        const library = stage.querySelector(".study-library").getBoundingClientRect();
+        const box = button.getBoundingClientRect();
+        return {
+          stacked: library.top >= start.bottom,
+          overflow: stage.scrollWidth - stage.clientWidth,
+          scrollTop: stage.scrollTop, top: box.top, bottom: box.bottom, height: box.height,
+          inputHeight: stage.querySelector("[name=posting]").getBoundingClientRect().height,
+          visibleBottom: Math.min(innerHeight, stage.getBoundingClientRect().bottom),
+        };
+      });
+      if (process.env.CAREERPROOF_TEST_SHOTS)
+        await page.screenshot({ path: join(process.env.CAREERPROOF_TEST_SHOTS, `welcome-${width}.png`) });
+      assert.ok(layout.height === 52 && layout.inputHeight === 56 && layout.stacked &&
+        !layout.overflow && !layout.scrollTop && layout.top >= 0 &&
+        layout.bottom <= layout.visibleBottom, `Welcome at ${width}x${height}: ${JSON.stringify(layout)}`);
+    }
+  } finally {
+    await page.setViewportSize(viewport);
+  }
+
+  await submit.click();
+  assert.ok(await url.evaluate(input => document.activeElement === input));
+  assert.ok(await form.locator("#posting-note").isVisible());
+  assert.match(await form.locator("#posting-note").textContent(), /URL|링크|주소/u);
+  const fallback = form.locator("[data-quick-start-fallback]");
+  assert.ok(await fallback.isHidden());
+
+  const drop = name => form.locator(".resume-picker").evaluate((target, { name, content }) => {
+    const dataTransfer = new DataTransfer();
+    const pdf = name.endsWith(".pdf");
+    const bytes = pdf ? Uint8Array.from(atob(content), c => c.charCodeAt(0)) : "text";
+    dataTransfer.items.add(new File([bytes], name, { type: pdf ? "application/pdf" : "text/plain" }));
+    for (const type of ["dragenter", "dragover", "drop"]) {
+      const event = new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer });
+      target.dispatchEvent(event);
+      if (!event.defaultPrevented) throw new Error(`Unprotected file ${type}`);
+    }
+  }, { name, content: contentBase64 });
+  const resume = form.locator("[name=resume]");
+  const fileError = form.locator("[data-file-error]");
+  assert.ok(await url.evaluate(input => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(["not a resume"], "other.txt"));
+    return !input.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
+  }), "An unrelated file drop must not replace the app or populate a different input");
+  await drop("지원서-010-1234-5678.pdf");
+  assert.match(await form.locator("[data-selected-file]").textContent(), /전화번호/u);
+  assert.match(await form.locator("[data-file-detail]").textContent(), /\d (?:B|KiB|MiB)$/u);
+  await drop("지원서.txt");
+  assert.ok(await fileError.isVisible());
+  assert.match(await fileError.textContent(), /PDF/u);
+  assert.equal(await resume.evaluate(input => input.files[0]?.size), buffer.length);
+  await form.locator("[data-remove-resume]").click();
+  assert.equal(await resume.evaluate(input => input.files.length), 0);
+  assert.ok(await fileError.isHidden());
+
+  await page.route(new URL("/api/job-posting", page.url()).href,
+    route => route.fulfill({ status: 400, json: { error: "invalid_posting" } }), { times: 1 });
+  await url.fill("https://careers.example.invalid/test");
+  await form.locator("[data-url-progress]").waitFor();
+  await fallback.waitFor();
+  assert.ok(await fallback.locator("[name=manualCompany]").evaluate(input => document.activeElement === input));
+  assert.match(await fallback.locator("[data-posting-reason]").textContent(), /공고/u);
+  assert.ok(await page.locator(".study-entry [data-quick-start-status]").isHidden());
+  await url.fill("");
+  await url.press("Tab");
+  assert.ok(await form.locator("[data-enter-posting]").evaluate(button => document.activeElement === button));
+  await page.keyboard.press("Tab");
+  assert.ok(await resume.evaluate(input => document.activeElement === input));
+  await page.keyboard.press("Tab");
+  assert.ok(await submit.evaluate(button => document.activeElement === button));
+  await page.keyboard.press("Tab");
+  assert.ok(await recent.evaluate(button => document.activeElement === button));
+  await page.keyboard.press("Enter");
+  console.log("PASS WebView2 welcome layout, empty URL, PDF drop and manual fallback focus");
+}
+
 async function checkWriter(page) {
-  await page.locator('[data-nav="studio"]').click();
-  await page.locator('[data-phase="4"]').click();
+  await page.locator('[data-phase="4"][aria-current="step"]').waitFor();
   const score = page.locator(".review-score");
   await score.getByText(/요건 미확인 — 점수 산정 제외/u).waitFor();
   assert.equal(await score.locator('progress[aria-label="직무 적합성"]').count(), 0);
@@ -552,7 +645,8 @@ async function run(data, scenario) {
     assert.ok((await recent.textContent()).trim().length > 0);
     if (process.env.CAREERPROOF_TEST_SHOTS && scenario === checkReopened)
       await page.screenshot({ path: join(process.env.CAREERPROOF_TEST_SHOTS, "recent.png") });
-    await recent.click();
+    if (scenario === checkWriter) await checkWelcome(page);
+    else await recent.click();
     await scenario(page);
     assert.deepEqual(errors, []);
     passed = true;
@@ -585,6 +679,9 @@ try {
   assert.equal(original.workspace.questions[0].revisions.length, 1);
   assert.equal(original.workspace.questions[0].revisions[0].text, originalDraft);
   const project = projects.find(record => record.workspace.company === "가상검수개발");
+  assert.equal(project.studioStep, 3);
+  assert.equal(project.studioReviewed, undefined);
+  assert.ok(Date.parse(project.lastEditedAt));
   const current = project.workspace.questions[0];
   assert.doesNotMatch(JSON.stringify(project), /memory-only|929건/u);
   const editing = project.drafts.find(d => d.questionId === current.id) ?? current.revisions.at(-1);

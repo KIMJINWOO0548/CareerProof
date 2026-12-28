@@ -14,6 +14,18 @@ HTTP 200
 [Asserts]
 body contains "mountOnboarding"
 
+GET {{base_url}}/welcome.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+body contains "welcomeView"
+
+GET {{base_url}}/welcome-recent.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/javascript"
+body contains "projectProgress"
+
 GET {{base_url}}/role-scope.js
 HTTP 200
 [Asserts]

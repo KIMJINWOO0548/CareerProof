@@ -60,6 +60,8 @@ export function mountStudio(stage, options) {
   const { workspace, questions, draftOf } = options;
   const session = studioSession(workspace, questions);
   const { selected } = session;
+  // Restore only the completion marker. Fact selection and practice stay in memory.
+  session.reviewed = options.reviewed ? signature() : undefined;
   let cleanup;
   function go(step, target) {
     options.notify();
@@ -88,6 +90,7 @@ export function mountStudio(stage, options) {
     const current = session.reviewed || session.practiced ? signature() : null;
     const complete = [false, Boolean(workspace.research?.jdText?.trim()), selected.size > 0, written,
       written && current && session.reviewed === current, current && session.practiced === current];
+    options.onStage?.(session.step, Boolean(complete[4]));
     for (const button of stage.querySelectorAll("[data-phase]")) {
       const n = Number(button.dataset.phase);
       button.querySelector("span").textContent = complete[n] ? "✓" : n;

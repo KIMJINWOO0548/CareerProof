@@ -65,6 +65,8 @@ ASSETS = {
     "/export-file.js": ("frontend/export-file.js", "text/javascript"),
     "/app.js": ("frontend/app.js", "text/javascript"),
     "/onboarding.js": ("frontend/onboarding.js", "text/javascript"),
+    "/welcome.js": ("frontend/welcome.js", "text/javascript"),
+    "/welcome-recent.js": ("frontend/welcome-recent.js", "text/javascript"),
     "/proof-privacy.js": ("frontend/proof-privacy.js", "text/javascript"),
     "/proof-tools.js": ("frontend/proof-tools.js", "text/javascript"),
     "/proof-draft.js": ("frontend/proof-draft.js", "text/javascript"),

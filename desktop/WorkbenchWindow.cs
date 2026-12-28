@@ -99,7 +99,8 @@ internal sealed class WorkbenchWindow : Form
                 Dock = DockStyle.Fill,
                 Visible = false,
                 DefaultBackgroundColor = BackColor,
-                AllowExternalDrop = false,
+                // The page accepts files only over the resume picker.
+                AllowExternalDrop = true,
             };
             web = view;
             Controls.Add(view);
