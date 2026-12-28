@@ -2,31 +2,35 @@
 
 공고에서 요구하는 경험을 찾고, 자기소개서의 수치가 내 기록과 맞는지 확인하는 Windows 앱입니다. 한 프로젝트에서 이력서와 경력기술서를 A4로 편집하고, 제출한 답변을 바탕으로 면접을 준비할 수 있습니다.
 
-**[Windows x64 다운로드](https://github.com/KIMJINWOO0548/CareerProof/releases/latest/download/CareerProof-win-x64.zip)** · [설치와 소스 빌드](docs/windows-desktop.md) · [43초 데모](docs/ui/workbench-tour.mp4?raw=true) · [첫 답변 작성](#첫-답변-작성)
+**[Windows x64 다운로드](https://github.com/KIMJINWOO0548/CareerProof/releases/latest/download/CareerProof-win-x64.zip)** · [설치와 소스 빌드](docs/windows-desktop.md) · [1분 데모](docs/ui/workbench-tour.mp4?raw=true) · [첫 답변 작성](#첫-답변-작성)
 
 ## 샘플로 둘러보기
 
-시험일지에는 **12건**, 자기소개서에는 **13건**이라고 썼다면 어디서 확인할 수 있을까요? 첫 화면에서 **샘플 데이터로 바로 보기**를 누르세요. 개인 파일이나 API 키 없이 가상 지원서를 열 수 있습니다.
+지원할 공고가 있으면 첫 화면에 링크를 붙여 넣으세요. 먼저 둘러보려면 **샘플 데이터로 바로 보기**를 누르세요. 개인 파일이나 API 키 없이 초안에 쓴 **13건**을 시험일지에 기록된 **12건**과 대조해 볼 수 있습니다.
 
 <a href="docs/ui/workbench-tour.mp4?raw=true">
   <picture>
+    <source media="(max-width: 600px) and (prefers-reduced-motion: reduce)" srcset="docs/ui/workbench-tour-compact.png">
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/ui/workbench-tour-poster.png">
-    <img src="docs/ui/workbench-tour.gif" width="900" alt="초안의 13건을 시험일지에 맞춰 12건으로 고치고, 집계 기준을 묻는 면접 질문을 확인하는 예시. 누르면 전체 영상을 다운로드합니다.">
+    <source media="(max-width: 600px)" srcset="docs/ui/workbench-tour-compact.gif">
+    <img src="docs/ui/workbench-tour.gif" width="900" alt="CareerProof 시작 화면에서 샘플을 열고, 초안의 13건을 시험일지에 맞춰 12건으로 고친 뒤 면접 질문을 확인합니다. 누르면 전체 영상을 다운로드합니다.">
   </picture>
 </a>
 
 [Windows 앱 전체 영상 받기 · MP4](docs/ui/workbench-tour.mp4?raw=true) · [정지 화면 보기](docs/ui/workbench-tour-poster.png)
 
-**영상 구간**　00:02 A4 미리보기 · 00:10 공고 URL 가져오기 · 00:20 초안 검토 · 00:28 집중 모드 · 00:34 지원 현황과 면접 질문
+| 영상 구간 | 화면 | 직접 해 볼 일 |
+| --- | --- | --- |
+| 00:00 | **공고로 시작** | 공고 URL을 붙여 넣고 자동으로 불러온 요건과 문항을 확인하세요. |
+| 00:07 | **샘플로 시작** | URL을 입력하지 않고 첫 화면에서 가상 지원서를 여세요. |
+| 00:10 | **A4 미리보기** | 직무 소개를 바꾸고 **깔끔한 2단형**을 골라 미리보기에서 비교하세요. |
+| 00:19 | **공고 매칭** | 회귀 테스트는 ‘충족’, C++ 장비 제어 개발은 ‘부분’인 이유를 근거 문장에서 확인하세요. |
+| 00:30 | **초안 검토** | 노란색으로 표시된 13건을 시험일지와 같은 12건으로 고친 뒤 **답변 점검**을 누르세요. |
+| 00:38 | **집중 모드** | 본문만 보면서 문장을 다듬고 Esc로 돌아오세요. |
+| 00:44 | **지원 현황과 면접 질문** | 마감일을 저장하고 제출 기록에서 **면접 질문 준비**를 눌러 12건의 집계 기준을 설명해 보세요. |
+| 00:54 | **이어서 작성** | 앱을 다시 열고 최근 지원서 카드를 눌러 마지막 작업 화면으로 돌아가세요. |
 
-| 샘플 안내 | 직접 해 볼 일 |
-| --- | --- |
-| **A4 템플릿** | 직무 소개를 바꾸고 **깔끔한 2단형**을 골라 오른쪽 미리보기에서 비교하세요. |
-| **공고 매칭** | 필수 요건 중 회귀 테스트는 ‘충족’, C++ 장비 제어 개발은 ‘부분’인 이유를 근거 문장에서 확인하세요. |
-| **초안 검토** | 노란색으로 표시된 13건을 시험일지와 같은 12건으로 고친 뒤 **답변 점검**을 누르세요. |
-| **면접 질문** | 샘플 제출본에서 나온 질문을 열고 테스트 12건을 집계할 때 어떤 항목을 포함하거나 제외했는지 설명해 보세요. |
-
-[Stageshow](https://benji.org/stageshow)로 만든 미리보기는 수치 검토 과정을 요약한 예시입니다. 전체 영상은 `main`의 Windows 앱에서 캡처한 화면으로 구성해 배포 ZIP과 다를 수 있습니다. 공고 URL 장면에는 가상 공고를 사용했습니다. 샘플에는 공고가 이미 들어 있어 URL을 입력할 필요가 없습니다.
+영상과 미리보기는 `main`의 Windows 앱을 캡처해 [Stageshow](https://benji.org/stageshow)로 만들었습니다. URL 분석에는 가상 공고를 사용했습니다. 배포 ZIP과 화면이 다를 수 있습니다.
 
 <details>
 <summary>Windows 앱 화면 크게 보기</summary>
