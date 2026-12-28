@@ -7,6 +7,28 @@ from scripts import careerproof_mcp as bridge
 
 
 class ProofContractsTest(unittest.TestCase):
+    def test_review_requirement_cannot_cite_an_unselected_fact(self):
+        text = "SQL로 보고서를 개발했습니다."
+        args = {
+            "question": "직무 경험을 설명하세요.",
+            "limit": 500,
+            "text": text,
+            "posting": "자격요건\nSQL 개발 경험",
+            "facts": [{"id": "a", "text": text, "verified": True}],
+            "selectedIds": ["a"],
+        }
+        result = bridge.call("review_draft", args, 1)
+        self.assertFalse(result["isError"])
+        reply = result["structuredContent"]
+        row = reply["requirements"][0]
+        self.assertEqual(row["factIds"], ["a"])
+        row["factIds"] = ["outside"]
+        with patch("scripts.proof_tools.subprocess.run") as run:
+            run.return_value.stdout = json.dumps(reply).encode()
+            result = bridge.call("review_draft", args, 1)
+        self.assertTrue(result["isError"])
+        self.assertNotIn("structuredContent", result)
+
     def test_brief_cannot_add_an_unsupplied_link_or_verification_date(self):
         args = {
             "company": "가상기업",

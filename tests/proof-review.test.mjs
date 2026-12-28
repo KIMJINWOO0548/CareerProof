@@ -15,12 +15,14 @@ test("장비 제어 오류 재현은 부분 충족, 잘못 쓴 13건은 매칭�
   const original = q.revisions[0].text;
   const result = review(original.replace("12건", "13건"), options);
   assert.equal(result.fit, 25);
+  assert.equal(result.score, 56);
   assert.equal(result.pass, false);
   assert.deepEqual(result.requirements.map(r => [r.status, r.factIds, r.scored]), [
     ["partial", [facts[0].id], true], ["missing", [], true], ["missing", [], false],
   ]);
   const corrected = review(original, options);
   assert.equal(corrected.fit, 75);
+  assert.equal(corrected.score, 86);
   assert.equal(corrected.requirements[1].status, "covered");
   assert.equal(corrected.pass, true);
   const html = dashboard({ text: original, result: corrected }, s => s);
@@ -48,6 +50,42 @@ test("무관한 원고와 계획만 있는 원고는 0점, 부분 수행만으�
   const partial = review(fact.text, { posting: "자격요건\nReact 및 Kafka 개발 경험" });
   assert.equal(partial.fit, 50);
   assert.equal(partial.pass, false);
+});
+
+test("채용·수강·위임·모델명이나 지정 도구가 빠진 경험에 부분 점수를 주지 않는다", () => {
+  for (const [requirement, text] of [
+    ["React 개발 경험", "React 개발자 채용 공고를 작성했습니다."],
+    ["React 개발 경험", "React 개발을 공부하며 강의를 수강했습니다."],
+    ["React 개발 경험", "React 개발은 동료에게 맡기고 일정을 관리했습니다."],
+    ["AWS S3 버킷에 파일을 보관하는 기능을 구현한 경험", "물류 매대의 S3 모델 바코드 스캐너를 점검했습니다."],
+    ["Terraform으로 AWS VPC 구성을 코드로 관리한 경험", "AWS CloudFormation 템플릿으로 VPC와 서브넷을 생성했습니다."],
+  ]) {
+    const result = review(text, { posting: "자격요건\n" + requirement, facts: [{ ...fact, text }] });
+    assert.equal(result.fit, 0, text);
+    assert.equal(result.requirements[0].status, "missing", text);
+    assert.deepEqual(result.requirements[0].factIds, []);
+  }
+});
+
+test("채용 문구의 기술명으로 총점과 PASS가 올라가지 않는다", () => {
+  const text = "SQL로 보고서를 개발했습니다. React 개발자 채용 공고를 작성했습니다. 매일 소통했습니다. 일정도 지켰습니다. 기한도 맞췄습니다. 팀을 도왔습니다.";
+  const result = review(text, { posting: "자격요건\n- SQL 개발 경험\n- React 개발 경험", facts: [{ ...fact, text }] });
+  assert.equal(result.fit, 50);
+  assert.equal(result.pass, false);
+});
+
+test("장비 제어 요건에서 언어만 같은 다른 업무와 제어 오류 재현·개발을 구별한다", () => {
+  for (const [requirement, text, expected] of [
+    ["C++ 장비 제어 개발", "C++로 쇼핑몰 결제 시스템을 개발했습니다.", 0],
+    ["C++ 장비 제어 개발", "C++ 장비 제어 개발자 채용 공고를 작성했습니다.", 0],
+    ["장비 제어 개발", "장비 제어 오류를 재현했습니다.", 50],
+    ["장비 제어 경험", "장비를 제어했습니다.", 100],
+    ["C++ 장비 제어 개발", "C++로 장비 제어 모듈을 개발했습니다.", 100],
+  ]) {
+    const result = review(text, { posting: "자격요건\n" + requirement, facts: [{ ...fact, text }] });
+    assert.equal(result.fit, expected, text);
+    assert.equal(result.pass, expected === 100, text);
+  }
 });
 
 test("다른 문장은 보존하고 근거를 벗어난 수치가 있는 문장만 제안한다", () => {

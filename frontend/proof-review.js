@@ -23,11 +23,11 @@ export function reviewDraft(input, rule = {}) {
   const hasRequired = matches.some(r => requirementLevel(r) === "required");
   const requirements = matches.map(row => {
     const level = requirementLevel(row);
-    // A weak match may just mention a skill, a plan or another person's work.
-    // Give partial credit only for performed work in a linked sentence.
-    const evidence = row.matches.filter(m => m.verified && m.factId &&
-      (m.strongTerms.length || m.supportingSpans.length));
-    const factIds = [...new Set(evidence.map(m => m.factId))];
+    // A technology and a completed action may refer to different tasks.
+    // Only cite verified spans that support a condition of this requirement.
+    const tool = row.text.match(/^(\S+?)(?:으로|로)\s/u)?.[1];
+    const missingTool = tool && termsIn(tool).some(term => row.missingTerms.includes(term));
+    const factIds = missingTool ? [] : [...new Set(row.recommended.map(m => m.factId))];
     const status = !factIds.length ? "missing" : row.status === "covered" ? "covered" : "partial";
     return { text: row.text, level, scored: !hasRequired || level === "required", status, factIds, reason: row.reason };
   });

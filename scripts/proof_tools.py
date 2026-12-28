@@ -349,9 +349,14 @@ def execute(name, args):
         raise ValueError("Reply does not match contract")
     if name == "generate_draft":
         validate_draft(reply, args)
-    elif name in ("interview_questions", "company_brief"):
+    elif name in ("interview_questions", "company_brief", "review_draft"):
         selected = set(args["selectedIds"])
-        rows = reply["questions" if name == "interview_questions" else "items"]
+        field = {
+            "interview_questions": "questions",
+            "company_brief": "items",
+            "review_draft": "requirements",
+        }[name]
+        rows = reply[field]
         if any(not selected.issuperset(row["factIds"]) for row in rows):
             raise ValueError("Unexpected evidence reference")
         if name == "company_brief" and any(

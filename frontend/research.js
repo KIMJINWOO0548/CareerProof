@@ -7,6 +7,8 @@ export function sourceSpan(text, start, end, source = "jd", page = null) {
   return { source, page, start: [...text.slice(0, start)].length, end: [...text.slice(0, end)].length, quote: text.slice(start, end) };
 }
 
+const EQUIPMENT_CONTROL = /장비(?:를)?\s*제어/u;
+const EQUIPMENT_ACTION = /장비(?:를)?\s*제어(?:.{0,72}(?:개발|구현|설계|분석|재현|수정|시험|테스트|검증|점검|운영|개선|연동|복구|수행|제작|구축))?(?:했|하였|해|하고|를?\s*완료)|장비\s*제어.{0,40}만들었/u;
 const TECHNOLOGIES = [
   ["C++", /(?<![\w+#])(?:c\+\+|cpp|cplusplus|c\s+plus\s+plus|씨플러스플러스|씨플플)(?:\d+(?:\.\d+)*)?(?![\w+#])/iu],
   ["C#", /(?<![\w+#])(?:c#|csharp|c\s*sharp)(?:\d+(?:\.\d+)*)?(?![\w+#])/iu],
@@ -52,6 +54,7 @@ const TECHNOLOGIES = [
   ["Terraform", /\bterraform\b|테라폼/iu], ["Go", /\bgolang\b|\bGo(?=로|를|언어|\s+(?:HTTP|API|code|language|service|서버|핸들러|개발|경험)|$)|고\s*언어/u],
   ["Figma", /\bfigma\b|피그마/iu], ["Elasticsearch", /\belasticsearch\b|엘라스틱\s*서치/iu],
   ["PHP", /\bphp\b/iu], ["Laravel", /\blaravel\b|라라벨/iu],
+  ["장비 제어", EQUIPMENT_CONTROL],
 ];
 
 function mentionsTypeScriptAlias(text) {
@@ -386,7 +389,8 @@ function actionIssue(text, sharedCompletion = false) {
     if (TEAM_ACTION.test(actors)) return "개인 역할 확인 필요";
   }
   if (NOMINAL_IMPLEMENTATION.test(text) || AUTHORED_AUTOMATION.test(text)) return "";
-  const performed = ACTION.test(text) || /수정|합쳤|묶었|삭제|거부|바인딩|저장|복원|생성|출시|보정|정규화|(?:검색|재현율|정밀도).{0,20}평가/u.test(text) ||
+  const performed = ACTION.test(text) || EQUIPMENT_ACTION.test(text) ||
+    /수정|합쳤|묶었|삭제|거부|바인딩|저장|복원|생성|출시|보정|정규화|(?:검색|재현율|정밀도).{0,20}평가/u.test(text) ||
     /(?:파티션|키).{0,28}(?:몰리|몰려|집중|쏠림).{0,30}(?:발견|파악)/u.test(text) ||
     /(?:을|를)\s*(?:[가-힣]{1,10}(?:화|킹|링|팅|싱|딩)|이관|변환|통합|분리|치환|수집|분류)(?:했|하였)/u.test(text);
   return ENGLISH_DONE.test(text) || (performed && (sharedCompletion || DONE.test(text) ||
@@ -411,6 +415,7 @@ const IMPLEMENTED_BEHAVIOR = [
 ];
 
 const CONDITIONS = [
+  ["장비 제어", EQUIPMENT_CONTROL, EQUIPMENT_ACTION],
   ["서버 입력 검증", /서버\s*(?:측|사이드)?\s*입력(?:값)?\s*검증/u,
     /(?:서버|폼\s*액션|서버\s*액션|미들웨어|핸들러).{0,55}(?:입력값|필드|형식|길이|유효성|요청|파라미터).{0,36}(?:검증|검사|확인)(?:했|하[고였여는]|해)/u],
   ["검색 품질 개선", /검색\s*(?:품질|정확도|정밀도).{0,18}(?:개선|향상|높)/u,
@@ -821,7 +826,7 @@ function requirementBranches(requirement, terms) {
     }
     const joint = /함께|동시에|결합|연동|연계|(?:와|과|·|및).{0,40}(?:(?:으로|로)(?=\s)|(?:을|를)\s*(?:사용|이용|활용|통합))/u.test(part) ||
       conditions.includes("이벤트 스트리밍") || conditions.includes("업로드 이벤트 연동") ||
-      conditions.includes("연결 종료 시 정리") || branchTerms.includes("SSE");
+      conditions.includes("연결 종료 시 정리") || branchTerms.includes("SSE") || branchTerms.includes("장비 제어");
     branches.unshift({
       text: part, terms: branchTerms, joint: joint && branchTerms.length > 1,
       details: sharedDetails,
