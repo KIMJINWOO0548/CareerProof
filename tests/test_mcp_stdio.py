@@ -81,7 +81,20 @@ class McpStdioTest(BridgeTest):
         self.assertEqual(replies[0]["result"]["capabilities"], {"tools": {}})
         self.assertEqual(replies[1]["result"], {})
         tools = replies[2]["result"]["tools"]
-        self.assertEqual([t["name"] for t in tools], ["read_writing_task", "check_draft", "submit_draft"])
+        self.assertEqual(
+            [t["name"] for t in tools],
+            [
+                "read_writing_task",
+                "check_draft",
+                "submit_draft",
+                "parse_posting",
+                "generate_draft",
+                "review_draft",
+                "interview_questions",
+                "evaluate_answer",
+                "company_brief",
+            ],
+        )
         self.assertTrue(tools[1]["annotations"]["readOnlyHint"])
         self.assertEqual(tools[1]["inputSchema"], tools[2]["inputSchema"])
         task, receipt = [json.loads(r["result"]["content"][0]["text"]) for r in replies[3:]]
@@ -109,6 +122,242 @@ class McpStdioTest(BridgeTest):
         self.assertTrue(replies[4]["result"]["isError"])
         self.assertEqual(self.server.received, [])
         self.assertEqual(self.run_bridge(handshake("2025-06-18"))[0]["result"]["protocolVersion"], "2025-06-18")
+
+    def test_local_draft_is_confined_to_verified_selected_evidence(self):
+        facts = [
+            {
+                "id": "one",
+                "text": "Python으로 정산 업무를 자동화했습니다.",
+                "verified": True,
+            },
+            {
+                "id": "two",
+                "text": "React를 개발해 지연을 89% 줄였습니다.",
+                "verified": True,
+            },
+            {"id": "three", "text": "Redis를 운영했습니다.", "verified": False},
+        ]
+        inputs = {
+            "question": "React로 99% 성과를 낸 경험을 설명해 주세요.",
+            "limit": 500,
+            "facts": facts,
+            "selectedIds": ["one"],
+        }
+        wire = handshake()
+        for i, changes in enumerate(
+            [
+                {},
+                {"selectedIds": ["three"]},
+                {"selectedIds": ["missing"]},
+                {"selectedIds": ["one", "one"]},
+                {"selectedIds": []},
+                {"facts": [facts[0], facts[0]]},
+                {"facts": [{**facts[0], "verified": 1}]},
+                {"limit": True},
+                {"limit": 50001},
+                {"limit": 0},
+            ],
+            2,
+        ):
+            wire += request(
+                "tools/call", i, name="generate_draft", arguments={**inputs, **changes}
+            )
+        _, accepted, *invalid = self.run_bridge(wire)
+        reply = accepted["result"]
+        self.assertFalse(reply["isError"])
+        output = reply["structuredContent"]
+        self.assertEqual(output, json.loads(reply["content"][0]["text"]))
+        self.assertIn("Python", output["text"])
+        self.assertNotRegex(str(output), "React|Redis|89|99")
+        self.assertEqual(output["sentences"][0]["factIds"], ["one"])
+        self.assertTrue(all(r["result"]["isError"] for r in invalid))
+        self.assertEqual(self.server.received, [])
+
+    def test_review_is_advisory_and_masks_contact_details(self):
+        inputs = {
+            "posting": "자격요건\nPython 개발 경험",
+            "question": "기술을 적용한 경험을 작성하세요.",
+            "limit": 500,
+            "text": "Python을 활용해 지연을 93% 줄였습니다. 연락처는 010-1234-9876입니다.",
+            "facts": [
+                {
+                    "id": "one",
+                    "text": "Python으로 정산을 자동화했습니다.",
+                    "verified": True,
+                },
+            ],
+            "selectedIds": ["one"],
+        }
+        _, result = self.run_bridge(
+            handshake()
+            + request("tools/call", 2, name="review_draft", arguments=inputs)
+        )
+        reply = result["result"]
+        self.assertFalse(reply["isError"])
+        self.assertNotIn("1234-9876", str(reply))
+        report = reply["structuredContent"]
+        self.assertEqual(report, json.loads(reply["content"][0]["text"]))
+        self.assertFalse(report["pass"])
+        self.assertGreater(report["risk"], 0)
+        self.assertTrue(report["issues"])
+        self.assertEqual(len({card["persona"] for card in report["feedback"]}), 4)
+        for key in ("score", "fit", "specificity", "writing", "risk"):
+            self.assertIn(report[key], range(101))
+        for finding in report["issues"] + report["feedback"]:
+            self.assertLessEqual(finding["start"], finding["end"])
+            self.assertNotIn("93%", finding.get("suggestion", ""))
+        self.assertEqual(self.server.received, [])
+
+    def test_interview_and_practice_share_only_selected_evidence(self):
+        statement = "React로 주문 화면을 개발했습니다."
+        shared = {
+            "question": "React 개발 경험을 설명하세요.",
+            "mode": "job",
+            "text": statement,
+            "facts": [
+                {"id": "one", "text": statement, "verified": True},
+                {
+                    "id": "two",
+                    "text": "Redis로 비용을 80% 줄였습니다.",
+                    "verified": True,
+                },
+            ],
+            "selectedIds": ["one"],
+        }
+        prompt = {**shared, "posting": "자격요건\nReact 개발 경험"}
+        practice = {
+            **shared,
+            "answer": "리더로서 지연을 98% 개선했습니다. 연락처는 pilot@example.test입니다.",
+        }
+        _, cards, assessment, invalid = self.run_bridge(
+            handshake()
+            + request("tools/call", 2, name="interview_questions", arguments=prompt)
+            + request("tools/call", 3, name="evaluate_answer", arguments=practice)
+            + request(
+                "tools/call",
+                4,
+                name="interview_questions",
+                arguments={**prompt, "mode": "unknown"},
+            )
+        )
+        self.assertTrue(invalid["result"]["isError"])
+        self.assertNotRegex(str([cards, assessment]), "Redis|80%|pilot@example")
+        questions = cards["result"]["structuredContent"]["questions"]
+        self.assertTrue(questions)
+        self.assertTrue(any("one" in q["factIds"] for q in questions))
+        for q in questions:
+            self.assertTrue(q["question"] and q["intent"] and q["outline"])
+            self.assertLessEqual(len(q["example"]), 4)
+        result = assessment["result"]["structuredContent"]
+        for key in ("score", "grounding", "specificity", "length", "intent"):
+            self.assertIn(result[key], range(101))
+        self.assertLess(result["grounding"], 100)
+        self.assertTrue(result["feedback"])
+        self.assertTrue(result["followups"])
+        self.assertEqual(self.server.received, [])
+
+    def test_company_brief_cites_only_supplied_sources_and_selected_facts(self):
+        inputs = {
+            "company": "가상기업",
+            "role": "웹 개발자",
+            "posting": "주요 업무\nReact 개발\n자격요건\nReact 개발 경험\nLinux 운영 경험",
+            "source": "https://www.wanted.co.kr/wd/123",
+            "checkedOn": "2025-01-02",
+            "facts": [
+                {"id": "one", "text": "React로 화면을 개발했습니다.", "verified": True},
+                {
+                    "id": "two",
+                    "text": "Linux 서버를 72대 운영했습니다.",
+                    "verified": True,
+                },
+            ],
+            "selectedIds": ["one"],
+        }
+        invalid = [
+            {"checkedOn": "2025-02-30"},
+            {"source": "javascript:alert(1)"},
+            {"source": "https://secret@example.test/"},
+            {"source": "file:///private.txt"},
+        ]
+        wire = handshake()
+        for i, changes in enumerate([{}, *invalid], 2):
+            wire += request(
+                "tools/call", i, name="company_brief", arguments={**inputs, **changes}
+            )
+        _, result, *rejected = self.run_bridge(wire)
+        self.assertTrue(all(r["result"]["isError"] for r in rejected))
+        self.assertNotRegex(str(result), "72대|secret")
+        items = result["result"]["structuredContent"]["items"]
+        self.assertTrue(
+            any(
+                row["source"] == inputs["source"]
+                and row["checkedOn"] == inputs["checkedOn"]
+                for row in items
+            )
+        )
+        self.assertTrue(any("Linux" in row["text"] for row in items))
+        self.assertTrue(all(set(row["factIds"]) <= {"one"} for row in items))
+        self.assertEqual(self.server.received, [])
+
+    def test_local_posting_tool_is_structured_masked_and_offline(self):
+        posting = (
+            "자격요건\n- Python 개발 경험\n우대사항\n- C++ 개발 경험\n지원 문항\n"
+            "1. 지원 동기를 설명하세요. (1,000자)\n"
+            "2. pilot@example.test 팀에서의 역할을 기술하세요. (2000 bytes)"
+        )
+        _, listing, result = self.run_bridge(
+            handshake()
+            + request("tools/list", 2)
+            + request(
+                "tools/call", 3, name="parse_posting", arguments={"text": posting}
+            )
+        )
+        tool = next(
+            t for t in listing["result"]["tools"] if t["name"] == "parse_posting"
+        )
+        self.assertTrue(tool["annotations"]["readOnlyHint"])
+        self.assertFalse(tool["annotations"]["openWorldHint"])
+        self.assertEqual(tool["inputSchema"]["required"], ["text"])
+        self.assertEqual(
+            tool["outputSchema"]["required"], ["requirements", "questions"]
+        )
+        reply = result["result"]
+        self.assertFalse(reply["isError"])
+        self.assertNotIn("pilot@example.test", str(reply))
+        parsed = reply["structuredContent"]
+        self.assertEqual(parsed, json.loads(reply["content"][0]["text"]))
+        self.assertEqual(
+            parsed["requirements"],
+            [
+                {"text": "Python 개발 경험", "level": "required"},
+                {"text": "C++ 개발 경험", "level": "preferred"},
+            ],
+        )
+        self.assertEqual(
+            parsed["questions"][0], {"title": "지원 동기를 설명하세요.", "limit": 1000}
+        )
+        self.assertIsNone(parsed["questions"][1]["limit"])
+        self.assertEqual(self.server.received, [])
+
+    def test_local_tool_rejects_unknown_fields_blank_and_oversized_inputs(self):
+        wire = handshake()
+        for i, args in enumerate(
+            (
+                {"text": "  "},
+                {"text": "a" * 50001},
+                {"text": 5},
+                {"text": "secret", "path": "private"},
+                {"url": "https://example.test"},
+                {"text": "secret", "code": "test"},
+            ),
+            2,
+        ):
+            wire += request("tools/call", i, name="parse_posting", arguments=args)
+        replies = self.run_bridge(wire + request("ping", 8))
+        self.assertTrue(all(r["result"]["isError"] for r in replies[1:-1]))
+        self.assertNotIn("secret", str(replies))
+        self.assertEqual(replies[-1]["result"], {})
+        self.assertEqual(self.server.received, [])
 
     def test_http_failure_and_framing_recovery(self):
         wire = handshake() + b'x' * (1024 * 1024 + 10) + b'\n{\n'

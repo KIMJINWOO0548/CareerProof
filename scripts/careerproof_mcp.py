@@ -2,7 +2,16 @@
 import argparse
 import http.client
 import json
+import subprocess
 import sys
+from pathlib import Path
+
+if __package__:
+    from . import proof_tools
+else:
+    # The bundled Windows Python uses an isolated ._pth without the script directory.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import proof_tools
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MAX_BYTES = 1024 * 1024
@@ -31,6 +40,7 @@ TOOLS = [
     },
     tool("submit_draft", "Return a draft with its supporting fact IDs to CareerProof for review.",
          code=CODE, text=DRAFT_TEXT, factIds=FACT_IDS),
+    *proof_tools.TOOLS,
 ]
 
 
@@ -71,6 +81,21 @@ def bounded_string(value, limit):
 
 
 def call(name, args, port):
+    if name in proof_tools.BY_NAME:
+        try:
+            reply = proof_tools.execute(name, args)
+            return {
+                **content(json.dumps(reply, ensure_ascii=False, allow_nan=False)),
+                "structuredContent": reply,
+            }
+        except (
+            OSError,
+            subprocess.SubprocessError,
+            ValueError,
+            TypeError,
+            RecursionError,
+        ):
+            return content("Check the tool inputs and the local Node.js runtime.", True)
     if not isinstance(args, dict) or not bounded_string(args.get("code"), 256):
         return content("Supply the writing task code from CareerProof.", True)
     try:

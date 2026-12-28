@@ -17,7 +17,7 @@
     <Content Include="../backend/**/*" Exclude="../backend/**/__pycache__/**/*" Link="app/backend/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../docs/ui/style.css" Link="app/docs/ui/style.css" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../skills/careerproof-resume/SKILL.md" Link="app/skills/careerproof-resume/SKILL.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="../scripts/careerproof_cli.py;../scripts/careerproof_mcp.py" Link="app/scripts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../scripts/careerproof_cli.py;../scripts/careerproof_mcp.py;../scripts/proof_tools.py" Link="app/scripts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../package.json" Link="app/package.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="RemoveUnusedWebView2WpfReference" BeforeTargets="ResolveAssemblyReferences">

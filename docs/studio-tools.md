@@ -1,0 +1,33 @@
+# 지원서 작성용 MCP 도구
+
+[stdio 브리지](../scripts/careerproof_mcp.py)의 `tools/list`에서 각 도구의 `inputSchema`와 `outputSchema`를 읽을 수 있다. [계약과 검증 코드](../scripts/proof_tools.py)가 입력과 응답을 모두 검사한다. 응답은 `structuredContent`와 같은 JSON을 담은 텍스트다. 기존 연결 코드로 작성 과제를 읽고 제출하는 세 도구는 별도 흐름으로 동작한다.
+
+| 도구 | 입력 필드 | 반환값 |
+| --- | --- | --- |
+| `parse_posting` | `text` | 요건별 `level`과 문항별 `title`, `limit`. 글자 수 제한이 미확인이면 `null` |
+| `generate_draft` | `question`, `limit`, 근거 선택 | `text`, `sentences`의 문장별 `text`와 `factIds`, `warnings` |
+| `review_draft` | `question`, `limit`, `text`, `posting`, 근거 선택 | `score`, `pass`, `fit`, `specificity`, `writing`, `risk`, `issues`, `feedback` |
+| `interview_questions` | `question`, `text`, `posting`, `mode`, 근거 선택 | 질문별 의도, 근거 ID, 답변 뼈대와 예시 문장 |
+| `evaluate_answer` | `question`, `text`, `answer`, `mode`, 근거 선택 | `score`, 근거 일치·구체성·길이·질문 의도 점수, `feedback`, `followups` |
+| `company_brief` | `company`, `role`, `posting`, `source`, `checkedOn`, 근거 선택 | `items`에 종류, 내용, 출처, 확인일과 근거 ID |
+
+근거 선택은 `facts` 배열과 `selectedIds` 배열로 전달한다. `verified`는 호출자가 원문을 확인했다는 표시다. 확인되지 않은 ID, 없는 ID, 중복 ID를 선택하면 호출이 실패한다. 다음은 `generate_draft`의 인자 예시다.
+
+```json
+{
+  "question": "개발 경험을 설명해 주세요.",
+  "limit": 500,
+  "facts": [
+    { "id": "f1", "text": "회귀 테스트 12건을 수행했습니다.", "verified": true }
+  ],
+  "selectedIds": ["f1"]
+}
+```
+
+- `posting`은 공고 본문이다. 공개 URL 조회와 PDF 해석은 앱에서 진행한다. 새 도구는 전달받은 입력을 로컬 Node 프로세스로만 처리하며 프로젝트를 읽거나 변경하지 않는다. 외부 MCP 클라이언트에 전달하기 전에 개인 정보와 민감한 자료를 먼저 제거한다.
+- 초안은 확인한 경험을 항목 단위로 인용한다. 수식·정정 문장이 잘리지 않도록 분량을 넘는 항목과 정정 표시가 있는 항목은 보류한다. 전화번호·주민번호·이메일과 일부 표제형 개인 정보를 가린다. 자동 마스킹은 모든 이름이나 문맥을 식별하지 못한다.
+- `review_draft`의 위치는 마스킹된 본문에서 UTF-16 단위로 잰다. 시작 위치를 포함하고 끝 위치는 제외한다. 응답의 `suggestion`은 해당 구간에 대한 제안이다. 빈 제안은 직접 확인해야 한다. 로컬 점수는 직무 적합성, 근거 구체성, 문장 완성도, 과장 위험도를 100에서 뺀 값을 같은 비중으로 평균한다. 70점 이상, 확인된 요건 충족, 근거 및 분량 경고 없음이 PASS 조건이다. 실제 채용 결과로 보정한 수치가 아니다.
+- 면접의 `mode`는 `job`, `followup`, `behavioral`, `english` 중 하나다. 평가할 때 `question`에는 면접 질문, `text`에는 해당 질문의 자소서 구간, `answer`에는 연습 답변을 넣는다. `selectedIds`는 해당 카드의 `factIds`로 제한한다.
+- 기업 정보의 `source`는 공개 HTTPS 주소, `checkedOn`은 `YYYY-MM-DD`로 입력한다. 모르면 빈 문자열을 전달한다. 사용자 제공 자료의 진위를 별도로 인증하지 않는다.
+
+[stdio 왕복 테스트](../tests/test_mcp_stdio.py)와 [계약 위반 테스트](../tests/test_mcp_contracts.py)에서 동작을 확인할 수 있다.
