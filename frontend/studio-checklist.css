@@ -1,0 +1,38 @@
+[data-preflight] {
+  --ui-target: 44pt;
+  --ui-note: 15px;
+  grid-column: 1 / -1;
+  padding: 14px clamp(14px, 2.4vw, 24px) 20px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+[data-preflight] :is(button, label, p, li, summary) { font-size: 15px; line-height: 1.55; }
+[data-preflight] h2 { margin: 0; font-size: 19px; }
+.preflight-heading { display: flex; align-items: center; justify-content: space-between; gap: 4px 18px; flex-wrap: wrap; }
+.preflight-heading label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+[data-preflight] p { margin: 0 0 12px; color: var(--muted); }
+[data-preflight] ul {
+  list-style: none; padding: 0; margin: 0;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 8px;
+}
+[data-preflight] li { padding: 10px 14px; border-radius: 6px; background: var(--status-warn-bg); color: var(--status-warn); }
+[data-preflight] li[data-status=pass] { background: var(--tint); color: var(--accent); }
+[data-preflight] li[data-status=unknown] { background: var(--canvas); color: var(--muted); }
+[data-preflight] li[data-check=evidence][data-status=warning] { background: var(--status-fail-bg); color: var(--danger); }
+[data-preflight] li > div { display: flex; align-items: center; gap: 6px; }
+[data-preflight] li span { margin-left: auto; font-variant-numeric: tabular-nums; }
+[data-preflight] li button {
+  display: block; width: 100%; color: var(--ink); text-align: left; text-decoration: underline; text-underline-offset: 4px;
+  background: transparent; border: none; padding: 6px 0; white-space: normal; overflow-wrap: anywhere;
+}
+[data-preflight] li button:hover { text-decoration-thickness: 2px; }
+[data-preflight] li summary { cursor: pointer; align-content: center; }
+.plain-output mark { white-space: pre-wrap; overflow-wrap: anywhere; }
+.plain-output .proof-supported { background: var(--tint); color: var(--blue-hover); }
+.plain-output .proof-unsupported { background: var(--status-warn-bg); color: var(--danger); }
+@media print {
+  [data-preflight] { display: none !important; }
+  .plain-output mark { print-color-adjust: exact; }
+}

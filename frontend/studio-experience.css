@@ -1,0 +1,39 @@
+.xp-view {
+  --ui-target: 44pt;
+  --ui-note: var(--proof-size);
+}
+.xp-head { justify-content: flex-start; }
+.xp-head :is(h2, h3) { flex: 1 1 18rem; }
+.xp-head span { font-size: var(--proof-size); font-weight: 650; font-variant-numeric: tabular-nums; }
+.xp-view > .proof-muted { margin-top: 8px; }
+.xp-view [data-manual] { margin: 16px 0; padding-top: 6px; }
+.xp-view summary { width: fit-content; max-width: 100%; font-weight: 650; }
+.xp-view summary:hover { text-decoration: underline; text-underline-offset: 4px; }
+.xp-form {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  gap: 14px 20px; margin-block: 4px 18px; padding: clamp(12px, 2vw, 22px); background: var(--canvas);
+}
+.xp-form > :is(.field:first-child,.field:last-of-type,.proof-row,[role=alert]) { grid-column: 1 / -1; }
+.xp-form .field { display: grid; align-content: end; gap: 6px; min-width: 0; }
+.xp-form [role=alert] { color: var(--danger); }
+.xp-card .xp-text { margin-top: 10px; white-space: pre-line; }
+.xp-card dl { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 12px 0; }
+.xp-card dl div { display: flex; gap: 10px; }
+.xp-card dl div:last-child { flex-basis: 100%; }
+.xp-card dt { color: var(--muted); flex: none; }
+.xp-card dd { margin: 0; }
+.xp-card ul { background: var(--canvas); padding: 12px 18px 12px 32px; }
+.xp-card .proof-ok { background: var(--tint); border-radius: 5px; padding: 2px 9px; }
+.xp-card [data-supplement] .proof-warn {
+  background: var(--status-warn-bg); padding: 6px 14px; border-radius: 5px;
+}
+.xp-actions { margin-top: 8px; }
+.xp-actions label { display: inline-flex; gap: 8px; align-items: center; }
+.xp-actions label:has(:disabled) { cursor: not-allowed; color: var(--muted); }
+.xp-actions label:has(:checked) { font-weight: 650; color: var(--blue-hover); }
+.xp-actions > label { margin-left: auto; }
+@media (max-width: 680px) {
+  .xp-head h2 { flex-basis: 100%; }
+  .xp-head [data-compose] { margin-left: auto; }
+  .xp-actions > label { margin-left: 0; }
+}
