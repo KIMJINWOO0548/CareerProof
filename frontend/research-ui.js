@@ -1,6 +1,6 @@
 import { activeQuestions, addFact, addQuestion, setResearch } from "./workspace.js";
 import { emptyResearch, parseJobDescription, matchRequirements, prioritizedActions, portfolioCandidates, jobPostingRoleOptions,
-  requiredCoverage, requirementLabel, requirementLevel, selectJobPostingRole } from "./research.js";
+  requiredCoverage, requirementLabel, requirementLevel, selectJobPostingRole, postingDate } from "./research.js";
 import { eventDisplay } from "./schedule-ui.js";
 import { base64File, postEvidence as post } from "./evidence-api.js";
 
@@ -117,6 +117,7 @@ function jobImportPanel(onApply, hasCurrentPosting) {
     try {
       const posting = await post("/api/job-posting", payload, {}, pending.signal);
       if (request !== pending || !area.isConnected) return;
+      if (mode === "url" && posting.source) posting.checkedOn = postingDate();
       showPreview(posting);
       showStatus(jobPostingRoleOptions(posting).length ? "공고에 포함된 직무 중 지원할 직무를 선택하세요." : "가져온 내용과 분량을 확인하세요.");
     } catch (error) {

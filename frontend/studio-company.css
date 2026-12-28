@@ -1,0 +1,39 @@
+.proof-company {
+  --ui-target: 44pt;
+  --ui-note: var(--proof-size);
+  overflow-wrap: anywhere;
+}
+.proof-company :is(header, .proof-section) > p { margin-top: 8px; }
+.proof-company header > div { flex: 1 1 24rem; }
+.proof-company .company-profile {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(21rem, 100%), 1fr));
+  margin: 10px 0;
+  gap: 16px 32px;
+}
+.company-profile dt { font-weight: 650; color: var(--muted); }
+.company-profile dd { margin: 4px 0 0; white-space: pre-line; }
+.company-profile .company-unknown {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.company-profile .company-unknown dd { margin: 0; color: var(--status-warn); }
+.proof-company article { border-bottom: 1px solid var(--line); padding-block: 18px; }
+.proof-company article:last-child { border: 0; }
+.proof-company article p { margin-top: 4px; }
+.proof-company :is(summary, a) { color: var(--accent); text-underline-offset: .2em; }
+.proof-company :is(small, .company-citation) { display: block; }
+.proof-company .company-citation a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--ui-target);
+  max-width: 100%;
+}
+.proof-company blockquote {
+  margin: 0 0 12px;
+  padding: 14px 16px;
+  background: var(--bg-subtle);
+  border-radius: 8px;
+  white-space: pre-line;
+}

@@ -216,9 +216,14 @@ function roleText(scope) {
   return [scope.roles[scope.selected].text, scope.commonText].filter(Boolean).join("\n\n");
 }
 
+export function postingDate() {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format(new Date());
+}
+
 export function selectJobPostingRole(posting, roleIndex) {
   const { text, source, title, organization, deadline, deadlineTime } = posting;
   const details = { source, title, organization, deadline, ...(deadlineTime === undefined ? {} : { deadlineTime }) };
+  if (source && posting.checkedOn) details.checkedOn = posting.checkedOn;
   const scope = roleScopeFor(posting);
   if (!scope) return { text, ...details };
   if (!Number.isInteger(roleIndex) || roleIndex < 0 || roleIndex >= scope.roles.length) throw new Error("지원 직무를 선택하세요.");
@@ -1295,7 +1300,14 @@ export function validateResearch(value) {
   obj(value, ["jdText", "officialSources", "portfolio", "github", "dart", "requirementLinks", "inactiveRequirementLinks", "jobPosting"]); str(value.jdText); list(value.officialSources, 30);
   if (value.jobPosting !== undefined) {
     const { source, title, organization, deadline, deadlineTime, roleScope } = value.jobPosting ?? {};
-    obj(value.jobPosting, ["source", "title", "organization", "deadline", "deadlineTime", "roleScope"]);
+    obj(value.jobPosting, ["source", "title", "organization", "deadline", "deadlineTime", "roleScope", "checkedOn"]);
+    const checked = value.jobPosting.checkedOn;
+    if (checked !== undefined) {
+      str(checked, 10);
+      const when = new Date(checked + "T00:00:00Z");
+      if (!source || !/^\d{4}-\d{2}-\d{2}$/u.test(checked) || !Number.isFinite(when.getTime()) ||
+          when.toISOString().slice(0, 10) !== checked) error();
+    }
     str(source, 500); str(title, 400); str(organization, 400); str(deadline, 10);
     if (source && (source !== source.trim() || !postingSources.some(pattern => pattern.test(source)))) error();
     if (deadline) {
