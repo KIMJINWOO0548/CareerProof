@@ -13,7 +13,7 @@ export function linkedFacts(workspace, draft) {
 export function sentenceList(claims, expanded, esc) {
   return claims.map((part, i) => {
     if (!expanded && !part.reason) return "";
-    const label = part.reason ? "⚠ " + part.reason : "✓ 근거 확인";
+    const label = part.reason ? `⚠ ${part.reason}` : "✓ 근거 확인";
     return `<button type="button" data-claim="${i}" class="${part.reason ? "missing" : "linked"}"
       aria-expanded="false">${esc(part.text)}<span>${esc(label)}</span></button>`;
   }).join("");
@@ -74,7 +74,7 @@ function mountCard(ctx, q, card, provider) {
     const warnings = claims.filter(part => part.reason).length;
     const confirmed = claims.length - warnings;
     preview.innerHTML = sentenceList(claims, expanded, esc);
-    summary.textContent = claims.length ? `✓ 근거 확인 ${confirmed}개` + (warnings ? ` · ⚠ 확인 필요 ${warnings}개` : "") :
+    summary.textContent = claims.length ? `✓ 근거 확인 ${confirmed}개${warnings ? ` · ⚠ 확인 필요 ${warnings}개` : ""}` :
       "초안을 입력하면 문장마다 근거를 대조합니다.";
     toggle.hidden = !confirmed;
     toggle.setAttribute("aria-expanded", String(expanded));
@@ -225,10 +225,11 @@ function mountCard(ctx, q, card, provider) {
     const allowed = result.canApprove && !counts.violations.length;
     note.textContent = "제안만 준비했습니다. 승인 전에는 원고가 바뀌지 않습니다.";
     offer.hidden = false;
+    approve.disabled = true;
     offer.innerHTML = `<h4>${result.mode === "llm" ? "OpenAI" : "로컬"} ${sentence ? "문장 수정안" : "초안 제안"}</h4>
       ${fallbackReason ? `<p class="proof-warn">⚠ ${esc(fallbackReason)} 로컬 방식으로 전환했습니다.</p>` : ""}
       ${sentences.map(part => `<p class="${part.reason ? "offer-error" : "offer-proof"}">${esc(part.text)}
-        <strong>${part.reason ? "⚠ " + esc(part.reason) : "✓ 근거 ID · " + esc(part.factIds.join(", "))}</strong></p>`).join("")}
+        <strong>${part.reason ? `⚠ ${esc(part.reason)}` : `✓ 근거 ID · ${esc(part.factIds.join(", "))}`}</strong></p>`).join("")}
       ${result.warnings.map(w => `<p class="proof-warn">⚠ ${esc(w)}</p>`).join("")}
       ${counts.violations.length ? `<p class="proof-fail">! ${esc(counts.violations.join(" "))}</p>` : ""}
       <div class="proof-row"><button class="btn secondary" data-apply-offer ${allowed ? "" : "disabled"}>승인하고 편집본에 반영</button>
@@ -252,8 +253,7 @@ function mountCard(ctx, q, card, provider) {
       generate(sentence, mode).catch(error => { note.textContent = maskPrivate(error.message); });
     };
     offer.querySelector("[data-discard]").onclick = () => {
-      offer.hidden = true;
-      offer.replaceChildren();
+      paint();
       note.textContent = "제안을 닫고 원고를 유지했습니다.";
       input.focus();
     };
@@ -304,11 +304,17 @@ function mountCard(ctx, q, card, provider) {
       if (result.warnings.length) note.textContent = result.warnings.join(" ");
       return true;
     } catch (error) {
-      if (!signal.aborted) throw error;
+      if (!signal.aborted) {
+        if (card.isConnected) paint();
+        throw error;
+      }
       return false;
     } finally {
       clearInterval(timer);
-      if (signal.aborted) note.textContent = "생성을 취소했습니다. 기존 원고를 유지합니다.";
+      if (signal.aborted && card.isConnected) {
+        paint();
+        note.textContent = "생성을 취소했습니다. 기존 원고를 유지합니다.";
+      }
       cancel.hidden = true;
       cancel.onclick = null;
       provider.finish();
@@ -322,7 +328,7 @@ function mountCard(ctx, q, card, provider) {
     if (!provider.key() && input.value.trim() && !window.confirm("현재 답변을 버전으로 보관하고 선택한 경험으로 다시 작성할까요?")) return;
     generate().catch(error => { note.textContent = error.message; });
   };
-  return { generate, input };
+  return { generate, input, offer };
 }
 
 // The key lives only in this editor closure. Neither the workspace nor its
@@ -401,10 +407,11 @@ export function editorView(ctx) {
       <button class="btn secondary" data-sign>답변 확정</button></div>
     </article>`).join("")}`;
   const provider = mountProvider(root);
+  window.addEventListener("pagehide", provider.dispose);
   const cards = [...root.querySelectorAll(".proof-editor")].map((card, i) => mountCard(ctx, questions[i], card, provider));
   root.querySelector("[data-reselect]").onclick = () => go(2);
   const next = root.querySelector("[data-next]");
-  const blank = () => cards.filter(c => !c.input.value.trim() && c.input.closest("article").querySelector("[data-draft-offer]").hidden);
+  const blank = () => cards.filter(c => !c.input.value.trim() && c.offer.hidden);
   function label() {
     next.textContent = root.querySelector("[data-draft-offer]:not([hidden])") ? "제안 검토하기" :
       !blank().length ? "점수 심사하기" : selected.size ? "빈 문항 초안 생성" : "경험 선택하기";
@@ -438,5 +445,9 @@ export function editorView(ctx) {
   const observer = new MutationObserver(label);
   observer.observe(root, { subtree: true, attributeFilter: ["aria-busy"] });
   label();
-  return () => { observer.disconnect(); provider.dispose(); };
+  return () => {
+    observer.disconnect();
+    window.removeEventListener("pagehide", provider.dispose);
+    provider.dispose();
+  };
 }

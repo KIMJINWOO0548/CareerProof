@@ -77,10 +77,23 @@ function alternatives(text) {
   };
 }
 
+// A coordinated sentence may combine consecutive actions from ONE record.
+// Never infer a causal relationship or join across a qualifying sentence.
+function* evidencePhrases(text) {
+  const parts = sentenceObservations(text);
+  for (const [i, part] of parts.entries()) {
+    yield part.text;
+    const second = parts[i + 1]?.text;
+    if (!second || !/했습니다\.$/u.test(part.text) || !/했습니다\.$/u.test(second)) continue;
+    if (/동료|대신|아니|않|미확인|계획|예정|한정|제외|정정/u.test(part.text + second)) continue;
+    for (const ending of ["했고, ", "했으며 "]) yield part.text.replace(/했습니다\.$/u, ending) + second;
+  }
+}
+
 export function rewrite(sentence, fact, mode) {
   if (!fact?.verified || !sentence.factIds.includes(fact.id)) throw new Error("먼저 확인한 근거로 교체하세요.");
-  for (const part of sentenceObservations(maskPrivate(fact.text))) {
-    const variants = alternatives(part.text);
+  for (const phrase of evidencePhrases(maskPrivate(fact.text))) {
+    const variants = alternatives(phrase);
     if (!Object.values(variants).some(value => evidenceKey(value) === evidenceKey(sentence.text))) continue;
     let next = variants[mode];
     if (next === sentence.text && mode === "rewrite") next = variants.original;
@@ -106,8 +119,8 @@ export function annotate(text, facts) {
   const verified = facts.filter(f => f.verified === true && !needsCorrection(f.text)).map(f => ({ ...f, text: maskPrivate(f.text) }));
   const index = new Map();
   for (const fact of verified) {
-    for (const part of sentenceObservations(fact.text)) {
-      for (const variant of new Set(Object.values(alternatives(part.text)).map(evidenceKey))) {
+    for (const phrase of evidencePhrases(fact.text)) {
+      for (const variant of new Set(Object.values(alternatives(phrase)).map(evidenceKey))) {
         if (!index.has(variant)) index.set(variant, []);
         if (!index.get(variant).includes(fact.id)) index.get(variant).push(fact.id);
       }

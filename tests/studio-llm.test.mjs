@@ -29,9 +29,26 @@ test("어미와 연결 표현을 다듬어도 원문을 추적하되 부정·수
   const result = await composeDraft(options, mock(draft(sentence(edited))));
   assert.equal(result.canApprove, true);
   assert.deepEqual(annotate(result.text, options.facts)[0].factIds, ["sensor"]);
-  for (const text of [edited.replace("12건", "12회"), "팀이 " + edited, edited.replace("기록했습니다", "기록하지 않았습니다")]) {
+  for (const text of [
+    edited.replace("12건", "12회"),
+    `팀이 ${edited}`,
+    edited.replace("기록했습니다", "기록하지 않았습니다"),
+  ]) {
     assert.equal((await composeDraft(options, mock(draft(sentence(text))))).canApprove, false);
   }
+});
+
+test("한 기록의 연속된 두 수행을 한 문장으로 묶되 중간 조건을 생략하거나 인과를 더하지 않는다", async () => {
+  const options = { ...input, facts: [{ ...fact, text: "작동 조건을 재현했습니다. 센서 시험 12건을 수행했습니다." }] };
+  const combined = "작동 조건을 재현했고, 센서 시험 12건을 수행했습니다.";
+  const result = await composeDraft(options, mock(draft(sentence(combined))));
+  assert.equal(result.canApprove, true);
+  assert.deepEqual(annotate(result.text, options.facts)[0].factIds, ["sensor"]);
+  for (const text of [combined.replace("했고,", "한 덕분에"), combined.replace("12건", "13건")]) {
+    assert.equal((await composeDraft(options, mock(draft(sentence(text))))).canApprove, false);
+  }
+  const qualified = [{ ...fact, text: options.facts[0].text.replace(". ", ". 담당자는 동료였습니다. ") }];
+  assert.ok(annotate(combined, qualified)[0].reason);
 });
 
 test("BYOK requests are opt-in, strict and scoped to masked, selected evidence", async () => {
