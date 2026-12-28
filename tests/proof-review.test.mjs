@@ -88,6 +88,24 @@ test("장비 제어 요건에서 언어만 같은 다른 업무와 제어 오류
   }
 });
 
+test("둘 다 필요한 분석 도구와 구축 이후의 장애 복구를 각각 확인한다", () => {
+  const tools = "데이터 분석에 R과 SQL을 모두 사용할 수 있는 분을 우대합니다.";
+  const recovery = "쿠버네티스 클러스터를 직접 구축하고 장애가 발생하면 복구할 수 있어야 합니다.";
+  for (const [requirement, text, missing] of [
+    [tools, "SQL로 매장별 일일 방문자 수와 재방문 비율을 계산해 상권을 비교했다.", "R"],
+    [tools, "R&D 부서에서 SQL로 방문자 수를 분석했습니다.", "R"],
+    [tools, "R과 SQL로 방문자 수와 재방문 비율을 계산했습니다.", ""],
+    [recovery, "테스트용 서버 세 대에 Kubernetes 클러스터를 처음부터 설치하고 네트워크를 설정했다.", "장애 복구"],
+    [recovery, "Kubernetes 클러스터를 구축하고 장애 복구 매뉴얼을 작성했습니다.", "장애 복구"],
+    [recovery, "Kubernetes 클러스터를 구축하고 장애 발생 시 노드를 복구했습니다.", ""],
+  ]) {
+    const result = review(text, { posting: "자격요건\n" + requirement, facts: [{ ...fact, text }] });
+    assert.equal(result.fit, missing ? 50 : 100, text);
+    assert.equal(result.pass, !missing, text);
+    if (missing) assert.ok(result.requirements[0].reason.includes(missing), text);
+  }
+});
+
 test("다른 문장은 보존하고 근거를 벗어난 수치가 있는 문장만 제안한다", () => {
   const text = fact.text.replace("12건", "91건");
   const fix = review(text).feedback.find(f => f.persona === "회의론자");
