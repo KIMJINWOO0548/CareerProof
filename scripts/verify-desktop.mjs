@@ -282,11 +282,19 @@ async function checkStudio(page) {
     source: "https://www.wanted.co.kr/wd/12345", organization: "가상검수개발", title: "백엔드 개발자", deadline: "",
     text: "자격요건\n- SQL 개발 경험\n우대사항\n- Redis 사용 경험\n지원 문항\n1. SQL 경험을 기술해 주세요. (500자 이내)",
   };
-  await page.route("**/api/job-posting", route => route.fulfill({ json: posting }), { times: 1 });
+  await page.route("**/api/job-posting", async route => {
+    await wait(160);
+    await route.fulfill({ status: 400, json: { error: "invalid_posting" } });
+  }, { times: 1 });
   await page.locator(".project-tree-new").click();
   const start = page.locator("#review [data-project-onboarding]");
   await page.locator("#review details:has(> [data-project-onboarding]) > summary").click();
   await start.locator("[name=posting]").fill("https://careers.example.invalid/test");
+  await start.locator("[data-url-progress]").waitFor();
+  await start.locator("[name=manualCompany]").waitFor();
+  assert.equal(await start.locator("[name=posting]").inputValue(), "https://careers.example.invalid/test");
+  await page.route("**/api/job-posting", route => route.fulfill({ json: posting }), { times: 1 });
+  await start.locator("[data-enter-posting]").click();
   await start.getByText("SQL 경험을 기술해 주세요. · 500자", { exact: true }).waitFor();
   await start.locator("[data-quick-start-open]").click();
 
@@ -515,6 +523,10 @@ async function run(data, scenario) {
     page.on("pageerror", error => errors.push(error.message));
     await page.waitForFunction(() => window.careerProofDesktop === true, null, { polling: 200 });
     await page.locator("summary.project-tree-folder").filter({ hasText: company }).waitFor({ state: "attached" });
+    const recent = page.locator("[data-recent-project]").first();
+    await recent.waitFor();
+    assert.ok((await recent.innerText()).trim().length > 0);
+    await recent.click();
     await scenario(page);
     assert.deepEqual(errors, []);
     passed = true;

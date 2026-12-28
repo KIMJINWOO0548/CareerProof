@@ -23,7 +23,7 @@ import { openAgentDraft } from "./agent-ui.js";
 import { archiveDigest, download, saveJsonBackup, saveProjectArchive } from "./export-file.js";
 import { RemoteRun, listRemoteRuns, openRemoteRun, startRemoteRun, deleteRemoteRun } from "./remote-runs.js";
 import { applyBaseProfile, baseProfileFromWorkspace, normalizeBaseProfile } from "./base-profile.js";
-import { mountOnboarding } from "./onboarding.js";
+import { mountOnboarding, recentProjects } from "./onboarding.js";
 import { mountStudio, studioSession } from "./studio.js";
 import { maskPrivate } from "./proof-privacy.js";
 import { answerOutput, mountChecklist } from "./studio-checklist.js";
@@ -514,7 +514,7 @@ function updateProgress() {
 
 function renderChrome() {
   const step = currentPage === "resume" ? "facts" : currentPage === "writer" ? "committee" : currentPage;
-  applicationSteps.hidden = !workspace || ["applications", "studio"].includes(currentPage);
+  applicationSteps.hidden = stage.dataset.page === "welcome" || ["applications", "studio"].includes(currentPage);
   for (const control of applicationSteps.querySelectorAll("[data-step]")) {
     if (!applicationSteps.hidden && control.dataset.step === step) control.setAttribute("aria-current", "step");
     else control.removeAttribute("aria-current");
@@ -603,14 +603,16 @@ function render() {
   committeeView = null;
   writerReview = null;
   writerProposal = null;
-  stage.dataset.page = workspace ? currentPage : "welcome";
+  // Keep the restored project and its last page intact until the user resumes it.
+  const showStart = !workspace || desktopStarting;
+  stage.dataset.page = showStart ? "welcome" : currentPage;
   renderChrome();
   document.querySelectorAll("[data-nav]").forEach(link => {
     link.disabled = !workspace;
     if (workspace && link.dataset.nav === currentPage) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
-  if (!workspace) {
+  if (showStart) {
     stage.innerHTML = welcome();
     mountProjectOnboarding(stage.querySelector("#one-click-onboarding"));
   } else if (currentPage === "studio") {
@@ -767,11 +769,17 @@ function openSubmissionReview(target = workspace, application, onRecorded) {
 }
 
 function welcome() {
+  const recent = recentProjects(projects, workspace);
   return `<div class="study-entry">
     <section class="study-intro" aria-labelledby="study-title">
-      <h2 id="study-title">어떤 경험을<br>담아볼까요?</h2>
+      ${recent.length ? `<h2 id="study-title">이어서 작성</h2>
+      <p>마지막으로 연 지원서와 최근 수정한 답변입니다.</p>
+      <div class="study-recent">${recent.map(row =>
+        `<button type="button" data-recent-project="${row.index}"><strong>${esc(row.company)}</strong>
+        <span>${esc(row.role)}</span><span aria-hidden="true">→</span></button>`).join("")}</div>` :
+      `<h2 id="study-title">어떤 경험을<br>담아볼까요?</h2>
       <p>이력서에서 경험을 찾고, 공고에 맞춰<br>첫 문항의 답변을 준비하세요.</p>
-      <img src="/study.webp" alt="" width="1536" height="1024">
+      <img src="/study.webp" alt="" width="1536" height="1024">`}
       <button type="button" class="study-sample" data-action="demo">
         <svg viewBox="0 0 24 24" class="study-icon" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/></svg>
         샘플 데이터로 바로 보기
@@ -793,7 +801,7 @@ function welcome() {
           "작업은 이 탭에만 보관됩니다. 닫기 전에 작업 JSON을 내보내세요."}
       </p>
       <div class="study-restore">
-        <h3>이어서 작성</h3>
+        <h3>파일에서 불러오기</h3>
         <div class="actions">${button("작업 JSON 열기", "restore", "ghost")}${button("작업 공간 백업·복원", "workspace-backup", "ghost")}
           ${button("Career-Ops 가져오기", "import-tracker", "ghost")}</div>
       </div>
@@ -2625,7 +2633,12 @@ stage.addEventListener("click", event => {
   const target = event.target.closest("button");
   if (!target || target.disabled) return;
   try {
-    if (target.dataset.action) handleAction(target.dataset.action).catch(showError);
+    if (target.hasAttribute("data-recent-project")) {
+      const record = projects[Number(target.dataset.recentProject)];
+      if (record.workspace === workspace) goto(currentPage);
+      else activateProject(record);
+    }
+    else if (target.dataset.action) handleAction(target.dataset.action).catch(showError);
     else if (target.dataset.recommendedFact) {
       const fact = [...stage.querySelectorAll("[data-fact]")].find(input => input.dataset.fact === target.dataset.recommendedFact);
       if (fact && !fact.disabled) {

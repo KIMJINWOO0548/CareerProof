@@ -80,7 +80,18 @@
   color: #193e30; margin: 0 0 18px; font: 700 2.75rem/1.34 var(--serif); letter-spacing: -.04em;
 }
 .study-intro p { color: var(--text-secondary); line-height: 1.75; margin: 0; font-size: 16px; }
-.study-intro img { display: block; width: 97%; max-width: 424px; height: auto; mix-blend-mode: multiply; margin: 12px 0 24px; }
+.study-intro img { display: block; width: 78%; max-width: 304px; height: auto; mix-blend-mode: multiply; margin: 12px 0 16px; }
+.study-recent { display: grid; gap: 4px; margin-block: 18px; }
+.study-recent button {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 4px 14px;
+  background: transparent; text-align: left; color: var(--ink); padding: 12px; border: 0;
+  border-bottom: 1px solid var(--line); min-height: 60px; font-size: 15px; overflow-wrap: anywhere;
+}
+.study-recent button:hover { background: var(--tint); }
+.study-recent button span:first-of-type { grid-column: 1; color: var(--text-secondary); }
+.study-recent button span:last-child { grid-area: 1 / 2 / 3; font-size: 20px; color: var(--accent); }
+.study-intro:has(.study-recent) { display: block; }
+.study-entry :is(button,.start-method label) { min-height: 44px; }
 .study-sample {
   display: inline-flex; gap: 9px; align-items: center; border: 0; padding: 6px 0;
   color: var(--blue-hover); font-size: 15px; font-weight: 650; background: none;
@@ -119,7 +130,7 @@
 .study-restore .actions .btn { padding: 4px 0; font-size: var(--ui-note); }
 @media (max-height: 730px) and (min-width: 861px) {
   .study-entry { padding-block: 20px; }
-  .study-intro img { max-width: 330px; margin-block: 8px 12px; }
+  .study-intro img { max-width: 250px; margin-block: 8px 12px; }
   .study-start { padding-block: 22px 16px; }
   .study-start .quick-start-fields, .study-start .form-flow { gap: 14px; }
   .study-start .resume-picker { min-height: 96px; }

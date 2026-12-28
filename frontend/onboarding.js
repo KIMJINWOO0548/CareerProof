@@ -10,6 +10,16 @@ import { activeQuestions, addFacts, addQuestion, applyRoleChange, createWorkspac
 
 const MAX_PDF_BYTES = 5 * 1024 * 1024;
 const MAX_JOB_TEXT = 50000;
+
+// The desktop session stores the active project and revision timestamps,
+// but does not store a separate history of when each project was opened.
+export function recentProjects(projects, current) {
+  return projects.map(({ workspace }, index) => ({
+    index, current: workspace === current,
+    company: maskPrivate(workspace.company), role: maskPrivate(workspace.role),
+    edited: Math.max(0, ...workspace.questions.map(q => Date.parse(q.revisions.at(-1)?.createdAt) || 0)),
+  })).sort((a, b) => Number(b.current) - Number(a.current) || b.edited - a.edited || b.index - a.index).slice(0, 3);
+}
 const PRIVATE_LINE = /^(?:성명|이름|전화|연락처|휴대전화|이메일|주소|생년월일|name|phone|e-?mail|address)(?:\s|[:：]|$)|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:^|\s)(?:\+82[-\s]?)?0?1[016789][-\s]?\d{3,4}[-\s]?\d{4}\b|^https?:\/\//iu;
 
 function maskedPosting(posting) {
@@ -127,6 +137,7 @@ export function mountOnboarding(container, { onCreate }) {
             <span class="posting-field">
               <svg viewBox="0 0 24 24" class="study-icon" aria-hidden="true"><path d="m9 15 6-6m-4-3 2-2a5 5 0 0 1 7 7l-3 3m-4 4-2 2a5 5 0 0 1-7-7l3-3"/></svg>
               <input type="url" name="posting" inputmode="url" autocomplete="off" maxlength="4096" placeholder="채용공고 URL을 붙여넣으세요" aria-describedby="posting-note">
+              <span data-url-progress role="status" hidden>분석 중…</span>
             </span>
           </label>
           <div class="posting-help"><span id="posting-note">입력하면 자동으로 분석합니다.</span>
@@ -194,6 +205,7 @@ export function mountOnboarding(container, { onCreate }) {
   const form = container.querySelector("[data-quick-start-form]");
   const { resume, posting, temporary, manualResume, manualPosting, manualCompany, manualRole } = form.elements;
   const enterPosting = form.querySelector("[data-enter-posting]");
+  const urlProgress = form.querySelector("[data-url-progress]");
   const removeResume = form.querySelector("[data-remove-resume]");
   const submit = form.querySelector('button[type="submit"]');
   const cancel = form.querySelector("[data-quick-start-cancel]");
@@ -235,6 +247,7 @@ export function mountOnboarding(container, { onCreate }) {
 
   function setBusy(busy) {
     form.setAttribute("aria-busy", String(busy));
+    urlProgress.hidden = !busy || !fallback.hidden;
     submit.disabled = busy;
     for (const input of [temporary, manualResume, manualPosting, manualCompany, manualRole]) input.disabled = busy;
     recovery.inert = busy;
@@ -324,7 +337,9 @@ export function mountOnboarding(container, { onCreate }) {
 
   function scheduleAnalysis() {
     if (fallback.hidden && /^https?:\/\//iu.test(posting.value) && posting.validity.valid) {
+      urlProgress.hidden = false;
       scheduled = setTimeout(() => {
+        urlProgress.hidden = true;
         if (form.isConnected && form.getClientRects().length) analyze(true);
       }, 500);
     }
@@ -385,6 +400,7 @@ export function mountOnboarding(container, { onCreate }) {
   async function analyze(automatic) {
     clearTimeout(scheduled);
     if (pending || opening) return;
+    urlProgress.hidden = true;
     const file = resume.files[0];
     if (file && (!/\.pdf$/iu.test(file.name) || !file.size || file.size > MAX_PDF_BYTES)) {
       showStatus("5 MiB 이하의 PDF 파일을 선택하세요.", true);
@@ -475,6 +491,7 @@ export function mountOnboarding(container, { onCreate }) {
       if (pending === controller) {
         pending = undefined;
         setBusy(false);
+        if (!manual && !fallback.hidden && (document.activeElement === posting || !automatic)) manualCompany.focus();
       }
     }
   }

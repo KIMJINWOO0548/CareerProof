@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildOnboardingProject, withOnboardingResume } from "../frontend/onboarding.js";
+import { buildOnboardingProject, recentProjects, withOnboardingResume } from "../frontend/onboarding.js";
+
+test("이어서 작성은 마지막 프로젝트와 최근 편집을 먼저 보여 주며 원본 순서와 개인정보를 보호한다", () => {
+  const project = (company, createdAt) => ({ workspace: { company, role: "개발", questions: [
+    { revisions: [{ createdAt, text: "원문 비공개" }] },
+  ] } });
+  const projects = [project("첫 회사", "2025-01-01"), project("두 번째", "2025-03-01"), project("a@example.org", "2025-06-01")];
+  const result = recentProjects(projects, projects[0].workspace);
+  assert.deepEqual(result.map(row => row.index), [0, 2, 1]);
+  assert.equal(projects[1].workspace.company, "두 번째");
+  assert.doesNotMatch(JSON.stringify(result), /example.org|원문 비공개/);
+  assert.deepEqual(recentProjects([], null), []);
+});
 import { backupWorkspace, checkApproval, restoreWorkspace, setResumeProfile } from "../frontend/workspace.js";
 
 const posting = {

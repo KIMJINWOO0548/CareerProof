@@ -11,6 +11,8 @@
   border-color: var(--input-line);
 }
 .quick-start .posting-field input::placeholder { color: var(--text-secondary); opacity: 1; }
+.quick-start .posting-field:has([data-url-progress]:not([hidden])) input { padding-inline-end: 92px; }
+.posting-field [data-url-progress] { position: absolute; right: 12px; font-size: 15px; font-weight: 650; color: var(--blue-hover); pointer-events: none; }
 .posting-entry { min-width: 0; }
 .posting-help {
   display: flex;
