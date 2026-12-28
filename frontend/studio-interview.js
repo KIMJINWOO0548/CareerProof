@@ -16,7 +16,8 @@ export function interviewView(ctx) {
   const q = filled.find(item => item.id === session.interviewId) ?? filled[0];
   const approved = q.revisions.find(rev => rev.id === q.approvedRevisionId);
   const source = approved ?? draftOf(q);
-  const input = { mode, facts: workspace.facts, selectedIds: source.factIds, text: source.text,
+  const available = new Set(workspace.facts.filter(f => f.verified === true).map(f => f.id));
+  const input = { mode, facts: workspace.facts, selectedIds: source.factIds.filter(id => available.has(id)), text: source.text,
     posting: workspace.research?.jdText ?? "", question: q.title };
   const cards = interviewQuestions(input).questions;
   session.practice ??= new Map();

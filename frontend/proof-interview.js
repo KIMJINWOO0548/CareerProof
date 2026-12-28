@@ -1,9 +1,9 @@
-import { termsIn, parseJobDescription } from "./research.js";
-import { maskPrivate } from "./proof-privacy.js";
 import { annotate, needsCorrection, selectedFacts } from "./proof-draft.js";
+import { maskPrivate } from "./proof-privacy.js";
+import { parseJobDescription, termsIn } from "./research.js";
 
 const roles = /총괄|주도|팀장|담당|책임자|단독|직접|제가|맡았|리드|\b(?:led|managed|owned)\b/iu;
-const amounts = /\d+(?:[.,]\d+)*\s*(?:%p?|건|개|명|회|초|시간|개월|년|배|원|ms|tests?\b)/giu;
+const amounts = /\d+(?:[.,]\d+)*\s*(?:%p?|건|개월|개|명|회|초|시간|년|배|원|ms|tests?\b)/giu;
 const normalizeAmount = value => value.replace(/\s+/gu, "").toLowerCase();
 const styles = {
   job: ["직무 요건을 구체적인 선택과 검증 방법으로 설명하는지 봅니다.", "어떤 문제였는지", "직접 선택한 방법", "검증 기록과 한계"],
@@ -71,15 +71,19 @@ export function evaluateAnswer(input) {
       if (excerpt) for (const line of englishExample(excerpt)) supported.add(line);
     }
   }
-  const matched = parts.filter(p => p.factIds.length || supported.has(p.text));
-  const misses = parts.filter(p => !p.factIds.length && !supported.has(p.text));
+  const matched = [];
+  const misses = [];
+  for (const part of parts) {
+    if (part.factIds.length || supported.has(part.text)) matched.push(part);
+    else misses.push(part);
+  }
   const feedback = [];
   const followups = [];
   const grounding = parts.length ? Math.round(100 * (1 - misses.length / parts.length)) : 0;
   const claimed = new Set((answer.match(amounts) ?? []).map(normalizeAmount));
   for (const part of matched) {
     const count = supported.has(part.text) && part.text.match(/(\d+) tests?\b/u);
-    if (count) claimed.add(count[1] + "건");
+    if (count) claimed.add(`${count[1]}건`);
   }
   const missing = (text.match(amounts) ?? []).find(n => !claimed.has(normalizeAmount(n)));
   if (missing) {
@@ -116,5 +120,8 @@ export function evaluateAnswer(input) {
   if (!intent) feedback.push("질문에서 묻는 대상에 대한 결론부터 말해 보세요.");
   if (!feedback.length) feedback.push("연결한 기록과 일치합니다. 같은 조건에서 결과를 재현하는 방법도 준비하세요.");
   if (!followups.length) followups.push("같은 상황이 다시 주어진다면 어떤 선택을 바꾸겠습니까?");
-  return { score: Math.round((grounding + specificity + length + intent) / 4), grounding, specificity, length, intent, feedback, followups };
+  return {
+    score: Math.round((grounding + specificity + length + intent) / 4),
+    grounding, specificity, length, intent, feedback: [...new Set(feedback)], followups: [...new Set(followups)],
+  };
 }
